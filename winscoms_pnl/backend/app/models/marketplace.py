@@ -21,6 +21,7 @@ class SellerAccount(Base):
     marketplace: Mapped[str] = mapped_column(String(32))
     name: Mapped[str] = mapped_column(String(200))
     encrypted_token: Mapped[bytes | None] = mapped_column(LargeBinary)
+    client_id: Mapped[str | None] = mapped_column(String(64))           # Ozon: Client-Id (не секрет); у WB пусто
     token_hint: Mapped[str | None] = mapped_column(String(8))           # последние 4 символа
     status: Mapped[str] = mapped_column(String(20), server_default="active")  # active|auth_error|disconnected
     last_validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -41,7 +42,7 @@ class SyncJob(Base):
     period_from: Mapped[date] = mapped_column(Date)                     # даты по Москве (UTC+3)
     period_to: Mapped[date] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(16), server_default="queued")
-    cursor_rrd_id: Mapped[int] = mapped_column(BigInteger, server_default="0")   # чекпоинт пагинации
+    cursor_rrd_id: Mapped[int] = mapped_column(BigInteger, server_default="0")   # чекпоинт: WB — rrdId, Ozon — номер дня от period_from
     pages_fetched: Mapped[int] = mapped_column(Integer, server_default="0")
     records_fetched: Mapped[int] = mapped_column(Integer, server_default="0")
     records_saved: Mapped[int] = mapped_column(Integer, server_default="0")

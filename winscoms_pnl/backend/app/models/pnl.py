@@ -32,8 +32,9 @@ class ProductCost(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
-    nm_id: Mapped[int] = mapped_column(BigInteger)
-    vendor_code: Mapped[str | None] = mapped_column(Text)
+    marketplace: Mapped[str] = mapped_column(String(32), server_default="wildberries")
+    nm_id: Mapped[int] = mapped_column(BigInteger)       # WB: nmId; Ozon: SKU
+    vendor_code: Mapped[str | None] = mapped_column(Text)  # WB: артикул продавца; Ozon: offer_id
     cost_per_unit: Mapped[Decimal] = mapped_column(Numeric(20, 6))
     currency: Mapped[str] = mapped_column(String(8), server_default="RUB")
     valid_from: Mapped[date] = mapped_column(Date)
@@ -41,7 +42,7 @@ class ProductCost(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     __table_args__ = (
         CheckConstraint("cost_per_unit >= 0", name="cost_nonnegative"),
-        Index("uq_product_costs_nm_from", "organization_id", "nm_id", "currency", "valid_from", unique=True),
+        Index("uq_product_costs_mp_nm_from", "organization_id", "marketplace", "nm_id", "currency", "valid_from", unique=True),
     )
 
 

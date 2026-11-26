@@ -13,7 +13,8 @@ from app.financial import engine
 from app.financial.engine import CogsInput, PeriodInputs, Settings
 from app.financial.model import PENDING, nature_of
 from app.financial.pl_template import TEMPLATE
-from app.models import FinancialEntry, FinancialTransaction, ManualEntry, OrgSettings
+from app.integrations.registry import DATA_GAPS, GAP_NOTE
+from app.models import FinancialEntry, FinancialTransaction, ManualEntry, OrgSettings, SellerAccount
 
 MAX_DAYS_DAILY = 62
 MAX_MONTHS = 36
@@ -63,11 +64,14 @@ class ReportData:
     coverage: dict
 
 
-async def resolve_currency(db: AsyncSession, org_id, account_id, d1: date, d2: date, requested: str | None) -> str:
+async def resolve_currency(db: AsyncSession, org_id, account_id, d1: date, d2: date, requested: str | None, marketplace: str | None = None) -> str:
     q = select(FinancialEntry.currency).where(
         FinancialEntry.organization_id == org_id, FinancialEntry.entry_date.between(d1, d2)).distinct()
     if account_id:
         q = q.where(FinancialEntry.seller_account_id == account_id)
+    if marketplace:
+        q = q.where(FinancialEntry.seller_account_id.in_(select(SellerAccount.id).where(
+            SellerAccount.organization_id == org_id, SellerAccount.marketplace == marketplace)))
     found = sorted((await db.execute(q)).scalars())
     if requested:
         return requested
@@ -76,13 +80,17 @@ async def resolve_currency(db: AsyncSession, org_id, account_id, d1: date, d2: d
     return found[0] if found else "RUB"
 
 
-async def load_report_data(db: AsyncSession, *, org_id, account_id, d1: date, d2: date, granularity: str, currency: str) -> ReportData:
+async def load_report_data(db: AsyncSession, *, org_id, account_id, d1: date, d2: date, granularity: str, currency: str, marketplace: str | None = None) -> ReportData:
     keys = bucket_keys(d1, d2, granularity)
-    params = {"org": org_id, "acc": account_id, "d1": d1, "d2": d2, "cur": currency}
+    params = {"org": org_id, "acc": account_id, "d1": d1, "d2": d2, "cur": currency, "mp": marketplace}
     acc_ft = "AND ft.seller_account_id = :acc" if account_id else ""
     acc_fe = "AND fe.seller_account_id = :acc" if account_id else ""
     # org-уровневые (без аккаунта) ручные записи видны только в отчёте по всей организации
     acc_me = "AND me.seller_account_id = :acc" if account_id else ""
+    if marketplace:   # срез по маркетплейсу: суммы только его аккаунтов; ручные записи — только привязанные к нему
+        acc_fe += " AND fe.seller_account_id IN (SELECT sa.id FROM seller_accounts sa WHERE sa.organization_id = :org AND sa.marketplace = :mp)"
+        acc_ft += " AND ft.marketplace = :mp"
+        acc_me += " AND me.marketplace = :mp"
     b_fe, b_ft, b_me = (_bucket_sql(c, granularity) for c in ("fe.entry_date", "ft.entry_date", "me.entry_date"))
 
     periods = {k: PeriodInputs(key=k) for k in keys}
@@ -106,17 +114,19 @@ async def load_report_data(db: AsyncSession, *, org_id, account_id, d1: date, d2
 
     # 2. наличие данных и качество
     rows = (await db.execute(text(f"""
-        SELECT {b_ft} AS b, ft.status, count(*)
+        SELECT {b_ft} AS b, ft.status, ft.marketplace, count(*)
         FROM financial_transactions ft
         WHERE ft.organization_id = :org AND ft.entry_date BETWEEN :d1 AND :d2 AND ft.currency = :cur {acc_ft}
-        GROUP BY 1, 2"""), params)).all()
+        GROUP BY 1, 2, 3"""), params)).all()
     by_status: dict[str, int] = {}
-    for b, st, n in rows:
+    for b, st, mp, n in rows:
         by_status[st] = by_status.get(st, 0) + n
         for tgt in targets(b):
             tgt.has_import_data = True
             if st in ("inconsistent", "unclassified"):
                 tgt.import_issues += n
+            for lt in DATA_GAPS.get(mp, ()):        # у маркетплейса нет этих данных в подключённом методе API
+                tgt.gap_notes[lt] = GAP_NOTE[mp]
     for p in [*periods.values(), total]:
         p.unclassified_money = any(k.startswith("unmapped:") for k in p.imports)
 
@@ -141,7 +151,7 @@ async def load_report_data(db: AsyncSession, *, org_id, account_id, d1: date, d2
         FROM financial_transactions ft
         LEFT JOIN LATERAL (
             SELECT pc.cost_per_unit AS cost FROM product_costs pc
-            WHERE pc.organization_id = ft.organization_id AND pc.nm_id = ft.nm_id
+            WHERE pc.organization_id = ft.organization_id AND pc.marketplace = ft.marketplace AND pc.nm_id = ft.nm_id
               AND pc.currency = ft.currency AND pc.valid_from <= ft.entry_date
             ORDER BY pc.valid_from DESC LIMIT 1) c ON true
         WHERE ft.organization_id = :org AND ft.category = 'sale' AND ft.status IN ('ok','review')
@@ -174,14 +184,14 @@ async def load_report_data(db: AsyncSession, *, org_id, account_id, d1: date, d2
     )
 
 
-async def build_pnl(db: AsyncSession, *, org_id, account_id, d1: date, d2: date, granularity: str, currency: str | None) -> dict:
+async def build_pnl(db: AsyncSession, *, org_id, account_id, d1: date, d2: date, granularity: str, currency: str | None, marketplace: str | None = None) -> dict:
     cfg = await load_settings(db, org_id)
-    cur = await resolve_currency(db, org_id, account_id, d1, d2, currency)
-    data = await load_report_data(db, org_id=org_id, account_id=account_id, d1=d1, d2=d2, granularity=granularity, currency=cur)
+    cur = await resolve_currency(db, org_id, account_id, d1, d2, currency, marketplace)
+    data = await load_report_data(db, org_id=org_id, account_id=account_id, d1=d1, d2=d2, granularity=granularity, currency=cur, marketplace=marketplace)
     report = engine.build_report(data.periods, data.total, cfg)
     return {
         "date_from": d1.isoformat(), "date_to": d2.isoformat(), "granularity": granularity, "currency": cur,
-        "account_id": str(account_id) if account_id else None,
+        "account_id": str(account_id) if account_id else None, "marketplace": marketplace,
         "settings": {"tax_regime": cfg.regime, "usn_rate": str(cfg.usn_rate), "profit_tax_rate": str(cfg.profit_tax_rate),
                      "vat_sales_rate": str(cfg.vat_sales_rate), "vat_services_rate": str(cfg.vat_services_rate)},
         "quality": data.quality, "coverage": data.coverage, **report,

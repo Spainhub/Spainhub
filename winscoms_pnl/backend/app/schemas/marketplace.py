@@ -2,13 +2,20 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 
 class SellerAccountCreate(BaseModel):
-    marketplace: Literal["wildberries"] = "wildberries"
+    marketplace: Literal["wildberries", "ozon"] = "wildberries"
     name: str = Field(min_length=1, max_length=200)
-    token: SecretStr = Field(min_length=10, max_length=4096)
+    token: SecretStr = Field(min_length=10, max_length=4096)       # WB: API-токен; Ozon: Api-Key
+    client_id: str | None = Field(default=None, max_length=64, pattern=r"^[0-9A-Za-z_-]+$")   # Ozon: Client-Id
+
+    @model_validator(mode="after")
+    def _ozon_needs_client_id(self):
+        if self.marketplace == "ozon" and not self.client_id:
+            raise ValueError("Для Ozon укажите Client-Id")
+        return self
 
     @field_validator("token")
     @classmethod
@@ -25,6 +32,7 @@ class SellerAccountOut(BaseModel):
     id: uuid.UUID
     marketplace: str
     name: str
+    client_id: str | None
     token_hint: str | None
     status: str
     last_validated_at: datetime | None

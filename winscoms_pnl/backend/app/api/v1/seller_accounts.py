@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import OrgContext, client_ip, org_context, require_org_role
 from app.db.session import get_session, set_rls_context
 from app.integrations.errors import AuthError, MarketplaceError
-from app.integrations.wildberries.client import get_wb_client
+from app.integrations.registry import get_clients
 from app.core.crypto import decrypt
 from app.models import Role, SellerAccount, SyncJob
 from app.schemas.marketplace import (
@@ -25,6 +25,7 @@ _manage = require_org_role(Role.admin)
 
 class TokenUpdate(BaseModel):
     token: SecretStr = Field(min_length=10, max_length=4096)
+    client_id: str | None = Field(default=None, max_length=64, pattern=r"^[0-9A-Za-z_-]+$")
 
 
 @router.get("", response_model=list[SellerAccountOut])
@@ -37,7 +38,7 @@ async def list_accounts(oc: OrgContext = Depends(org_context), db: AsyncSession 
 async def create_account(body: SellerAccountCreate, request: Request, oc: OrgContext = Depends(_manage), db: AsyncSession = Depends(get_session)):
     return await svc.create_account(
         db, org_id=oc.org_id, user_id=oc.auth.user.id, marketplace=body.marketplace, name=body.name,
-        token=body.token.get_secret_value(), ip=client_ip(request),
+        token=body.token.get_secret_value(), ip=client_ip(request), client_id=body.client_id,
     )
 
 
@@ -45,6 +46,8 @@ async def create_account(body: SellerAccountCreate, request: Request, oc: OrgCon
 async def replace_token(account_id: uuid.UUID, body: TokenUpdate, request: Request, oc: OrgContext = Depends(_manage), db: AsyncSession = Depends(get_session)):
     acc = await svc.get_account(db, oc.org_id, account_id)
     svc.set_token(acc, body.token.get_secret_value().strip())
+    if acc.marketplace == "ozon" and body.client_id:
+        acc.client_id = body.client_id
     acc.last_validated_at = None
     audit.record(db, "seller_account.token_replaced", actor=oc.auth.user.id, org=oc.org_id, ip=client_ip(request), account_id=str(acc.id))
     return acc
@@ -58,7 +61,7 @@ async def disconnect_account(account_id: uuid.UUID, request: Request, oc: OrgCon
 
 
 @router.post("/{account_id}/validate", response_model=ValidateOut)
-async def validate_account(account_id: uuid.UUID, oc: OrgContext = Depends(_manage), db: AsyncSession = Depends(get_session), client=Depends(get_wb_client)):
+async def validate_account(account_id: uuid.UUID, oc: OrgContext = Depends(_manage), db: AsyncSession = Depends(get_session), clients=Depends(get_clients)):
     acc = await svc.get_account(db, oc.org_id, account_id)
     wait = svc.slot_wait_seconds(acc)
     if wait > 0:  # проверка тоже расходует лимит API — не нарушаем его
@@ -67,16 +70,18 @@ async def validate_account(account_id: uuid.UUID, oc: OrgContext = Depends(_mana
     svc.reserve_slot(acc)
     await db.commit()                       # слот резервируется до запроса
     await set_rls_context(db, org_id=oc.org_id)
+    client = clients[acc.marketplace]
     try:
-        await client.validate(decrypt(acc.encrypted_token))
+        await client.validate(decrypt(acc.encrypted_token), client_id=acc.client_id)
     except AuthError as e:
         acc.status = "auth_error"
         return ValidateOut(valid=False, message=e.message)
     except MarketplaceError as e:
         return ValidateOut(valid=False, message=e.message)
     finally:
-        if hasattr(client, "aclose"):
-            await client.aclose()
+        for c in clients.values():
+            if hasattr(c, "aclose"):
+                await c.aclose()
     acc.status, acc.last_validated_at = "active", datetime.now(timezone.utc)
     return ValidateOut(valid=True, message="Подключение работает")
 

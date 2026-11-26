@@ -8,15 +8,16 @@
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import get_settings
 from app.core.crypto import DecryptionError, decrypt
 from app.db.session import set_rls_context
-from app.integrations.base import SalesReportClient
+from app.integrations.base import Page, SalesReportClient
 from app.integrations.errors import AuthError, MarketplaceError, RateLimited, TemporaryError
+from app.integrations.registry import interval_seconds
 from app.models import RawRecord, SellerAccount, SyncJob
 from app.services.normalization import normalize_pending
 
@@ -38,7 +39,6 @@ def _fail(job: SyncJob, now: datetime, code: str, message: str) -> None:
 
 
 async def _claim(maker: async_sessionmaker[AsyncSession], now: datetime):
-    interval = timedelta(seconds=get_settings().wb_min_interval_seconds)
     async with maker() as db:
         await set_rls_context(db, platform_admin=True)   # воркер видит задания всех организаций
         q = (
@@ -65,19 +65,18 @@ async def _claim(maker: async_sessionmaker[AsyncSession], now: datetime):
         account = await db.get(SellerAccount, job.seller_account_id)
         job.status, job.heartbeat_at = "running", now
         job.started_at = job.started_at or now
-        account.next_request_at = now + interval
+        account.next_request_at = now + timedelta(seconds=interval_seconds(account.marketplace))
         claimed = {
             "job_id": job.id, "org_id": job.organization_id, "account_id": account.id,
             "ciphertext": account.encrypted_token, "date_from": job.period_from, "date_to": job.period_to,
-            "cursor": job.cursor_rrd_id,
+            "cursor": job.cursor_rrd_id, "marketplace": account.marketplace, "client_id": account.client_id,
         }
         await db.commit()
         return claimed
 
 
 async def _finish_error(maker, c: dict, now: datetime, exc: MarketplaceError | None, *, code=None, message=None) -> None:
-    cfg = get_settings()
-    interval = timedelta(seconds=cfg.wb_min_interval_seconds)
+    interval = timedelta(seconds=interval_seconds(c["marketplace"]))
     async with maker() as db:
         await set_rls_context(db, org_id=c["org_id"], platform_admin=False)
         job = await db.get(SyncJob, c["job_id"])
@@ -104,41 +103,60 @@ async def _finish_error(maker, c: dict, now: datetime, exc: MarketplaceError | N
     log.warning("sync step failed", extra={"ctx": {"job": str(c["job_id"]), "code": getattr(exc, "code", code)}})
 
 
-async def _finish_ok(maker, client: SalesReportClient, c: dict, now: datetime, records: list[dict]) -> None:
-    interval = timedelta(seconds=get_settings().wb_min_interval_seconds)
+async def _insert_raw(db: AsyncSession, job: SyncJob, client: SalesReportClient, records: list[dict], ids: list[int]) -> int:
+    saved = 0
+    for i in range(0, len(records), INSERT_CHUNK):
+        rows = [
+            {
+                "organization_id": job.organization_id, "seller_account_id": job.seller_account_id,
+                "source_endpoint": client.source_endpoint, "source_id": ids[i + k],
+                "sync_job_id": job.id, "payload": rec,
+            }
+            for k, rec in enumerate(records[i : i + INSERT_CHUNK])
+        ]
+        res = await db.execute(
+            pg_insert(RawRecord).values(rows).on_conflict_do_nothing(constraint="uq_raw_records_source").returning(RawRecord.id)
+        )
+        saved += len(res.fetchall())
+    return saved
+
+
+async def _finish_ok(maker, client: SalesReportClient, c: dict, now: datetime, page: Page) -> None:
+    interval = timedelta(seconds=interval_seconds(c["marketplace"]))
+    records = page.records
     async with maker() as db:
         await set_rls_context(db, org_id=c["org_id"], platform_admin=False)
         job = await db.get(SyncJob, c["job_id"])
         account = await db.get(SellerAccount, c["account_id"])
-        if not records:                                   # 204: все страницы получены
-            await normalize_pending(db, org_id=job.organization_id, account_id=job.seller_account_id)  # добор, если версия изменилась
-            job.status, job.finished_at, job.attempts = "succeeded", now, 0
-            job.error_code = job.error_message = None
-            account.last_sync_at = now
-            await db.commit()
-            log.info("sync finished", extra={"ctx": {"job": str(job.id), "saved": job.records_saved}})
-            return
 
-        ids = [client.record_id(r) for r in records]      # ParseError обрабатывает вызывающий код
-        new_cursor = ids[-1]
-        if new_cursor <= job.cursor_rrd_id:
-            _fail(job, now, "pagination_stuck", "Курсор rrdId не продвигается — остановлено, чтобы не зациклиться.")
-            await db.commit()
-            return
-        saved = 0
-        for i in range(0, len(records), INSERT_CHUNK):
-            rows = [
-                {
-                    "organization_id": job.organization_id, "seller_account_id": job.seller_account_id,
-                    "source_endpoint": client.source_endpoint, "source_id": ids[i + k],
-                    "sync_job_id": job.id, "payload": rec,
-                }
-                for k, rec in enumerate(records[i : i + INSERT_CHUNK])
-            ]
-            res = await db.execute(
-                pg_insert(RawRecord).values(rows).on_conflict_do_nothing(constraint="uq_raw_records_source").returning(RawRecord.id)
-            )
-            saved += len(res.fetchall())
+        if page.done is None:
+            # --- курсорная пагинация (WB): конец данных — пустая страница (HTTP 204) ---
+            if not records:
+                await normalize_pending(db, org_id=job.organization_id, account_id=job.seller_account_id)  # добор при смене версии
+                job.status, job.finished_at, job.attempts = "succeeded", now, 0
+                job.error_code = job.error_message = None
+                account.last_sync_at = now
+                await db.commit()
+                log.info("sync finished", extra={"ctx": {"job": str(job.id), "saved": job.records_saved}})
+                return
+            ids = [client.record_id(r) for r in records]      # ParseError обрабатывает вызывающий код
+            new_cursor = ids[-1]
+            if new_cursor <= job.cursor_rrd_id:
+                _fail(job, now, "pagination_stuck", "Курсор rrdId не продвигается — остановлено, чтобы не зациклиться.")
+                await db.commit()
+                return
+        else:
+            # --- постраничный обход по дням (Ozon): страница = день, пустой день — не конец ---
+            ids = [client.record_id(r) for r in records]
+            new_cursor = page.next_cursor if page.next_cursor is not None else job.cursor_rrd_id + 1
+
+        if page.replace_range is not None:
+            # данные дня могут быть уточнены маркетплейсом: заменяем день целиком (каскадом уйдут транзакции и суммы)
+            lo, hi = page.replace_range
+            await db.execute(delete(RawRecord).where(
+                RawRecord.seller_account_id == job.seller_account_id, RawRecord.source_endpoint == client.source_endpoint,
+                RawRecord.source_id.between(lo, hi)))
+        saved = await _insert_raw(db, job, client, records, ids) if records else 0
         await normalize_pending(db, org_id=job.organization_id, account_id=job.seller_account_id)
         job.cursor_rrd_id = new_cursor
         job.pages_fetched += 1
@@ -146,13 +164,22 @@ async def _finish_ok(maker, client: SalesReportClient, c: dict, now: datetime, r
         job.records_saved += saved
         job.attempts = 0
         job.error_code = job.error_message = None
-        job.status, job.scheduled_at, job.heartbeat_at = "queued", now + interval, now
+        if page.done:
+            job.status, job.finished_at = "succeeded", now
+            account.last_sync_at = now
+        else:
+            job.status, job.scheduled_at, job.heartbeat_at = "queued", now + interval, now
         await db.commit()
-        log.info("sync page saved", extra={"ctx": {"job": str(job.id), "fetched": len(records), "saved": saved}})
+        log.info("sync page saved", extra={"ctx": {"job": str(job.id), "fetched": len(records), "saved": saved, "done": bool(page.done)}})
 
 
-async def process_next(maker: async_sessionmaker[AsyncSession], client: SalesReportClient, *, now: datetime | None = None) -> bool:
-    """Выполняет не более одного запроса. Возвращает True, если задание было взято в работу."""
+async def process_next(
+    maker: async_sessionmaker[AsyncSession], clients: dict[str, SalesReportClient] | SalesReportClient, *, now: datetime | None = None
+) -> bool:
+    """Выполняет не более одного запроса. Возвращает True, если задание было взято в работу.
+
+    Все маркетплейсы идут через один шаг: клиент выбирается по account.marketplace, а ограничение частоты —
+    seller_accounts.next_request_at с интервалом маркетплейса (registry.interval_seconds)."""
     now = now or _now()
     c = await _claim(maker, now)
     if c is None:
@@ -162,11 +189,12 @@ async def process_next(maker: async_sessionmaker[AsyncSession], client: SalesRep
         if token is None:
             await _finish_error(maker, c, now, None, code="no_token", message="У аккаунта нет токена. Подключите его заново.")
             return True
+        client = clients[c["marketplace"]] if isinstance(clients, dict) else clients   # один клиент — для тестов
         page = await client.fetch_page(
             token, date_from=c["date_from"], date_to=c["date_to"], cursor=c["cursor"],
-            limit=get_settings().wb_page_limit,
+            limit=get_settings().wb_page_limit, client_id=c["client_id"],
         )
-        await _finish_ok(maker, client, c, now, page.records)
+        await _finish_ok(maker, client, c, now, page)
     except DecryptionError:
         await _finish_error(maker, c, now, None, code="token_decrypt", message="Не удалось расшифровать токен. Подключите аккаунт заново.")
     except MarketplaceError as e:

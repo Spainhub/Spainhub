@@ -42,6 +42,7 @@ class ManualEntryOut(ManualEntryIn):
 class CostOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    marketplace: str
     nm_id: int
     vendor_code: str | None
     cost_per_unit: Decimal

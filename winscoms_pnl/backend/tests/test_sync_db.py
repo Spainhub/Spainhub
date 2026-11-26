@@ -27,7 +27,7 @@ class FakeClient:
     def __init__(self, script):
         self.script, self.cursors = list(script), []
 
-    async def fetch_page(self, token, *, date_from, date_to, cursor, limit):
+    async def fetch_page(self, token, *, date_from, date_to, cursor, limit, client_id=None):
         self.cursors.append(cursor)
         item = self.script.pop(0)
         if isinstance(item, Exception):

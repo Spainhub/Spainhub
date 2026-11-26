@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.crypto import encrypt
-from app.jobs.periods import daily_period, initial_period
+from app.integrations.registry import interval_seconds
+from app.jobs.periods import daily_period, initial_period, ozon_daily_period, ozon_initial_period
 from app.models import SellerAccount, SyncJob
 from app.services import audit
 
@@ -38,8 +39,11 @@ def set_token(acc: SellerAccount, token: str) -> None:
     acc.status = "active"
 
 
-async def create_account(db: AsyncSession, *, org_id, user_id, marketplace: str, name: str, token: str, ip) -> SellerAccount:
-    acc = SellerAccount(organization_id=org_id, marketplace=marketplace, name=name, created_by=user_id)
+async def create_account(db: AsyncSession, *, org_id, user_id, marketplace: str, name: str, token: str, ip, client_id: str | None = None) -> SellerAccount:
+    if marketplace == "ozon" and not client_id:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Для Ozon укажите Client-Id")
+    acc = SellerAccount(organization_id=org_id, marketplace=marketplace, name=name, created_by=user_id,
+                        client_id=client_id if marketplace == "ozon" else None)
     set_token(acc, token)
     db.add(acc)
     await db.flush()
@@ -55,13 +59,18 @@ async def disconnect(db: AsyncSession, acc: SellerAccount, *, user_id, ip) -> No
     audit.record(db, "seller_account.disconnected", actor=user_id, org=acc.organization_id, ip=ip, account_id=str(acc.id))
 
 
-async def start_sync(db: AsyncSession, acc: SellerAccount, *, kind: str, months: int | None, user_id, ip) -> SyncJob:
+async def start_sync(db: AsyncSession, acc: SellerAccount, *, kind: str, months: int | None, user_id, ip, today: date | None = None) -> SyncJob:
     if acc.status != "active" or acc.encrypted_token is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Аккаунт не готов к синхронизации: проверьте токен")
-    if kind == "initial":
-        p_from, p_to = initial_period(months or get_settings().history_months)
+    cfg = get_settings()
+    if acc.marketplace == "ozon":
+        # дневной отчёт Ozon доступен не более 32 дней назад — глубина фиксирована настройкой, months игнорируется
+        p_from, p_to = (ozon_initial_period(cfg.ozon_history_days, today) if kind == "initial"
+                        else ozon_daily_period(today, overlap_days=cfg.daily_sync_overlap_days_ozon))
+    elif kind == "initial":
+        p_from, p_to = initial_period(months or cfg.history_months, today)
     else:
-        p_from, p_to = daily_period()
+        p_from, p_to = daily_period(today, overlap_days=cfg.daily_sync_overlap_days_wb)
     job = SyncJob(
         organization_id=acc.organization_id, seller_account_id=acc.id, kind=kind,
         period_from=p_from, period_to=p_to, created_by=user_id,
@@ -100,4 +109,4 @@ def slot_wait_seconds(acc: SellerAccount) -> float:
 
 
 def reserve_slot(acc: SellerAccount) -> None:
-    acc.next_request_at = _now() + timedelta(seconds=get_settings().wb_min_interval_seconds)
+    acc.next_request_at = _now() + timedelta(seconds=interval_seconds(acc.marketplace))

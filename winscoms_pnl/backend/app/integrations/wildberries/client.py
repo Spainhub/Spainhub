@@ -98,7 +98,7 @@ class WildberriesClient:
             raise ParseError("В записи Wildberries нет числового rrdId — дедупликация невозможна")
         return rid
 
-    async def fetch_page(self, token: str, *, date_from: date, date_to: date, cursor: int, limit: int) -> Page:
+    async def fetch_page(self, token: str, *, date_from: date, date_to: date, cursor: int, limit: int, client_id: str | None = None) -> Page:
         resp = await self._post(token, self.build_body(date_from=date_from, date_to=date_to, cursor=cursor, limit=limit))
         log.info("wb response", extra={"ctx": {"status": resp.status_code, "cursor": cursor}})
         if resp.status_code == 204:
@@ -107,7 +107,7 @@ class WildberriesClient:
             raise self._error_for(resp)
         return Page(records=self._parse(resp))
 
-    async def validate(self, token: str) -> None:
+    async def validate(self, token: str, *, client_id: str | None = None) -> None:
         """Проверка токена одним минимальным запросом (расходует лимит так же, как обычный)."""
         d = date.today()
         resp = await self._post(token, self.build_body(date_from=d, date_to=d, cursor=0, limit=1))

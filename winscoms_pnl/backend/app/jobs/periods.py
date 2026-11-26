@@ -22,3 +22,14 @@ def daily_period(today: date | None = None, overlap_days: int = 7) -> tuple[date
     """Ежедневная загрузка с перекрытием: WB может публиковать данные с задержкой."""
     today = today or today_msk()
     return today - timedelta(days=overlap_days), today
+
+
+def ozon_initial_period(days: int, today: date | None = None) -> tuple[date, date]:
+    """Ozon: дневной отчёт доступен не более 32 дней назад; сегодняшний день ещё не сформирован — берём по вчера."""
+    today = today or today_msk()
+    return today - timedelta(days=days), today - timedelta(days=1)
+
+
+def ozon_daily_period(today: date | None = None, overlap_days: int = 7) -> tuple[date, date]:
+    today = today or today_msk()
+    return today - timedelta(days=overlap_days), today - timedelta(days=1)

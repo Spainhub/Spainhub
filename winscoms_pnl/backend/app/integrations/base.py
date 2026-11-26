@@ -5,11 +5,22 @@ from typing import Protocol
 
 @dataclass(frozen=True)
 class Page:
-    records: list[dict]          # пустой список = конец данных (для WB — HTTP 204)
+    """Страница ответа маркетплейса.
+
+    WB (курсорная пагинация): заполнен только records; пустой список = конец (HTTP 204), следующий курсор —
+    id последней записи.
+    Ozon (по дням): клиент сам задаёт next_cursor и done — пустой день не означает конец периода;
+    replace_range — диапазон source_id дня: перед вставкой записи этого диапазона заменяются (данные дня могут
+    быть уточнены маркетплейсом)."""
+
+    records: list[dict]
+    next_cursor: int | None = None
+    done: bool | None = None
+    replace_range: tuple[int, int] | None = None
 
     @property
     def is_end(self) -> bool:
-        return not self.records
+        return self.done if self.done is not None else not self.records
 
 
 class SalesReportClient(Protocol):
@@ -21,8 +32,10 @@ class SalesReportClient(Protocol):
 
     source_endpoint: str
 
-    async def validate(self, token: str) -> None: ...
+    async def validate(self, token: str, *, client_id: str | None = None) -> None: ...
 
-    async def fetch_page(self, token: str, *, date_from: date, date_to: date, cursor: int, limit: int) -> Page: ...
+    async def fetch_page(
+        self, token: str, *, date_from: date, date_to: date, cursor: int, limit: int, client_id: str | None = None
+    ) -> Page: ...
 
     def record_id(self, record: dict) -> int: ...

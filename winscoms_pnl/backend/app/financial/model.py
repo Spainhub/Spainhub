@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-NORMALIZER_VERSION = 1
+NORMALIZER_VERSION = 2   # 2: единицы (units_sold), возвраты и строки Ozon
 
 # status записи
 OK = "ok"                    # классифицирована, проверки сошлись
@@ -31,6 +31,12 @@ LINE_TYPES: dict[str, str] = {
     "spp_compensation": INFO,         # retailPrice − retailAmount (компенсация WB, уже учтена в commission_gross)
     "commission_vat": INFO,           # vwNds (часть комиссии)
     "for_pay": INFO,                  # forPay — для сверки с выплатами, не выручка и не прибыль
+    "return_revenue": REVENUE,        # возвраты (модуль); вычитаются из выручки. Ozon: сумма возвратов реализации
+    "units_sold": INFO,               # штуки реализации
+    "units_returned": INFO,           # штуки возвратов
+    # Ozon: справочная расшифровка начислений (смысл не подтверждён, в P&L не входит)
+    "ozon_bonus": INFO, "ozon_compensation": INFO, "ozon_standard_fee": INFO,
+    "ozon_bank_coinvestment": INFO, "ozon_stars": INFO, "ozon_pvz_coinvestment": INFO,
     # расходы маркетплейса
     "logistics_to_customer_sale": EXPENSE,
     "logistics_to_customer_cancel": EXPENSE,

@@ -12,7 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import ProductCost
 
-HEADERS = ["subjectName", "nmId", "vendorCode", "costPerUnit", "validFrom"]
+HEADERS = ["subjectName", "nmId", "vendorCode", "costPerUnit", "validFrom", "marketplace"]
+MARKETPLACES = {"wildberries": "wildberries", "wb": "wildberries", "ozon": "ozon"}
 SHEET = "Себестоимость"
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_UNZIPPED_BYTES = 50 * 1024 * 1024
@@ -27,28 +28,29 @@ class CostImportError(Exception):
         self.errors = errors
 
 
-async def products_for_template(db: AsyncSession, org_id: uuid.UUID) -> list[tuple[str | None, int, str | None]]:
-    """Товары, встречавшиеся в импортированных продажах: (subjectName, nmId, vendorCode)."""
+async def products_for_template(db: AsyncSession, org_id: uuid.UUID) -> list[tuple[str | None, int, str | None, str]]:
+    """Товары из импортированных продаж: (subjectName/название, nmId у WB или SKU у Ozon, артикул/offer_id, маркетплейс)."""
     rows = await db.execute(text("""
-        SELECT DISTINCT ON (ft.nm_id) rr.payload->>'subjectName', ft.nm_id, ft.vendor_code
+        SELECT DISTINCT ON (ft.marketplace, ft.nm_id)
+               coalesce(rr.payload->>'subjectName', ft.product_name), ft.nm_id, ft.vendor_code, ft.marketplace
         FROM financial_transactions ft JOIN raw_records rr ON rr.id = ft.raw_record_id
         WHERE ft.organization_id = :org AND ft.category = 'sale' AND ft.nm_id IS NOT NULL
-        ORDER BY ft.nm_id, ft.entry_date DESC"""), {"org": org_id})
-    return [(r[0], r[1], r[2]) for r in rows]
+        ORDER BY ft.marketplace, ft.nm_id, ft.entry_date DESC"""), {"org": org_id})
+    return [(r[0], r[1], r[2], r[3]) for r in rows]
 
 
-def build_template(products: list[tuple[str | None, int, str | None]]) -> bytes:
+def build_template(products: list[tuple[str | None, int, str | None, str]]) -> bytes:
     wb = Workbook()
     ws = wb.active
     ws.title = SHEET
     ws.append(HEADERS)
-    for subject, nm_id, vendor in products:
-        ws.append([subject, nm_id, vendor, None, None])
+    for subject, nm_id, vendor, marketplace in products:
+        ws.append([subject, nm_id, vendor, None, None, marketplace])
     for row in ws.iter_rows(min_row=2):
         row[2].number_format = "@"              # артикул — текст (Excel иначе съедает ведущие нули)
         row[3].number_format = "0.00"
         row[4].number_format = "yyyy-mm-dd"
-    for col, w in zip("ABCDE", (28, 14, 22, 14, 14)):
+    for col, w in zip("ABCDEF", (28, 14, 22, 14, 14, 14)):
         ws.column_dimensions[col].width = w
     help_ws = wb.create_sheet("Инструкция")
     for line in (
@@ -56,6 +58,7 @@ def build_template(products: list[tuple[str | None, int, str | None]]) -> bytes:
         "validFrom — дата, с которой действует себестоимость (формат ГГГГ-ММ-ДД). Пусто = действует с начала.",
         "Чтобы изменить себестоимость с определённой даты, добавьте новую строку с тем же nmId и новой validFrom.",
         "Строки с пустым costPerUnit пропускаются. nmId обязателен. subjectName и vendorCode — справочные.",
+        "marketplace: wildberries или ozon (пусто = wildberries). Для Ozon в колонке nmId указывается SKU Ozon, в vendorCode — offer_id.",
         "Если загрузка содержит хотя бы одну ошибку, не загружается ничего — исправьте файл и повторите.",
     ):
         help_ws.append([line])
@@ -127,7 +130,7 @@ def parse_workbook(content: bytes) -> tuple[list[dict], int]:
         raise CostImportError([_err(1, "header", "Пустой файл")])
     cols = {str(h).strip().lower(): i for i, h in enumerate(header) if h is not None}
     idx = {h: cols.get(h.lower()) for h in HEADERS}
-    missing = [h for h in ("nmId", "costPerUnit") if idx[h] is None]
+    missing = [h for h in ("nmId", "costPerUnit") if idx[h] is None]   # marketplace — необязательная колонка
     if missing:
         raise CostImportError([_err(1, "header", f"Нет обязательных колонок: {', '.join(missing)}")])
 
@@ -159,12 +162,18 @@ def parse_workbook(content: bytes) -> tuple[list[dict], int]:
             if valid_from is None:
                 errors.append(_err(n, "validFrom", "Дата в формате ГГГГ-ММ-ДД"))
         vendor = cell(row, "vendorCode")
-        if nm_id and cost is not None and valid_from:
-            key = (nm_id, valid_from)
+        mp_raw = cell(row, "marketplace")
+        marketplace = "wildberries"
+        if mp_raw is not None and str(mp_raw).strip() != "":
+            marketplace = MARKETPLACES.get(str(mp_raw).strip().lower())
+            if marketplace is None:
+                errors.append(_err(n, "marketplace", "Допустимо: wildberries или ozon"))
+        if nm_id and cost is not None and valid_from and marketplace:
+            key = (marketplace, nm_id, valid_from)
             if key in seen:
-                errors.append(_err(n, "nmId", "Повтор nmId с той же validFrom"))
+                errors.append(_err(n, "nmId", "Повтор nmId с той же validFrom для этого маркетплейса"))
             seen.add(key)
-            out.append({"nm_id": nm_id, "cost_per_unit": cost, "valid_from": valid_from,
+            out.append({"nm_id": nm_id, "cost_per_unit": cost, "valid_from": valid_from, "marketplace": marketplace,
                         "vendor_code": None if vendor is None else str(vendor)})
     if errors:
         raise CostImportError(errors[:100])
@@ -176,7 +185,7 @@ async def import_costs(db: AsyncSession, org_id: uuid.UUID, user_id, rows: list[
         chunk = [{**r, "organization_id": org_id, "currency": currency, "created_by": user_id} for r in rows[i : i + 2000]]
         stmt = pg_insert(ProductCost).values(chunk)
         stmt = stmt.on_conflict_do_update(
-            index_elements=["organization_id", "nm_id", "currency", "valid_from"],
+            index_elements=["organization_id", "marketplace", "nm_id", "currency", "valid_from"],
             set_={"cost_per_unit": stmt.excluded.cost_per_unit, "vendor_code": stmt.excluded.vendor_code, "created_by": user_id},
         )
         await db.execute(stmt)

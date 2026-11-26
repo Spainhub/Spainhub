@@ -108,7 +108,7 @@ async def test_end_to_end_usn_matches_independent_calculation(world):
     assert t.status_code == 200 and t.headers["content-type"].startswith(XLSX)
     ws = load_workbook(io.BytesIO(t.content)).active
     header = [x.value for x in ws[1]]
-    assert header == ["subjectName", "nmId", "vendorCode", "costPerUnit", "validFrom"]
+    assert header == ["subjectName", "nmId", "vendorCode", "costPerUnit", "validFrom", "marketplace"]
     nm_ids = {int(r[1].value) for r in ws.iter_rows(min_row=2)}
     assert nm_ids == {r["nmId"] for r in SALES}
 

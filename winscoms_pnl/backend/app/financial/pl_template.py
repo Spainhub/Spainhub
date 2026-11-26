@@ -49,8 +49,8 @@ def L(*a, **k) -> LineSpec:
 TEMPLATE: tuple[LineSpec, ...] = (
     L("revenue", "Выручка", None, "header"),
     L("sales_gross", "Продажи (по цене продажи)", "revenue", "imported", line_types=("sale_revenue",), in_totals=False),
-    L("returns", "Возвраты", "revenue", "imported", line_types=(), in_totals=False,
-      note="Возвраты в подтверждённых данных не встречались; при появлении операций строка помечается неполной"),
+    L("returns", "Возвраты", "revenue", "imported", line_types=("return_revenue",), in_totals=False,
+      note="Ozon: возвраты реализации из отчёта. WB: возвраты в подтверждённых данных не встречались; при появлении операций строка помечается неполной"),
     L("vat_output", "НДС с продаж", "revenue", "imported", line_types=("sale_revenue",), vat="sales", regimes=OSNO, in_totals=False),
     L("net_revenue", "Чистая выручка", None, "formula", terms=((1, "sales_gross"), (-1, "returns"), (-1, "vat_output"))),
 

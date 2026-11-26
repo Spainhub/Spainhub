@@ -25,7 +25,15 @@ class Settings(BaseSettings):
     wb_page_limit: int = 20000            # записей на страницу (API допускает до 100000)
     wb_request_timeout_seconds: int = 120
     wb_report_period: str = "daily"       # параметр period; ТРЕБУЕТ ПОДТВЕРЖДЕНИЯ по документации
-    history_months: int = 3               # глубина первичной загрузки
+    history_months: int = 3               # глубина первичной загрузки (WB)
+    # Ozon: отчёт реализации по дням доступен не более 32 календарных дней назад (подписка Premium Plus/Pro)
+    ozon_api_url: str = "https://api-seller.ozon.ru"   # адрес не из ТЗ — подтвердить
+    ozon_min_interval_seconds: int = 3    # лимиты Ozon для метода не заданы — консервативный интервал между запросами
+    ozon_history_days: int = 31           # глубина первичной загрузки Ozon (≤ 32 дней от сегодня)
+    ozon_request_timeout_seconds: int = 60
+    daily_sync_overlap_days_wb: int = 7
+    daily_sync_overlap_days_ozon: int = 7
+    daily_sync_hour_msk: int = 6          # час (МСК), после которого создаются ежедневные задания
 
     @model_validator(mode="after")
     def _forbid_unsafe_production(self) -> "Settings":

@@ -64,7 +64,7 @@ async def costs_import(
 @router.get("/costs", response_model=list[CostOut])
 async def list_costs(limit: int = Query(200, ge=1, le=1000), offset: int = Query(0, ge=0),
                      oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session)):
-    q = select(ProductCost).where(ProductCost.organization_id == oc.org_id).order_by(ProductCost.nm_id, ProductCost.valid_from).limit(limit).offset(offset)
+    q = select(ProductCost).where(ProductCost.organization_id == oc.org_id).order_by(ProductCost.marketplace, ProductCost.nm_id, ProductCost.valid_from).limit(limit).offset(offset)
     return list((await db.execute(q)).scalars())
 
 
@@ -151,13 +151,14 @@ def _range(date_from: date, date_to: date) -> None:
 async def pnl_report(
     date_from: date, date_to: date, granularity: str = Query("month", pattern="^(total|month|day)$"),
     account_id: uuid.UUID | None = None, currency: str | None = Query(None, pattern=r"^[A-Z]{3}$"),
+    marketplace: str | None = Query(None, pattern="^(wildberries|ozon)$"),
     oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session),
 ):
     _range(date_from, date_to)
     if account_id:
         (await _check_account(db, oc, account_id))
     return await pnl_service.build_pnl(db, org_id=oc.org_id, account_id=account_id, d1=date_from, d2=date_to,
-                                       granularity=granularity, currency=currency)
+                                       granularity=granularity, currency=currency, marketplace=marketplace)
 
 
 @router.get("/reports/pnl/drilldown")
@@ -195,7 +196,7 @@ async def pnl_drilldown(
                    c.cost::text AS cost_per_unit, (ft.quantity * c.cost)::text AS cogs
             FROM financial_transactions ft
             LEFT JOIN LATERAL (SELECT pc.cost_per_unit AS cost FROM product_costs pc
-                WHERE pc.organization_id = ft.organization_id AND pc.nm_id = ft.nm_id AND pc.currency = ft.currency
+                WHERE pc.organization_id = ft.organization_id AND pc.marketplace = ft.marketplace AND pc.nm_id = ft.nm_id AND pc.currency = ft.currency
                   AND pc.valid_from <= ft.entry_date ORDER BY pc.valid_from DESC LIMIT 1) c ON true
             WHERE ft.organization_id = :org AND ft.category = 'sale' AND ft.status IN ('ok','review')
               AND ft.entry_date BETWEEN :d1 AND :d2 AND ft.currency = :cur {acc_sql.format(a='ft')}

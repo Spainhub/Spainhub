@@ -149,6 +149,8 @@ def _sale(r: _Reader, rec: NormalizedRecord) -> None:
     if rec.quantity != 1:
         rec.issues.append(f"sale_quantity:{rec.quantity}")   # количество ≠ 1 не встречалось — формулу не проверяли
 
+    if isinstance(rec.quantity, int) and rec.quantity >= 0:
+        _add(rec, "units_sold", Decimal(rec.quantity))
     _add(rec, "sale_revenue", v["retailPriceWithDisc"])
     _add(rec, "sale_buyer_amount", v["retailAmount"])
     _add(rec, "acquiring", v["acquiringFee"])

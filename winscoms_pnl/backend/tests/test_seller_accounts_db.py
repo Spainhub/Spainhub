@@ -6,7 +6,7 @@ from sqlalchemy import text
 from app.core.crypto import decrypt
 from app.db.session import set_rls_context
 from app.integrations.errors import AuthError
-from app.integrations.wildberries.client import get_wb_client
+from app.integrations.registry import get_clients
 from tests.conftest import needs_db, setup_org
 
 pytestmark = needs_db
@@ -17,7 +17,7 @@ class FakeWB:
     def __init__(self, error=None):
         self.error, self.calls = error, 0
 
-    async def validate(self, token):
+    async def validate(self, token, *, client_id=None):
         self.calls += 1
         assert token == TOKEN
         if self.error:
@@ -30,13 +30,13 @@ async def world(admin, login_as, app):
     a = await setup_org(admin, f"A-{tag}", [(f"adm-{tag}@example.com", "admin"), (f"mem-{tag}@example.com", "member"), (f"vw-{tag}@example.com", "viewer")])
     b = await setup_org(admin, f"B-{tag}", [(f"b-{tag}@example.com", "admin")])
     fake = FakeWB()
-    app.dependency_overrides[get_wb_client] = lambda: fake
+    app.dependency_overrides[get_clients] = lambda: {"wildberries": fake, "ozon": fake}
     yield {
         "a": a, "b": b, "fake": fake, "tag": tag, "admin": admin,
         "adm": await login_as(f"adm-{tag}@example.com"), "mem": await login_as(f"mem-{tag}@example.com"),
         "vw": await login_as(f"vw-{tag}@example.com"), "bad": await login_as(f"b-{tag}@example.com"),
     }
-    app.dependency_overrides.pop(get_wb_client, None)
+    app.dependency_overrides.pop(get_clients, None)
 
 
 async def create(w, who="adm", org="a", name="Магазин", token=TOKEN):

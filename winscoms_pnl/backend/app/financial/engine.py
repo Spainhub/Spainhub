@@ -49,6 +49,7 @@ class PeriodInputs:
     manual: dict[str, tuple[Decimal, int]] = field(default_factory=dict)   # category → (сумма, число записей)
     cogs: CogsInput = field(default_factory=CogsInput)
     import_issues: int = 0                                        # строк inconsistent + unclassified (не unmapped/review)
+    gap_notes: dict[str, str] = field(default_factory=dict)       # line_type → почему у маркетплейса нет данных (не нули)
     unclassified_money: bool = False                              # есть суммы вне правил (unmapped:*) или неподтверждённые типы
 
 
@@ -132,13 +133,23 @@ def compute_period(inp: PeriodInputs, cfg: Settings, template: tuple[LineSpec, .
                 if inp.import_issues and s.id not in ("returns", "penalties") and s.line_types:
                     r.status = INCOMPLETE
                     r.notes.append(f"В импорте {inp.import_issues} строк с ошибками/неизвестным типом")
-                if s.id in ("returns", "penalties"):
+                gaps = sorted({inp.gap_notes[t] for t in s.line_types if t in inp.gap_notes})
+                if gaps:                                   # у части маркетплейсов нет данных по строке — это пробел, не ноль
+                    r.status = INCOMPLETE
+                    r.notes.extend(gaps)
+                if s.id == "penalties":
                     r.value = ZERO
                     if inp.import_issues or inp.unclassified_money:
                         r.status = INCOMPLETE
-                        r.notes.append("Есть неклассифицированные операции — возможны возвраты/штрафы")
+                        r.notes.append("Есть неклассифицированные операции — возможны штрафы")
                     else:
                         r.notes.append("Операций этого типа в импортированных данных нет")
+                elif s.id == "returns":
+                    if inp.import_issues or inp.unclassified_money:
+                        r.status = INCOMPLETE
+                        r.notes.append("Есть неклассифицированные операции — возможны возвраты")
+                    elif amount == 0:
+                        r.notes.append("Возвратов в импортированных данных нет")
 
         elif s.kind == "manual":
             amount, count = inp.manual.get(s.category, (ZERO, 0))

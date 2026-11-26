@@ -7,16 +7,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import uuid
 
 from app.financial.model import NORMALIZER_VERSION
-from app.integrations.registry import NORMALIZERS
+from app.integrations.registry import ENDPOINT_MARKETPLACE, NORMALIZERS
 from app.models import FinancialEntry, FinancialTransaction, RawRecord
 
 log = logging.getLogger("winscoms.normalize")
-MARKETPLACE_BY_PREFIX = {"wb:": "wildberries"}
 BATCH = 2000
 
 
 def _marketplace(source_endpoint: str) -> str:
-    return next((m for p, m in MARKETPLACE_BY_PREFIX.items() if source_endpoint.startswith(p)), "unknown")
+    return next((m for p, m in ENDPOINT_MARKETPLACE.items() if source_endpoint.startswith(p)), "unknown")
 
 
 async def normalize_pending(db: AsyncSession, *, org_id: uuid.UUID, account_id: uuid.UUID) -> int:
