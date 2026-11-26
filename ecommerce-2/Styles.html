@@ -844,4 +844,25 @@ img, svg, video { max-width: 100%; }
   .login-card { min-height: min(580px, 80vh); min-height: min(580px, 80dvh); padding: 36px var(--s-5); }
   .login { align-items: center; padding-top: var(--s-3); }
 }
+
+/* ---------- Roles ---------- */
+.user-role { color: #a3a8b3; font-size: var(--fs-xs); white-space: nowrap; }   /* light grey */
+.user-role:empty { display: none; }
+.login-role { display: block; min-height: 1.3em; margin-top: 2px; font-size: var(--fs-xs); color: #a3a8b3; }
+.ro-note { margin-bottom: var(--s-3); padding: var(--s-2) var(--s-3); border-radius: var(--r-sm); background: var(--tint-mist); color: var(--muted); font-size: var(--fs-sm); }
+.k-locked { cursor: default; }
+.k-locked .k-grip { visibility: hidden; }
+/* Viewer: creation and editing controls are not shown at all */
+#app[data-role="Viewer"] .menu-wrap,
+#app[data-role="Viewer"] [data-act="link-new"],
+#app[data-role="Viewer"] [data-act="link-edit"],
+#app[data-role="Viewer"] [data-act="link-del"] { display: none !important; }
+#app[data-role="Viewer"] .cal-day[data-act="new-meeting-day"] { cursor: default; }
+/* Object that is not the user's: the card is read-only */
+.drawer.ro [data-act="ent-save"], .drawer.ro [data-act="ent-delete"], .drawer.ro .doc-add, .drawer.ro [data-act="ent-link-add"],
+.drawer.ro [data-act="doc-edit"], .drawer.ro [data-act="doc-del"], .drawer.ro [data-act="link-edit"], .drawer.ro [data-act="link-del"],
+.drawer.ro .cl-add, .drawer.ro [data-act="cl-edit"], .drawer.ro [data-act="cl-del"], .drawer.ro [data-act="voter-add"], .drawer.ro .voter-add { display: none !important; }
+@media (max-width: 760px) {
+  .user span.user-role { display: inline; font-size: 11px; }
+}
 </style>

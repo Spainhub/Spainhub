@@ -164,7 +164,8 @@ var AUX = {
   Links: ['link_id', 'source_id', 'source_type', 'target_id', 'target_type', 'link_type', 'note', 'created_by', 'created_at'],
   Documents: ['doc_id', 'entity_id', 'entity_type', 'doc_name', 'doc_url', 'added_by', 'created_at'],
   // password (column D): each participant's own login password
-  Users: ['name', 'email', 'role', 'password'],
+  // Role (column E): access role of the participant: Admin | Manager | Viewer
+  Users: ['name', 'email', 'role', 'password', 'Role'],
   Log: ['timestamp', 'user', 'action', 'entity_type', 'entity_id', 'field', 'old_value', 'new_value'],
   Settings: ['key', 'value'],
   // Checklist items of tasks, subtasks and meetings. confirmed: '1' or ''
@@ -187,7 +188,7 @@ var KANBAN_STATUS = { progress: 'In Progress', planned: 'Not Started', done: 'Do
 var NON_TEXT_COLS = { progress: true, blocked: true };
 
 /** Bump when columns/sheets are added: setupIfNeeded_ then runs setup() once for already deployed spreadsheets. */
-var SCHEMA_VERSION = '3';
+var SCHEMA_VERSION = '4';
 
 /** Ключи настроек, разрешённые к изменению из интерфейса. */
 var SETTING_KEYS = ['project_description'];
@@ -235,7 +236,7 @@ function apiTable_() {
     createLink: createLink, updateLink: updateLink, deleteLink: deleteLink, setParent: setParent,
     addDocument: addDocument, updateDocument: updateDocument, deleteDocument: deleteDocument,
     addUser: addUser, saveSetting: saveSetting,
-    getInfo: getInfo, getInfoData: getInfoData, getUsers: getUsers, getApprovalsRegister: getApprovalsRegister, setApprovalVoters: setApprovalVoters,
+    getInfo: getInfo, getInfoData: getInfoData, getUsers: getUsers, getLoginUsers: getLoginUsers, getApprovalsRegister: getApprovalsRegister, setApprovalVoters: setApprovalVoters,
     castVote: castVote, moveTask: moveTask, getExchangeCards: getExchangeCards,
     getProjectTable: getProjectTable, getTickerText: getTickerText,
     addChecklistItem: addChecklistItem, updateChecklistItem: updateChecklistItem,
@@ -370,8 +371,8 @@ var USERS_HEADER_WORDS = ['name', 'имя', 'имя и фамилия', 'фио'
   'сотрудник', 'пользователь', 'user', 'users', 'login', 'логин'];
 
 /**
- * Makes A1:D1 of the participants sheet the canonical header (name, email, role, password).
- * The directory is read by position (A:D), so the header text never decides where the data is.
+ * Makes A1:E1 of the participants sheet the canonical header (name, email, role, password, Role).
+ * The directory is read by position (A:E), so the header text never decides where the data is.
  * If row 1 holds a participant instead of a header, a header row is inserted above it.
  */
 function normalizeUsersHeader_(sh) {
@@ -379,7 +380,7 @@ function normalizeUsersHeader_(sh) {
     var a1 = String(sh.getRange(1, 1).getValue()).trim().toLowerCase();
     if (a1 !== '' && USERS_HEADER_WORDS.indexOf(a1) === -1) sh.insertRowBefore(1);
   }
-  sh.getRange(1, 1, 1, 4).setValues([AUX.Users.slice(0, 4)]);
+  sh.getRange(1, 1, 1, 5).setValues([AUX.Users.slice(0, 5)]);
 }
 
 function ensureSheet_(ss, name, headers) {
@@ -727,6 +728,10 @@ function api_(token, fn, opts) {
   var lock = null;
   try {
     var session = auth_(token);
+    if (opts && opts.perm) {                  // access check BEFORE any lock or sheet work: a refused request costs almost nothing
+      throttleDenied_(session.user);
+      try { opts.perm(session); } catch (pe) { if (pe && pe.code === 'FORBIDDEN') noteDenied_(session.user); throw pe; }
+    }
     if (opts && opts.write) {
       lock = LockService.getScriptLock();
       lock.waitLock(20000);
@@ -741,17 +746,18 @@ function api_(token, fn, opts) {
 
 /**
  * Participants directory, read BY POSITION from columns A:D of the Users sheet
- * (A name, B email, C role, D password), starting at row 2. Values are taken as displayed in the
+ * (A name, B email, C role, D password, E access Role), starting at row 2. Values are taken as displayed in the
  * cells, so a numeric password such as 2026 stays "2026". Blank names are skipped.
  */
 function readUsersAD_() {
   var sh = sheet_('Users');
   var last = sh.getLastRow(), rows = [];
   if (last > 1) {
-    sh.getRange(2, 1, last - 1, 4).getDisplayValues().forEach(function (r, i) {
+    sh.getRange(2, 1, last - 1, 5).getDisplayValues().forEach(function (r, i) {
       var name = String(r[0]).trim();
       if (!name) return;
-      rows.push({ name: name, email: String(r[1]).trim(), role: String(r[2]).trim(), password: String(r[3]).trim(), _row: i + 2 });
+      rows.push({ name: name, email: String(r[1]).trim(), role: String(r[2]).trim(), password: String(r[3]).trim(),
+        access: normRole_(r[4]), _row: i + 2 });
     });
   }
   return { sh: sh, rows: rows };
@@ -759,7 +765,7 @@ function readUsersAD_() {
 
 /** Participants without the password column (safe to send to the client). */
 function publicUsers_() {
-  return readUsersAD_().rows.map(function (r) { return { name: r.name, email: r.email, role: r.role }; });
+  return readUsersAD_().rows.map(function (r) { return { name: r.name, email: r.email, role: r.role, access: r.access }; });
 }
 
 /** Names of participants who can log in: present in the directory with a password in column D. */
@@ -769,6 +775,16 @@ function loginNames_() {
     if (r.password !== '' && !seen[r.name.toLowerCase()]) { seen[r.name.toLowerCase()] = true; out.push(r.name); }
   });
   return out;
+}
+
+/** Sets the access role of a participant (Users, column E). Internal helper, also used by the demo. */
+function setUserRole_(name, role) {
+  ensureUsers_([name]);
+  var tbl = readUsersAD_();
+  tbl.rows.forEach(function (r) {
+    if (r.name.toLowerCase() === String(name).toLowerCase()) tbl.sh.getRange(r._row, 5).setValue(String(role));
+  });
+  CacheService.getScriptCache().remove('role:' + String(name).trim().toLowerCase());
 }
 
 /** Sets a participant's password (creates the participant if needed). Internal helper, also used by the demo. */
@@ -792,6 +808,24 @@ function getUsers() {
       return { ok: false, error: 'Пароли участников ещё не заданы' };      // participants exist, nobody can log in yet
     }
     return { ok: true, data: names };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err) };
+  }
+}
+
+/**
+ * Login screen list: names with the access role of each (shown in small grey text under the name field).
+ * Public like getUsers; e-mails and passwords are never returned.
+ */
+function getLoginUsers() {
+  try {
+    setupIfNeeded_();
+    var seen = {}, out = [];
+    readUsersAD_().rows.forEach(function (r) {
+      if (r.password !== '' && !seen[r.name.toLowerCase()]) { seen[r.name.toLowerCase()] = true; out.push({ name: r.name, role: r.access }); }
+    });
+    if (!out.length && readUsersAD_().rows.length) return { ok: false, error: 'Пароли участников ещё не заданы' };
+    return { ok: true, data: out };
   } catch (err) {
     return { ok: false, error: String(err && err.message || err) };
   }
@@ -830,7 +864,7 @@ function login(password, userName) {
     lock = LockService.getScriptLock();
     lock.waitLock(20000);
     writeLog_(user, [['login', 'system', '', '', '', '']]);
-    return { ok: true, data: { token: token, user: user } };
+    return { ok: true, data: { token: token, user: user, role: row.access } };
   } catch (err) {
     return { ok: false, error: String(err && err.message || err) };
   } finally {
@@ -848,7 +882,7 @@ function logout(token) {
 }
 
 function checkSession(token) {
-  return api_(token, function (s) { return { user: s.user }; });
+  return api_(token, function (s) { return { user: s.user, role: userRole_(s.user) }; });
 }
 
 /** Menu item: reports what the login screen will see (participants found, how many can log in). */
@@ -945,6 +979,7 @@ function getAllData(token) {
     return {
       meta: buildMeta_(),
       user: session.user,
+      role: userRole_(session.user),
       register: register.map(pub_),
       checklist: readAll_('Checklist').rows.map(pub_),
       entities: entities,
@@ -955,6 +990,100 @@ function getAllData(token) {
       recentLog: recent
     };
   });
+}
+
+/* ============================================================================
+ * 8b. РОЛИ И ПРАВА ДОСТУПА (Users, столбец E «Role»)
+ *   Admin   — полный доступ, правит любые данные.
+ *   Manager — управляет только объектами, где он ответственный (исполнитель / организатор / участник согласования).
+ *   Viewer  — только просмотр.
+ * Проверка выполняется ДО блокировки и обращения к листам, а повторяющиеся запрещённые запросы притормаживаются.
+ * ========================================================================== */
+
+var ROLE_ADMIN = 'Admin', ROLE_MANAGER = 'Manager', ROLE_VIEWER = 'Viewer';
+var ROLE_RU = { Admin: 'Администратор', Manager: 'Менеджер', Viewer: 'Наблюдатель' };
+var DENY_LIMIT = 8, DENY_WINDOW_SEC = 60;       // after 8 refused requests in a minute the user waits for the window to pass
+
+/** Normalizes the text of the Role cell (English or Russian, any case). Empty or unknown -> Viewer (the safe default). */
+function normRole_(v) {
+  var t = String(v === null || v === undefined ? '' : v).trim().toLowerCase();
+  if (t === 'admin' || t === 'administrator' || t === 'админ' || t === 'администратор') return ROLE_ADMIN;
+  if (t === 'manager' || t === 'менеджер' || t === 'руководитель') return ROLE_MANAGER;
+  return ROLE_VIEWER;
+}
+
+/** Current role of a participant (cached for 30 s so refused requests do not read the sheet). */
+function userRole_(name) {
+  var key = 'role:' + String(name || '').trim().toLowerCase();
+  var cache = CacheService.getScriptCache(), hit = cache.get(key);
+  if (hit) return hit;
+  var role = ROLE_VIEWER, want = String(name || '').trim().toLowerCase();
+  readUsersAD_().rows.forEach(function (r) { if (r.name.toLowerCase() === want) role = r.access; });
+  cache.put(key, role, 30);
+  return role;
+}
+
+function forbidden_(msg) {
+  var e = new Error(msg || 'Недостаточно прав для этого действия');
+  e.code = 'FORBIDDEN';
+  return e;
+}
+
+/** Refused requests are counted per user; past the limit the request is rejected without any other work. */
+function throttleDenied_(user) {
+  var n = Number(CacheService.getScriptCache().get('deny:' + String(user).toLowerCase()) || 0);
+  if (n >= DENY_LIMIT) {
+    var e = new Error('Слишком много запрещённых действий подряд. Подождите минуту.');
+    e.code = 'THROTTLED';
+    throw e;
+  }
+}
+function noteDenied_(user) {
+  var cache = CacheService.getScriptCache(), k = 'deny:' + String(user).toLowerCase();
+  cache.put(k, String(Number(cache.get(k) || 0) + 1), DENY_WINDOW_SEC);
+}
+
+/** Who is responsible for an object: assignee (organizer), and for approvals also initiator and approver. */
+function isOwner_(type, row, user) {
+  var names = [row.assignee];
+  if (type === 'approval') names.push(row.initiator, row.approver);
+  return names.some(function (n) { return n && sameName_(n, user); });
+}
+
+var NO_VIEWER_MSG = 'Роль «Наблюдатель»: доступен только просмотр';
+var NOT_OWNER_MSG = 'Менеджер управляет только объектами, где он назначен ответственным';
+
+/** Throws unless the user may change the object `id`. */
+function assertCanWrite_(session, id) {
+  var role = userRole_(session.user);
+  if (role === ROLE_ADMIN) return;
+  if (role !== ROLE_MANAGER) throw forbidden_(NO_VIEWER_MSG);
+  var f = findEntity_(id);
+  if (f && !isOwner_(f.type, f.row, session.user)) throw forbidden_(NOT_OWNER_MSG + ': ' + f.row.name);
+}
+/** Creating: a manager may create only objects that are assigned to them. */
+function permCreate_(session, type, data) {
+  var role = userRole_(session.user);
+  if (role === ROLE_ADMIN) return;
+  if (role !== ROLE_MANAGER) throw forbidden_(NO_VIEWER_MSG);
+  if (!isOwner_(type, data || {}, session.user)) throw forbidden_('Менеджер может создавать только объекты, где он назначен ответственным');
+}
+/** Links: a manager may change a link only if one of its two ends is their own object. */
+function assertCanLink_(session, sourceId, targetId) {
+  var role = userRole_(session.user);
+  if (role === ROLE_ADMIN) return;
+  if (role !== ROLE_MANAGER) throw forbidden_(NO_VIEWER_MSG);
+  var ok = [sourceId, targetId].some(function (id) { var f = id ? findEntity_(id) : null; return f && isOwner_(f.type, f.row, session.user); });
+  if (!ok) throw forbidden_('Связь можно менять только у своих объектов');
+}
+function linkRow_(linkId) { return readAll_('Links').rows.filter(function (r) { return r.link_id === linkId; })[0]; }
+function docRow_(docId) { return readAll_('Documents').rows.filter(function (r) { return r.doc_id === docId; })[0]; }
+
+function permNotViewer_(session) {
+  if (userRole_(session.user) === ROLE_VIEWER) throw forbidden_(NO_VIEWER_MSG);
+}
+function permAdmin_(session) {
+  if (userRole_(session.user) !== ROLE_ADMIN) throw forbidden_('Это действие доступно только администратору');
 }
 
 /* ============================================================================
@@ -969,7 +1098,7 @@ function ensureUsers_(names) {
   names.forEach(function (n) {
     n = String(n || '').trim();
     if (n && !known[n.toLowerCase()]) {
-      tbl.sh.getRange(tbl.sh.getLastRow() + 1, 1, 1, 4).setValues([[n, '', '', '']]);   // no password: cannot log in until one is set
+      tbl.sh.getRange(tbl.sh.getLastRow() + 1, 1, 1, 5).setValues([[n, '', '', '', '']]);   // no password: cannot log in until one is set
       known[n.toLowerCase()] = true;
     }
   });
@@ -984,9 +1113,9 @@ function addUser(token, user) {
     if (tbl.rows.some(function (r) { return r.name.toLowerCase() === name.toLowerCase(); })) {
       throw new Error('Такой пользователь уже есть');
     }
-    tbl.sh.getRange(tbl.sh.getLastRow() + 1, 1, 1, 4).setValues([[name, String(user.email || '').trim(), String(user.role || '').trim(), '']]);
+    tbl.sh.getRange(tbl.sh.getLastRow() + 1, 1, 1, 5).setValues([[name, String(user.email || '').trim(), String(user.role || '').trim(), '', ROLE_VIEWER]]);
     return { name: name };
-  }, { write: true });
+  }, { write: true, perm: permAdmin_ });
 }
 
 /**
@@ -996,7 +1125,7 @@ function addUser(token, user) {
 function createEntity(token, type, data, link) {
   return api_(token, function (session) {
     return doCreate_(type, data, link, session.user);
-  }, { write: true });
+  }, { write: true, perm: function (s) { permCreate_(s, type, data); } });
 }
 
 function doCreate_(type, data, linkSpec, user) {
@@ -1051,7 +1180,7 @@ function updateEntity(token, id, changes) {
     var f0 = findEntity_(id);
     if (f0 && changes && Object.prototype.hasOwnProperty.call(changes, 'status')) assertCanComplete_(f0, String(changes.status));
     return doUpdate_(id, changes, session.user);
-  }, { write: true });
+  }, { write: true, perm: function (s) { assertCanWrite_(s, id); } });
 }
 
 function doUpdate_(id, changes, user) {
@@ -1120,7 +1249,7 @@ function deleteEntity(token, id) {
     f.tbl.sh.deleteRow(f.row._row);
     writeLog_(session.user, entries);
     return { id: id };
-  }, { write: true });
+  }, { write: true, perm: function (s) { assertCanWrite_(s, id); } });
 }
 
 /* ============================================================================
@@ -1194,7 +1323,7 @@ function createLink(token, l) {
   return api_(token, function (session) {
     var link = checkLink_(l || {}, readAll_('Links').rows);
     return addLink_(link, session.user);
-  }, { write: true });
+  }, { write: true, perm: function (s) { assertCanLink_(s, l && l.source_id, l && l.target_id); } });
 }
 
 function updateLink(token, linkId, changes) {
@@ -1213,7 +1342,7 @@ function updateLink(token, linkId, changes) {
     var out = pub_(cur);
     Object.keys(link).forEach(function (k) { out[k] = link[k]; });
     return out;
-  }, { write: true });
+  }, { write: true, perm: function (s) { var c = linkRow_(linkId); assertCanLink_(s, c && c.source_id, c && c.target_id); } });
 }
 
 function deleteLink(token, linkId) {
@@ -1224,7 +1353,7 @@ function deleteLink(token, linkId) {
     tbl.sh.deleteRow(cur._row);
     writeLog_(session.user, [['link_delete', cur.source_type, cur.source_id, 'link', describeLink_(cur), '']]);
     return { link_id: linkId };
-  }, { write: true });
+  }, { write: true, perm: function (s) { var c = linkRow_(linkId); assertCanLink_(s, c && c.source_id, c && c.target_id); } });
 }
 
 /** Меняет родителя объекта (пустой parentId — снять родителя). */
@@ -1245,7 +1374,7 @@ function setParent(token, id, parentId) {
     }
     if (link) addLink_(link, session.user);
     return { changed: true };
-  }, { write: true });
+  }, { write: true, perm: function (s) { assertCanWrite_(s, id); } });
 }
 
 /* ============================================================================
@@ -1276,7 +1405,7 @@ function addDocument(token, entityId, name, url) {
     appendObj_(tbl.sh, tbl.headers, doc);
     writeLog_(session.user, [['doc_add', f.type, entityId, 'document', '', d.doc_name]]);
     return doc;
-  }, { write: true });
+  }, { write: true, perm: function (s) { assertCanWrite_(s, entityId); } });
 }
 
 function updateDocument(token, docId, changes) {
@@ -1297,7 +1426,7 @@ function updateDocument(token, docId, changes) {
     var out = pub_(cur);
     out.doc_name = d.doc_name; out.doc_url = d.doc_url;
     return out;
-  }, { write: true });
+  }, { write: true, perm: function (s) { var d = docRow_(docId); assertCanWrite_(s, d && d.entity_id); } });
 }
 
 function deleteDocument(token, docId) {
@@ -1308,7 +1437,7 @@ function deleteDocument(token, docId) {
     tbl.sh.deleteRow(cur._row);
     writeLog_(session.user, [['doc_delete', cur.entity_type, cur.entity_id, 'document', cur.doc_name, '']]);
     return { doc_id: docId };
-  }, { write: true });
+  }, { write: true, perm: function (s) { var d = docRow_(docId); assertCanWrite_(s, d && d.entity_id); } });
 }
 
 /* ============================================================================
@@ -1325,7 +1454,7 @@ function saveSetting(token, key, value) {
     setSetting_(key, value);
     writeLog_(session.user, [['setting', 'project', 'PRJ', key, old, value]]);
     return { changed: true };
-  }, { write: true });
+  }, { write: true, perm: permAdmin_ });
 }
 
 /* ============================================================================
@@ -1448,7 +1577,7 @@ function setApprovalVoters(token, approvalId, voters) {
     }
     syncApproval_(approvalId, session.user);
     return { voters: list };
-  }, { write: true });
+  }, { write: true, perm: function (s) { assertCanWrite_(s, approvalId); } });
 }
 
 /** Голос участника. Голосовать можно только от своего имени (имя входа = участник). */
@@ -1478,7 +1607,7 @@ function castVote(token, approvalId, voter, vote, comment) {
     writeLog_(session.user, entries);
     syncApproval_(approvalId, session.user);
     return { changed: true, status: findEntity_(approvalId).row.status };
-  }, { write: true });
+  }, { write: true, perm: permNotViewer_ });
 }
 
 /** Пункт меню: пересчитать статусы всех согласований по реестру (после ручных правок листа). */
@@ -1525,7 +1654,7 @@ function moveTask(token, id, column) {
     var res = doUpdate_(id, changes, session.user);
     res.overdue = !!f.row.deadline && f.row.deadline < todayStr_() && status !== 'Done';
     return res;
-  }, { write: true });
+  }, { write: true, perm: function (s) { assertCanWrite_(s, id); } });
 }
 
 /* ============================================================================
@@ -1764,6 +1893,8 @@ function checklistEntity_(entityId) {
   return f;
 }
 
+function checklistRow_(itemId) { return readAll_('Checklist').rows.filter(function (r) { return r.item_id === itemId; })[0]; }
+
 function checklistItem_(itemId) {
   var tbl = readAll_('Checklist');
   var row = tbl.rows.filter(function (r) { return r.item_id === itemId; })[0];
@@ -1779,7 +1910,7 @@ function addChecklistItem(token, entityId, text, assignee) {
     var row = addChecklistRow_(f.row, normalizeChecklistItem_({ text: text, assignee: assignee }), session.user);
     syncChecklistStatus_(entityId, session.user);          // a new unconfirmed item reopens a completed object
     return pub_(row);
-  }, { write: true });
+  }, { write: true, perm: function (s) { assertCanWrite_(s, entityId); } });
 }
 
 /** Changes the text and/or the assignee. A new assignee has not confirmed anything yet, so the item is unconfirmed. */
@@ -1802,7 +1933,7 @@ function updateChecklistItem(token, itemId, changes) {
     var out = pub_(it.row);
     Object.keys(patch).forEach(function (k) { out[k] = patch[k]; });
     return out;
-  }, { write: true });
+  }, { write: true, perm: function (s) { var it = checklistRow_(itemId); assertCanWrite_(s, it && it.entity_id); } });
 }
 
 function deleteChecklistItem(token, itemId) {
@@ -1813,7 +1944,7 @@ function deleteChecklistItem(token, itemId) {
     writeLog_(session.user, [['check_delete', f.type, f.row.id, 'checklist', it.row.text + ' — ' + it.row.assignee, '']]);
     syncChecklistStatus_(f.row.id, session.user);         // the remaining items may now all be confirmed
     return { item_id: itemId };
-  }, { write: true });
+  }, { write: true, perm: function (s) { var it = checklistRow_(itemId); assertCanWrite_(s, it && it.entity_id); } });
 }
 
 /** Confirms / unconfirms an item. Only the person assigned to the item may do it. */
@@ -1834,7 +1965,7 @@ function setChecklistConfirmed(token, itemId, confirmed) {
     var out = pub_(it.row);
     Object.keys(patch).forEach(function (k) { out[k] = patch[k]; });
     return out;
-  }, { write: true });
+  }, { write: true, perm: permNotViewer_ });
 }
 
 /* ============================================================================
@@ -2026,6 +2157,8 @@ function seedDemo() {
   try {
     // Demo participants get the password 2026 (set real passwords in Users, column D)
     ['Анна Смирнова', 'Иван Петров', 'Мария Кузнецова', 'Дмитрий Орлов'].forEach(function (n) { setUserPassword_(n, '2026'); });
+    // Demo roles (Users, column E): Anna - Admin, Ivan and Maria - Manager, Dmitry - Viewer
+    setUserRole_('Анна Смирнова', ROLE_ADMIN); setUserRole_('Иван Петров', ROLE_MANAGER); setUserRole_('Мария Кузнецова', ROLE_MANAGER); setUserRole_('Дмитрий Орлов', ROLE_VIEWER);
     var mk = function (type, data, parent) {
       return doCreate_(type, data, parent ? { other_id: parent, link_type: 'parent' } : null, me).entity.id;
     };

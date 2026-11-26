@@ -23,6 +23,7 @@
     tbl: { rows: null, err: '', q: '', collapsed: {}, cmOpen: {} },
     logFilter: { entity_type: '', date_from: '', date_to: '', entity_id: '' },
     drawer: null,
+    role: '',
     modalButtons: []
   };
 
@@ -106,11 +107,65 @@
       run[method].apply(run, args);
     });
   }
+  /* ---------- Roles and access (Users, column E): Admin, Manager, Viewer ---------- */
+  var ROLE_RU = { Admin: 'Администратор', Manager: 'Менеджер', Viewer: 'Наблюдатель' };
+  function roleLabel(r) { return ROLE_RU[r] || ROLE_RU.Viewer; }
+  var MSG_VIEWER = 'Роль «Наблюдатель»: доступен только просмотр';
+  var MSG_OWNER = 'Менеджер управляет только объектами, где он назначен ответственным';
+  /** Responsible person of an object: assignee (organizer); for approvals also the initiator and the approver. */
+  function isOwner(type, e) {
+    var names = [e.assignee];
+    if (type === 'approval') names.push(e.initiator, e.approver);
+    return names.some(function (n) { return n && sameName(n, S.user); });
+  }
+  function canWriteEntity(e) {
+    if (!e) return false;
+    if (S.role === 'Admin') return true;
+    return S.role === 'Manager' && isOwner(e._type, e);
+  }
+  function canCreateAny() { return S.role === 'Admin' || S.role === 'Manager'; }
+
+  /**
+   * Same rules as the server. A forbidden action is refused HERE, before any request leaves the browser,
+   * so a mistaken click never reaches the table or blocks the screen. Returns the reason or ''.
+   */
+  function guardWrite(method, a) {
+    if (!S.role || S.role === 'Admin') return '';
+    if (S.role !== 'Manager') return READ_ONLY_OK[method] ? '' : (WRITE_METHODS[method] ? MSG_VIEWER : '');
+    var d = S.data || {}, e, it, l;
+    function own(id) { var x = S.idx && S.idx.byId[id]; return !x || isOwner(x._type, x) ? '' : MSG_OWNER + ': ' + x.name; }
+    switch (method) {
+      case 'saveSetting': case 'addUser': return 'Это действие доступно только администратору';
+      case 'createEntity': return isOwner(a[0], a[1] || {}) ? '' : 'Менеджер может создавать только объекты, где он назначен ответственным';
+      case 'updateEntity': case 'deleteEntity': case 'moveTask': case 'setParent': case 'setApprovalVoters':
+      case 'addChecklistItem': case 'addDocument': return own(a[0]);
+      case 'updateChecklistItem': case 'deleteChecklistItem':
+        it = (d.checklist || []).filter(function (c) { return c.item_id === a[0]; })[0]; return it ? own(it.entity_id) : '';
+      case 'updateDocument': case 'deleteDocument':
+        it = (d.documents || []).filter(function (c) { return c.doc_id === a[0]; })[0]; return it ? own(it.entity_id) : '';
+      case 'createLink': l = a[0] || {}; return (own(l.source_id) === '' || own(l.target_id) === '') ? '' : 'Связь можно менять только у своих объектов';
+      case 'updateLink': case 'deleteLink':
+        l = (d.links || []).filter(function (c) { return c.link_id === a[0]; })[0];
+        return !l || own(l.source_id) === '' || own(l.target_id) === '' ? '' : 'Связь можно менять только у своих объектов';
+    }
+    return '';
+  }
+  var WRITE_METHODS = { createEntity: 1, updateEntity: 1, deleteEntity: 1, moveTask: 1, setParent: 1, setApprovalVoters: 1, addChecklistItem: 1,
+    updateChecklistItem: 1, deleteChecklistItem: 1, setChecklistConfirmed: 1, addDocument: 1, updateDocument: 1, deleteDocument: 1,
+    createLink: 1, updateLink: 1, deleteLink: 1, saveSetting: 1, addUser: 1, castVote: 1 };
+  var READ_ONLY_OK = {};
+  var forbiddenReload = 0;
+
   /** Вызов с токеном сессии; при истёкшей сессии возвращает на экран входа. */
   function authCall(method) {
-    var args = [method, S.token].concat(Array.prototype.slice.call(arguments, 1));
+    var rest = Array.prototype.slice.call(arguments, 1);
+    var why = WRITE_METHODS[method] ? guardWrite(method, rest) : '';
+    if (why) { var den = new Error(why); den.code = 'FORBIDDEN'; den.denied = true; return Promise.reject(den); }   // nothing is sent
+    var args = [method, S.token].concat(rest);
     return call.apply(null, args).catch(function (err) {
       if (err.code === 'AUTH') showLogin('Сессия истекла, войдите снова');
+      // the role may have been changed in the table: refresh it once so the screen matches the server
+      if ((err.code === 'FORBIDDEN') && !forbiddenReload) { forbiddenReload = 1; reload().catch(function () { }).then(function () { setTimeout(function () { forbiddenReload = 0; }, 5000); }); }
       throw err;
     });
   }
@@ -182,7 +237,9 @@
   function loadParticipants() {
     var sel = $('#loginName'), btn = $('#loginForm button[type=submit]'), note = $('#loginEmpty');
     sel.innerHTML = '<option value="">Загрузка…</option>'; sel.disabled = true; btn.disabled = true; note.hidden = true;
-    call('getUsers').then(function (names) {
+    call('getLoginUsers').then(function (users) {
+      var names = users.map(function (u) { return u.name; });
+      S.loginRoles = {}; users.forEach(function (u) { S.loginRoles[u.name] = u.role; });
       if (!names.length) {
         sel.innerHTML = '<option value="">—</option>';
         note.textContent = 'Список участников пуст'; note.hidden = false;
@@ -193,8 +250,14 @@
       sel.innerHTML = '<option value="">Выберите имя</option>' + names.map(function (n) {
         return '<option value="' + esc(n) + '"' + (n === last ? ' selected' : '') + '>' + esc(n) + '</option>';
       }).join('');
-      sel.disabled = false; btn.disabled = false;
+      sel.disabled = false; btn.disabled = false; showLoginRole();
     }).catch(function (err) { sel.innerHTML = '<option value="">—</option>'; note.textContent = err.message; note.hidden = false; });
+  }
+
+  /** Role of the selected participant, in light grey text under the name field. */
+  function showLoginRole() {
+    var el = $('#loginRole'), n = $('#loginName').value;
+    el.textContent = n && S.loginRoles && S.loginRoles[n] ? 'Роль: ' + roleLabel(S.loginRoles[n]) : '';
   }
 
   function showLogin(msg) {
@@ -230,7 +293,7 @@
   /* ---------- Загрузка данных ---------- */
   function loadAll() {
     return authCall('getAllData').then(function (data) {
-      S.data = data; S.meta = data.meta; S.user = data.user;
+      S.data = data; S.meta = data.meta; S.user = data.user; setRole(data.role);
       buildIndex();
       $('#userName').textContent = S.user;
       $('#usersList').innerHTML = data.users.map(function (u) { return '<option value="' + esc(u.name) + '">'; }).join('');
@@ -240,10 +303,17 @@
     });
   }
 
+  /** Stores the role, shows it in the header and switches the access-dependent styles. */
+  function setRole(r) {
+    S.role = r || 'Viewer';
+    $('#userRole').textContent = roleLabel(S.role);
+    $('#app').setAttribute('data-role', S.role);
+  }
+
   /** Перечитать данные и перерисовать открытую вкладку и разделы карточки. */
   function reload() {
     return authCall('getAllData').then(function (data) {
-      S.data = data; S.meta = data.meta;
+      S.data = data; S.meta = data.meta; setRole(data.role);
       buildIndex();
       $('#usersList').innerHTML = data.users.map(function (u) { return '<option value="' + esc(u.name) + '">'; }).join('');
       renderTab(S.tab, true);
@@ -821,7 +891,7 @@
     var late = isOverdue(t), blk = isBlocked(t) && t.status !== 'Done', pct = effProgress(t);
     var days = late ? Math.round((pd(today()) - pd(t.deadline)) / DAY) : 0;
     var tip = t.id + ' · ' + t.name + (t.description ? '\n' + t.description : '') + (blk ? '\nБлокировка: ' + (t.block_reason || 'причина не указана') : '');
-    return '<div class="k-card t-' + t._type + (blk ? ' blocked' : '') + (late ? ' late' : '') + '" data-act="open" data-id="' + esc(t.id) + '" title="' + esc(tip) + '">' +
+    return '<div class="k-card t-' + t._type + (blk ? ' blocked' : '') + (late ? ' late' : '') + (canWriteEntity(t) ? '' : ' k-locked') + '" data-act="open" data-id="' + esc(t.id) + '" title="' + esc(tip) + '">' +
       '<span class="k-grip" aria-hidden="true"></span>' +
       '<div class="k-type">' + typeTag(t._type) + '<span class="muted small">' + esc(t.id) + '</span></div>' +
       '<div class="k-title">' + esc(t.name) + '</div>' +
@@ -866,6 +936,7 @@
   function dragStart(ev) {
     var card = ev.target.closest && ev.target.closest('.k-card');
     if (!card || ev.button > 0 || S.tab !== 'kanban') return;
+    if (card.classList.contains('k-locked')) return;      // not the user's object: it cannot be moved, nothing is sent
     // мышью тянем за любое место карточки, пальцем — только за «ручку» (чтобы колонка прокручивалась)
     if (ev.pointerType !== 'mouse' && !ev.target.closest('.k-grip')) return;
     drag = { card: card, id: card.getAttribute('data-id'), from: card.closest('.kb-col').getAttribute('data-col'),
@@ -916,6 +987,7 @@
       return;
     }
     var e = S.idx.byId[id]; if (!e) return;
+    if (!canWriteEntity(e)) { toast(S.role === 'Manager' ? MSG_OWNER : MSG_VIEWER, true); return; }
     var prev = { status: e.status, progress: e.progress };
     e.status = KB_STATUS[to];
     if (to === 'done') e.progress = 100;
@@ -1436,6 +1508,7 @@
   }
   /** The creator sets up the checklist; objects without a recorded creator fall back to their assignee (as on the server). */
   function clCanSetup(e) {
+    if (!canWriteEntity(e)) return false;
     if (e.created_by) return sameName(e.created_by, S.user);
     return !e.assignee || sameName(e.assignee, S.user);
   }
@@ -1466,7 +1539,7 @@
         '" aria-label="Подтверждено пунктов"><i style="width:' + pct + '%"></i></div>';
     }
     h += st.total ? '<ul class="cl-list">' + items.map(function (i) {
-      var done = i.confirmed === '1', own = sameName(i.assignee, S.user);
+      var done = i.confirmed === '1', own = sameName(i.assignee, S.user) && S.role !== 'Viewer';
       return '<li class="cl-item' + (done ? ' is-done' : '') + '" data-item="' + esc(i.item_id) + '">' +
         '<label class="cl-check"' + (own ? '' : ' title="Подтвердить может только ' + esc(i.assignee) + '"') + '>' +
         '<input type="checkbox" data-act="cl-toggle" data-id="' + esc(i.item_id) + '"' + (done ? ' checked' : '') + (own ? '' : ' disabled') + '>' +
@@ -1513,8 +1586,10 @@
   function openEntity(type, id, preset) {
     var cfg = S.meta.types[type], e = id ? S.idx.byId[id] : null;
     if (id && !e) { toast('Объект не найден', true); return; }
-    S.drawer = { type: type, id: id || null, newChecklist: [], base: e ? { status: e.status, progress: e.progress } : null };
+    if (!id && !canCreateAny()) { toast(MSG_VIEWER, true); return; }
     preset = preset || {};
+    if (!id && S.role === 'Manager' && !preset.assignee) preset.assignee = S.user;   // a manager creates items for themselves
+    S.drawer = { type: type, id: id || null, newChecklist: [], base: e ? { status: e.status, progress: e.progress } : null };
     var vals = {};
     cfg.fields.forEach(function (f) {
       vals[f.key] = e ? e[f.key] : (preset[f.key] !== undefined ? preset[f.key] : (f.dflt !== undefined ? f.dflt : ''));
@@ -1575,7 +1650,21 @@
         }).join('') : '<div class="muted small">Изменений нет</div>';
       }).catch(function () { });
     }
+    applyDrawerAccess();
     var first = $('#f_name'); if (first && !e) first.focus();
+  }
+
+  /** Read-only card: when the user may not change this object the fields are locked and the edit buttons are hidden. */
+  function applyDrawerAccess() {
+    var d = S.drawer, dr = $('#drawer'); if (!d || !d.id) { dr.classList.remove('ro'); return; }
+    var e = S.idx.byId[d.id], ro = !!e && !canWriteEntity(e);
+    dr.classList.toggle('ro', ro);
+    if (!ro) return;
+    $$('#entForm input, #entForm select, #entForm textarea, #parentSel, #voterNew').forEach(function (x) { x.disabled = true; });
+    if (!$('#roNote')) {
+      var body = $('.drawer-body', dr);
+      body.insertAdjacentHTML('afterbegin', '<div id="roNote" class="ro-note">Только просмотр. ' + esc(S.role === 'Manager' ? MSG_OWNER + '.' : 'Роль «' + roleLabel(S.role) + '».') + '</div>');
+    }
   }
 
   function closeDrawer() {
@@ -1591,6 +1680,7 @@
     var d = S.drawer; if (!d || !d.id) return;
     var e = S.idx.byId[d.id]; if (!e) { closeDrawer(); return; }
     var cfg = S.meta.types[d.type];
+    setTimeout(applyDrawerAccess, 0);
 
     var sp = $('#secParent');
     if (sp) {
@@ -1690,7 +1780,7 @@
     return '<h4>Голосование</h4><p class="small muted">Итог: ' + pill(e) + ' · ' + vs.agree + ' из ' + vs.total + ' согласны. ' +
       (hasMe ? '' : 'Вы не участник голосования: войдите под именем участника, чтобы проголосовать.') + '</p>' +
       vs.rows.map(function (v) {
-        var mine = v.voter.toLowerCase() === me;
+        var mine = v.voter.toLowerCase() === me && S.role !== 'Viewer';
         var when = v.vote_date ? '<div class="cmt">' + esc(fmtTs(v.vote_date)) + '</div>' : '';
         if (!mine) {
           return '<div class="vote-row"><span class="who">' + esc(v.voter) + '</span>' + votePill(v.vote) +
@@ -2111,6 +2201,7 @@
 
   /* ---------- Запуск ---------- */
   $('#loginForm').addEventListener('submit', onLogin);
+  $('#loginName').addEventListener('change', showLoginRole);
   var saved = load('ec2_token');
   if (saved) {
     S.token = saved;
