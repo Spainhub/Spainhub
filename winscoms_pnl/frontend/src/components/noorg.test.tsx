@@ -26,7 +26,7 @@ describe("пользователь без организации", () => {
     renderApp("/connections");
     await userEvent.type(await screen.findByLabelText("Название компании"), "ООО Ромашка");
     await userEvent.click(screen.getByRole("button", { name: "Создать и войти в организацию" }));
-    expect(await screen.findByText("Подключите Wildberries")).toBeInTheDocument();         // после создания — сразу к подключению
+    expect(await screen.findByText("Подключите магазин")).toBeInTheDocument();         // после создания — сразу к подключению
     const join = calls.find((c) => c.url.pathname.endsWith("/members"))!;
     expect(JSON.parse(String(join.init?.body))).toMatchObject({ user_id: "u1", role: "admin" });
   });

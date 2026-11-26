@@ -6,7 +6,7 @@ import { jsonError, me, mockFetch, ORG } from "../../test/fixtures";
 import { renderApp } from "../../test/render";
 
 const B = `/api/v1/orgs/${ORG}/seller-accounts`;
-const acc = (over: Partial<SellerAccount> = {}): SellerAccount => ({ id: "a1", marketplace: "wildberries", name: "Магазин 1", token_hint: "ab12", status: "active", last_validated_at: null, last_sync_at: "2026-07-11T10:00:00Z", created_at: "2026-07-01T00:00:00Z", ...over });
+const acc = (over: Partial<SellerAccount> = {}): SellerAccount => ({ id: "a1", marketplace: "wildberries", name: "Магазин 1", client_id: null, token_hint: "ab12", status: "active", last_validated_at: null, last_sync_at: "2026-07-11T10:00:00Z", created_at: "2026-07-01T00:00:00Z", ...over });
 const job = (over: Partial<SyncJob> = {}): SyncJob => ({ id: "j1", seller_account_id: "a1", kind: "initial", period_from: "2026-07-01", period_to: "2026-07-31", status: "succeeded", pages_fetched: 2, records_fetched: 592, records_saved: 592, attempts: 0, error_code: null, error_message: null, scheduled_at: "2026-07-01T00:00:00Z", started_at: null, finished_at: null, created_at: "2026-07-01T10:00:00Z", ...over });
 const summary = { raw_records: 592, normalized: 592, by_status: { ok: 590, review: 2 }, by_category: {}, needs_attention: 2 };
 
@@ -33,8 +33,8 @@ describe("подключения", () => {
     let list: SellerAccount[] = [];
     const { calls } = mockFetch({ ...routes(), [`GET ${B}`]: () => list, [`POST ${B}`]: () => { list = [acc()]; return acc(); } });
     renderApp("/connections");
-    expect(await screen.findByText("Подключите Wildberries")).toBeInTheDocument();      // пустое состояние сразу ведёт к подключению
-    expect(screen.getByText("Где взять токен")).toBeInTheDocument();
+    expect(await screen.findByText("Подключите магазин")).toBeInTheDocument();      // пустое состояние сразу ведёт к подключению
+    expect(screen.getByText("Где взять ключи (Wildberries)")).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/Название магазина/), "Магазин 1");
     const tokenInput = screen.getByLabelText(/API-токен Wildberries/);
     expect(tokenInput).toHaveAttribute("type", "password");
@@ -104,6 +104,42 @@ describe("подключения", () => {
     renderApp("/connections");
     await userEvent.click(await screen.findByRole("button", { name: "+ Подключить аккаунт" }));
     expect(within(await screen.findByRole("dialog")).getByLabelText(/API-токен/)).toHaveAttribute("type", "password");
+  });
+
+  it("Ozon: форма просит Client-Id и Api-Key, отправляет их и не показывает ключ", async () => {
+    let list: SellerAccount[] = [];
+    const { calls } = mockFetch({ ...routes(), [`GET ${B}`]: () => list, [`POST ${B}`]: () => { list = [acc({ marketplace: "ozon", name: "Ozon магазин", client_id: "98765", token_hint: "6789" })]; return list[0]; } });
+    renderApp("/connections");
+    await userEvent.click(await screen.findByRole("radio", { name: "Ozon" }));
+    expect(screen.getByLabelText(/Client-Id Ozon/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Api-Key Ozon/)).toHaveAttribute("type", "password");
+    expect(screen.getByText(/Premium Plus или Premium Pro/)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/Название магазина/), "Ozon магазин");
+    await userEvent.type(screen.getByLabelText(/Client-Id Ozon/), "98765");
+    await userEvent.type(screen.getByLabelText(/Api-Key Ozon/), "ozon-secret-key-0123456789");
+    await userEvent.click(screen.getByRole("button", { name: "Подключить аккаунт" }));
+    expect(await screen.findByText("Ozon магазин", { selector: "h2" })).toBeInTheDocument();
+    expect(JSON.parse(String(calls.find((c) => c.method === "POST")!.init?.body))).toEqual({ marketplace: "ozon", name: "Ozon магазин", client_id: "98765", token: "ozon-secret-key-0123456789" });
+    expect(document.body.textContent).not.toContain("ozon-secret-key");
+  });
+
+  it("карточка Ozon: Client-Id, подпись Api-Key, загрузка за 31 день без параметра months", async () => {
+    const oz = acc({ marketplace: "ozon", name: "Ozon магазин", client_id: "98765" });
+    const { calls } = mockFetch({ ...routes("admin", [oz]), [`POST ${B}/a1/sync`]: job({ status: "queued" }) });
+    renderApp("/connections");
+    expect(await screen.findByText("Client-Id")).toBeInTheDocument();
+    expect(screen.getByText("98765")).toBeInTheDocument();
+    expect(screen.getByText("Api-Key")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Загрузить за 31 день" }));
+    expect(await screen.findByText(/последние 31 день/)).toBeInTheDocument();
+    expect(JSON.parse(String(calls.find((c) => c.url.pathname.endsWith("/a1/sync"))!.init?.body))).toEqual({});
+  });
+
+  it("несколько магазинов разных маркетплейсов показываются списком", async () => {
+    mockFetch({ ...routes("admin", [acc(), acc({ id: "a2", marketplace: "ozon", name: "Ozon магазин", client_id: "1" })]), [`GET ${B}/a2/sync-jobs`]: [], [`GET ${B}/a2/normalization`]: summary });
+    renderApp("/connections");
+    expect(await screen.findByText("Магазин 1", { selector: "h2" })).toBeInTheDocument();
+    expect(await screen.findByText("Ozon магазин", { selector: "h2" })).toBeInTheDocument();
   });
 
   it("читателю недоступны добавление и управление", async () => {

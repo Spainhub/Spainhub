@@ -28,7 +28,7 @@ DATA_GAPS: dict[str, frozenset[str]] = {
         "storage", "acceptance", "advertising", "deduction_other",
     }),
 }
-GAP_NOTE = {"ozon": "В отчёте реализации Ozon нет логистики, хранения, рекламы и прочих услуг — они не учтены"}
+GAP_NOTE = {"ozon": "В отчёте реализации Ozon нет логистики и услуг (хранение, реклама) — они не учтены"}
 LOGISTICS_LINE_TYPES = ("logistics_to_customer_sale", "logistics_to_customer_cancel", "logistics_from_customer_cancel", "logistics_other")
 
 

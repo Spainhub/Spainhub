@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { api, ApiError } from "../../api/client";
-import type { NormalizationSummary, SellerAccount, SyncJob } from "../../api/types";
+import type { Marketplace, NormalizationSummary, SellerAccount, SyncJob } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { PageHeader } from "../../components/PageHeader";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Modal, Notice, Spinner } from "../../components/ui";
@@ -15,30 +15,55 @@ const ACC_LABEL: Record<SellerAccount["status"], [string, "ok" | "error" | "neut
   active: ["Подключён", "ok"], auth_error: ["Нужен новый токен", "error"], disconnected: ["Отключён", "neutral"],
 };
 
-function AddAccount({ orgId, onDone }: { orgId: string; onDone: () => void }) {
+const MP_TITLE: Record<Marketplace, string> = { wildberries: "Wildberries", ozon: "Ozon" };
+
+function AddAccount({ orgId, onDone, marketplace, setMarketplace }: { orgId: string; onDone: () => void; marketplace: Marketplace; setMarketplace: (m: Marketplace) => void }) {
   const [name, setName] = useState("");
   const [token, setToken] = useState("");
+  const [clientId, setClientId] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const ozon = marketplace === "ozon";
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true); setErr(null);
     try {
-      await api.post(`/orgs/${orgId}/seller-accounts`, { marketplace: "wildberries", name: name.trim(), token: token.trim() });
-      setName(""); setToken(""); onDone();
+      await api.post(`/orgs/${orgId}/seller-accounts`, { marketplace, name: name.trim(), token: token.trim(), client_id: ozon ? clientId.trim() : undefined });
+      setName(""); setToken(""); setClientId(""); onDone();
     } catch (x) { setErr(x instanceof ApiError ? x.message : "Не удалось добавить"); } finally { setBusy(false); }
   }
   return (
-    <form onSubmit={submit} className="form-grid" aria-label="Добавить аккаунт Wildberries">
+    <form onSubmit={submit} className="form-grid" aria-label="Добавить аккаунт маркетплейса">
+      <div className="segmented" role="radiogroup" aria-label="Маркетплейс">
+        {(["wildberries", "ozon"] as Marketplace[]).map((m) => (
+          <button key={m} type="button" role="radio" aria-checked={marketplace === m} className={marketplace === m ? "active" : ""} onClick={() => setMarketplace(m)}>{MP_TITLE[m]}</button>
+        ))}
+      </div>
       <Field label="Название магазина" hint="Для вас, например «Основной магазин»"><input value={name} onChange={(e) => setName(e.target.value)} required maxLength={200} autoFocus /></Field>
-      <Field label="API-токен Wildberries" hint="Токен категории «Финансы». После сохранения он не показывается и хранится в зашифрованном виде."><input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} required minLength={10} /></Field>
+      {ozon && <Field label="Client-Id Ozon" hint="Числовой идентификатор из раздела API ключей личного кабинета Ozon"><input inputMode="numeric" value={clientId} onChange={(e) => setClientId(e.target.value)} required maxLength={64} pattern="[0-9A-Za-z_\-]+" /></Field>}
+      <Field label={ozon ? "Api-Key Ozon" : "API-токен Wildberries"} hint={ozon ? "Ключ с доступом к финансовым отчётам. После сохранения он не показывается и хранится в зашифрованном виде." : "Токен категории «Финансы». После сохранения он не показывается и хранится в зашифрованном виде."}>
+        <input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} required minLength={10} />
+      </Field>
       {err && <Notice kind="error">{err}</Notice>}
       <div className="form-actions"><Button type="submit" variant="primary" disabled={busy}>{busy ? "Подключаем…" : "Подключить аккаунт"}</Button></div>
     </form>
   );
 }
 
-function TokenHelp() {
+function TokenHelp({ marketplace = "wildberries" }: { marketplace?: Marketplace }) {
+  if (marketplace === "ozon") {
+    return (
+      <>
+        <ol className="steps">
+          <li>В личном кабинете Ozon Seller откройте раздел API-ключей и создайте ключ.</li>
+          <li>Скопируйте <b>Client-Id</b> и <b>Api-Key</b> и вставьте их в форму.</li>
+          <li>Отчёт реализации по дням доступен при подписке <b>Premium Plus или Premium Pro</b>; без неё Ozon вернёт «доступ запрещён».</li>
+          <li>Ozon отдаёт дневные данные не старше 32 дней — мы загружаем их автоматически каждый день, чтобы история не терялась.</li>
+        </ol>
+        <p className="muted small">Логистика, хранение и реклама Ozon в этом отчёте не содержатся — в сводке они помечены «нет данных».</p>
+      </>
+    );
+  }
   return (
     <ol className="steps">
       <li>В личном кабинете Wildberries откройте раздел доступа к API и создайте токен.</li>
@@ -71,10 +96,11 @@ function Account({ orgId, acc, canManage, reload }: { orgId: string; acc: Seller
   const [label, tone] = ACC_LABEL[acc.status];
 
   return (
-    <Card title={<>{acc.name} <Badge tone={tone}>{label}</Badge></>} className="account">
+    <Card title={<>{acc.name} <Badge tone="neutral">{MP_TITLE[acc.marketplace] ?? acc.marketplace}</Badge> <Badge tone={tone}>{label}</Badge></>} className="account">
       <dl className="meta">
-        <div><dt>Маркетплейс</dt><dd>Wildberries</dd></div>
-        <div><dt>Токен</dt><dd>•••• {acc.token_hint ?? ""}</dd></div>
+        <div><dt>Маркетплейс</dt><dd>{MP_TITLE[acc.marketplace] ?? acc.marketplace}</dd></div>
+        {acc.client_id && <div><dt>Client-Id</dt><dd>{acc.client_id}</dd></div>}
+        <div><dt>{acc.marketplace === "ozon" ? "Api-Key" : "Токен"}</dt><dd>•••• {acc.token_hint ?? ""}</dd></div>
         <div><dt>Проверен</dt><dd>{formatDateTime(acc.last_validated_at)}</dd></div>
         <div><dt>Последняя успешная загрузка</dt><dd>{formatDateTime(acc.last_sync_at)}</dd></div>
       </dl>
@@ -83,14 +109,14 @@ function Account({ orgId, acc, canManage, reload }: { orgId: string; acc: Seller
       {canManage && (
         <>
           <div className="actions">
-            <Button variant="primary" disabled={busy || acc.status !== "active" || active} onClick={() => act(async () => { await api.post(`${base}/sync`, { months: 3 }); setMsg({ kind: "info", text: "Загрузка запущена: последние 3 месяца. Лимит Wildberries — 1 запрос в минуту, это займёт время." }); jobs.reload(); })}>Загрузить за 3 месяца</Button>
+            <Button variant="primary" disabled={busy || acc.status !== "active" || active} onClick={() => act(async () => { await api.post(`${base}/sync`, acc.marketplace === "ozon" ? {} : { months: 3 }); setMsg({ kind: "info", text: acc.marketplace === "ozon" ? "Загрузка запущена: последние 31 день (дальше Ozon не отдаёт). Дальше данные подтягиваются автоматически каждый день." : "Загрузка запущена: последние 3 месяца. Лимит Wildberries — 1 запрос в минуту, это займёт время." }); jobs.reload(); })}>{acc.marketplace === "ozon" ? "Загрузить за 31 день" : "Загрузить за 3 месяца"}</Button>
             <Button disabled={busy} onClick={() => act(async () => { const r = await api.post<{ valid: boolean; message: string }>(`${base}/validate`); setMsg({ kind: r.valid ? "ok" : "error", text: r.message }); reload(); })}>Проверить подключение</Button>
           </div>
         </>
       )}
       {newToken !== null && (
         <form className="form-grid" onSubmit={(e) => { e.preventDefault(); act(async () => { await api.put(`${base}/token`, { token: newToken.trim() }); setNewToken(null); setMsg({ kind: "ok", text: "Токен заменён. Проверьте подключение." }); reload(); }); }}>
-          <Field label="Новый токен"><input type="password" autoComplete="off" value={newToken} onChange={(e) => setNewToken(e.target.value)} required minLength={10} /></Field>
+          <Field label={acc.marketplace === "ozon" ? "Новый Api-Key" : "Новый токен"}><input type="password" autoComplete="off" value={newToken} onChange={(e) => setNewToken(e.target.value)} required minLength={10} /></Field>
           <div className="form-actions"><Button type="button" onClick={() => setNewToken(null)}>Отмена</Button><Button type="submit" variant="primary" disabled={busy}>Сохранить токен</Button></div>
         </form>
       )}
@@ -134,27 +160,28 @@ export default function ConnectionsPage() {
   const org = orgId!;
   const list = useAsync(() => api.get<SellerAccount[]>(`/orgs/${org}/seller-accounts`), [org]);
   const [adding, setAdding] = useState(false);
+  const [mp, setMp] = useState<Marketplace>("wildberries");
   const empty = list.data?.length === 0;
   return (
     <>
-      <PageHeader title="Подключения" subtitle="Аккаунты маркетплейсов, из которых загружаются финансовые отчёты"
+      <PageHeader title="Подключения" subtitle="Магазины на маркетплейсах, из которых загружаются финансовые отчёты. Все магазины организации видны в одном дашборде"
         actions={isOrgAdmin && !empty && list.data ? <Button variant="primary" onClick={() => setAdding(true)}>+ Подключить аккаунт</Button> : undefined} />
       {list.loading && !list.data && <Spinner />}
       {list.error && <ErrorState message={list.error} onRetry={list.reload} />}
       {empty && isOrgAdmin && (
         <div className="hero">
-          <Card title="Подключите Wildberries">
-            <p className="muted">Мы будем автоматически загружать отчёты о продажах и считать по ним P&amp;L. Токен нужен только для чтения финансовых данных.</p>
-            <div className="hero-grid"><AddAccount orgId={org} onDone={list.reload} /><div><h3>Где взять токен</h3><TokenHelp /></div></div>
+          <Card title="Подключите магазин">
+            <p className="muted">Подключите Wildberries и/или Ozon: мы будем ежедневно загружать финансовые отчёты и считать по ним P&amp;L и сводку по всем магазинам. Ключ нужен только для чтения финансовых данных.</p>
+            <div className="hero-grid"><AddAccount orgId={org} onDone={list.reload} marketplace={mp} setMarketplace={setMp} /><div><h3>Где взять ключи ({MP_TITLE[mp]})</h3><TokenHelp marketplace={mp} /></div></div>
           </Card>
         </div>
       )}
       {empty && !isOrgAdmin && <EmptyState title="Аккаунтов пока нет" hint="Подключить Wildberries может администратор организации." />}
       {list.data?.map((a) => <Account key={a.id} orgId={org} acc={a} canManage={isOrgAdmin} reload={list.reload} />)}
       {adding && (
-        <Modal title="Подключить Wildberries" onClose={() => setAdding(false)}>
-          <AddAccount orgId={org} onDone={() => { setAdding(false); list.reload(); }} />
-          <h3>Где взять токен</h3><TokenHelp />
+        <Modal title="Подключить магазин" onClose={() => setAdding(false)}>
+          <AddAccount orgId={org} onDone={() => { setAdding(false); list.reload(); }} marketplace={mp} setMarketplace={setMp} />
+          <h3>Где взять ключи ({MP_TITLE[mp]})</h3><TokenHelp marketplace={mp} />
         </Modal>
       )}
     </>

@@ -1,10 +1,10 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { jsonError, me, mockFetch, ORG, report } from "./test/fixtures";
+import { jsonError, me, mockFetch, ORG, overview, report } from "./test/fixtures";
 import { renderApp } from "./test/render";
 
-const dash = { [`GET /api/v1/orgs/${ORG}/reports/pnl`]: report({ granularity: "total" }) };
+const dash = { [`GET /api/v1/orgs/${ORG}/reports/overview`]: overview() };
 
 describe("вход и защита маршрутов", () => {
   it("неавторизованного отправляет на вход, защищённые данные не запрашиваются", async () => {
@@ -42,7 +42,7 @@ describe("вход и защита маршрутов", () => {
   });
 
   it("пункт «Администрирование» виден только администратору платформы", async () => {
-    mockFetch({ "GET /api/v1/auth/me": me("admin", true), ...dash, [`GET /api/v1/orgs/${ORG}/reports/pnl`]: report({ granularity: "total" }) });
+    mockFetch({ "GET /api/v1/auth/me": me("admin", true), ...dash });
     renderApp("/");
     expect(await screen.findByRole("link", { name: "Администрирование" })).toBeInTheDocument();
   });

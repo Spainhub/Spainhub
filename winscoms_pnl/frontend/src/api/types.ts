@@ -19,7 +19,8 @@ export interface PnlReport {
   periods: string[]; lines: PnlLine[];
 }
 
-export interface SellerAccount { id: string; marketplace: string; name: string; token_hint: string | null; status: "active" | "auth_error" | "disconnected"; last_validated_at: string | null; last_sync_at: string | null; created_at: string }
+export type Marketplace = "wildberries" | "ozon";
+export interface SellerAccount { id: string; marketplace: Marketplace; name: string; client_id: string | null; token_hint: string | null; status: "active" | "auth_error" | "disconnected"; last_validated_at: string | null; last_sync_at: string | null; created_at: string }
 export interface SyncJob {
   id: string; seller_account_id: string; kind: string; period_from: string; period_to: string;
   status: "queued" | "running" | "succeeded" | "failed" | "partial" | "cancelled";
@@ -29,8 +30,27 @@ export interface SyncJob {
 export interface NormalizationSummary { raw_records: number; normalized: number; by_status: Record<string, number>; by_category: Record<string, number>; needs_attention: number }
 
 export interface ManualEntry { id: number; entry_date: string; category: string; amount: string; currency: string; description: string | null; seller_account_id: string | null; marketplace: string | null; created_at: string }
-export interface Cost { id: number; nm_id: number; vendor_code: string | null; cost_per_unit: string; currency: string; valid_from: string }
+export interface Cost { id: number; marketplace: Marketplace; nm_id: number; vendor_code: string | null; cost_per_unit: string; currency: string; valid_from: string }
 export interface OrgSettings { tax_regime: "usn_income" | "osno"; usn_rate: string; profit_tax_rate: string; vat_sales_rate: string; vat_services_rate: string }
 export interface Organization { id: string; name: string; is_active: boolean }
 export interface AdminUser { id: string; email: string; full_name: string | null; is_active: boolean; is_platform_admin: boolean }
 export interface DrilldownResponse { line: string; kind: "import" | "manual" | "cogs"; items: Record<string, unknown>[] }
+
+export type MetricStatus = "ok" | "incomplete" | "missing" | "blocked";
+export interface Metric { value: string | null; status: MetricStatus; notes: string[]; preliminary: string | null }
+export type MetricKey =
+  | "revenue" | "logistics" | "profit" | "returns" | "sales_gross" | "commission" | "commission_pct" | "marketplace_costs" | "cogs"
+  | "units_sold" | "units_returned" | "return_rate_pct" | "avg_price" | "profit_margin_pct" | "payout";
+export type Metrics = Record<MetricKey, Metric>;
+export type SeriesPoint = Record<"revenue" | "logistics" | "profit", Metric>;
+export interface MarketplaceOverview {
+  marketplace: Marketplace; title: string; accounts: number; has_data: boolean; metrics: Metrics; previous: Metrics;
+  series: Record<string, SeriesPoint>;
+  coverage: { days_in_range: number; days_with_data: number; missing_days_count: number }; needs_attention: number;
+}
+export interface Overview {
+  date_from: string; date_to: string; previous_from: string; previous_to: string; granularity: "total" | "month" | "day";
+  currency: string; tax_regime: string; periods: string[]; has_any_data: boolean;
+  total: { metrics: Metrics; previous: Metrics; series: Record<string, SeriesPoint> };
+  marketplaces: MarketplaceOverview[];
+}

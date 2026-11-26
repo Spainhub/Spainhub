@@ -126,3 +126,17 @@ table.pnl tbody th { font-weight: normal; padding-left: calc(12px + var(--lvl, 0
   .form-two { grid-template-columns: 1fr; } .page-actions { width: 100%; } .page-actions .btn { flex: 1; }
   .setup-steps li { flex-wrap: wrap; } .setup-steps li .btn { width: 100%; margin-left: 36px; }
 }
+
+/* ---- v3: несколько маркетплейсов ---- */
+.segmented { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; align-self: flex-start; }
+.segmented button { background: var(--bg); border: 0; padding: 8px 16px; font: inherit; cursor: pointer; color: var(--muted); } .segmented button + button { border-left: 1px solid var(--border); }
+.segmented button.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.section-title { font-size: 15px; margin: 20px 0 8px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
+.kpis-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .mp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; } .mp-grid .card { margin: 0; }
+.mp-title { display: inline-flex; align-items: center; gap: 8px; } .mp-title .sw { margin: 0; width: 12px; height: 12px; border-radius: 3px; }
+.gbars { width: 100%; max-height: 300px; } .gb-axis { stroke: var(--border); stroke-width: 1; } .gb-val { font-size: 11px; fill: var(--text); font-variant-numeric: tabular-nums; }
+.gb-label { font-size: 13px; fill: var(--text); } .gb-na { fill: #f3f3f4; stroke: var(--border); stroke-dasharray: 3 2; } .gb-na-text { font-size: 10px; fill: var(--muted); }
+.legend-list { list-style: none; display: flex; gap: 18px; padding: 0; margin: 8px 0 0; flex-wrap: wrap; font-size: 13px; } .legend-list .sw { margin: 0 6px 0 0; }
+table.extra th[scope=row] { font-weight: normal; position: static; } table.extra td, table.extra th { white-space: normal; }
+@media (max-width: 860px) { .kpis-3 { grid-template-columns: 1fr; } .mp-grid { grid-template-columns: 1fr; } }
+.mp-card .kpi-note { font-size: 12px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
