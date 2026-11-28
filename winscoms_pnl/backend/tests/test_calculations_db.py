@@ -35,11 +35,11 @@ async def world(admin, login_as, maker):
     return {"admin": admin, "a": a, "b": b, "ua": await login_as(f"a-{tag}@example.com")}
 
 
-async def seed(maker, org, marketplace, rows, day=date(2026, 7, 5)):
+async def seed(maker, org, marketplace, rows, day=date(2026, 7, 5), name="s"):
     """rows: payload'ы; каждый получает транзакцию (как после нормализации)."""
     async with maker() as db:
         await set_rls_context(db, platform_admin=True)
-        acc = SellerAccount(organization_id=org, marketplace=marketplace, name="s", encrypted_token=encrypt("secret-key-0123456789"), token_hint="6789")
+        acc = SellerAccount(organization_id=org, marketplace=marketplace, name=name, encrypted_token=encrypt("secret-key-0123456789"), token_hint="6789")
         db.add(acc)
         await db.flush()
         for i, p in enumerate(rows):
@@ -223,3 +223,90 @@ async def test_dashboard_uses_admin_defined_revenue_and_profit(world, maker):
     broken = (await c.get(f"{base}/reports/overview", params=q)).json()
     wb = next(m for m in broken["marketplaces"] if m["marketplace"] == "wildberries")
     assert wb["calculated"] == ["profit"] and "администратора" not in " ".join(wb["metrics"]["revenue"]["notes"])
+
+
+async def define2(w, code, expression, report="wildberries", **extra):
+    c, h, _ = w["admin"]
+    return await c.post(f"{A}/{report}/definitions", headers=h, json={"code": code, "name": extra.pop("name", code), "expression": expression, **extra})
+
+
+async def test_extended_functions_are_evaluated(world, maker):
+    await seed(maker, world["a"]["id"], "wildberries", [P(100, 2, pay="-30"), P(50, 1, pay="40"), P(40, 1, doc="Возврат", pay="10")])
+    for code, expr in {
+        "abs_pay": 'SUMIFS(ABS([forPay]), [docTypeName], "Продажа")',          # 30 + 40
+        "pos_pay": "SUM(IF([forPay] > 0, [forPay], 0))",                          # 40 + 10
+        "rows": "COUNT()", "sales_rows": 'COUNTIF([docTypeName], "Продажа")',
+        "avg_pay": "ROUND(SUM([forPay]) / COUNT(), 1)",                           # 20 / 3
+        "floor0": "MAX(SUM([forPay]) - 100, 0)",
+        "flag": "IF(SUM([forPay]) >= 10, 1, 0)",
+    }.items():
+        assert (await define2(world, code, expr)).status_code == 201, code
+    f, _ = await values(world, world["a"])
+    t = lambda c: f[c]["values"]["total"]
+    assert (t("abs_pay"), t("pos_pay"), t("rows"), t("sales_rows")) == ("70.00", "50.00", "3.00", "2.00")
+    assert t("avg_pay") == "6.70" and t("floor0") == "0.00" and t("flag") == "1.00"
+
+
+async def test_display_options_headers_and_order(world, maker):
+    await seed(maker, world["a"]["id"], "wildberries", [P(100, 2)])
+    ac, ah, _ = world["admin"]
+    r = await define2(world, "sec", "", name="Выручка", row_style="header")
+    assert r.status_code == 201 and r.json()["expression"] == "" and r.json()["on_dashboard"] is False
+    r = await define2(world, "rev", "[retailPriceWithDisc] * [quantity]", name="Продажи", level=1, decimals=0, unit="₽", negative_style="parens",
+                      show_total=False, description="Сумма продаж", color="#112233", on_dashboard=True, in_chart=True)
+    assert r.status_code == 201 and r.json()["decimals"] == 0 and r.json()["color"] == "#112233" and r.json()["level"] == 1
+    assert (await define2(world, "bad1", "[quantity]", row_style="weird")).status_code == 422
+    assert (await define2(world, "bad2", "[quantity]", level=9)).status_code == 422
+    assert (await define2(world, "bad3", "[quantity]", color="red")).status_code == 422
+    assert (await define2(world, "bad4", "[quantity]", decimals=12)).status_code == 422
+    assert (await define2(world, "empty", "")).status_code == 422                       # у обычной строки формула обязательна
+    assert (await define2(world, "refhdr", "{sec} + 1")).status_code == 422             # на заголовок ссылаться нельзя
+    f, body = await values(world, world["a"])
+    assert [x["code"] for x in body["fields"]] == ["sec", "rev"]
+    sec, rev = f["sec"], f["rev"]
+    assert sec["row_style"] == "header" and sec["values"]["total"] is None and sec["error"] is None
+    assert rev["decimals"] == 0 and rev["unit"] == "₽" and rev["values"]["total"] == "200" and rev["negative_style"] == "parens"
+    assert rev["show_total"] is False and rev["description"] == "Сумма продаж" and rev["on_dashboard"] and rev["in_chart"]
+    # порядок
+    assert (await define2(world, "last", "[quantity]")).status_code == 201
+    r = await ac.put(f"{A}/wildberries/order", headers=ah, json={"codes": ["last", "rev", "sec"]})
+    assert r.status_code == 204
+    _, body = await values(world, world["a"])
+    assert [x["code"] for x in body["fields"]] == ["last", "rev", "sec"]
+    assert (await ac.put(f"{A}/wildberries/order", headers=ah, json={"codes": ["nope"]})).status_code == 404
+    # изменение отображения сохраняется и попадает в журнал версий
+    up = await ac.put(f"{A}/wildberries/definitions/rev", headers=ah, json={"name": "Продажи", "expression": "[retailPriceWithDisc] * [quantity]", "display": {"row_style": "subtotal", "decimals": 2, "on_dashboard": True}})
+    assert up.status_code == 200 and up.json()["row_style"] == "subtotal" and up.json()["decimals"] == 2 and up.json()["in_chart"] is False
+    v = (await ac.get(f"{A}/wildberries/definitions/rev/versions")).json()
+    assert v[0]["display"]["row_style"] == "subtotal" and v[1]["display"]["color"] == "#112233"
+
+
+async def test_dashboard_is_built_only_from_formulas(world, maker):
+    org = world["a"]["id"]
+    c, h = world["ua"]
+    q = {"date_from": "2026-07-01", "date_to": "2026-07-31", "granularity": "month"}
+    url = f"/api/v1/orgs/{org}/reports/dashboard"
+    assert (await c.get(url, params=q)).status_code == 409                                # нет магазинов
+    await seed(maker, org, "wildberries", [P(100, 2, pay="150"), P(50, 1, pay="40")])
+    await seed(maker, org, "wildberries", [P(10, 1, pay="5")], name="s2")                # второй магазин WB
+    await seed(maker, org, "ozon", [{"_day": "2026-07-05", "rowNumber": 1, "delivery_commission": {"amount": 1000}, "return_commission": {"amount": 100}}])
+    d = (await c.get(url, params=q)).json()
+    assert d["has_formulas"] is False and d["kpis"] == [] and d["stores"] == [] and d["has_data"] is False     # формул нет — встроенных цифр нет
+    await define2(world, "revenue", "[retailPriceWithDisc] * [quantity]", name="Выручка", on_dashboard=True, in_chart=True, color="#336699", unit="₽")
+    await define2(world, "revenue", "[delivery_commission.amount] - [return_commission.amount]", report="ozon", name="Выручка", on_dashboard=True, in_chart=True)
+    await define2(world, "comm", "SUM([forPay]) * 0.1", name="Комиссия", in_chart=True)
+    await define2(world, "margin", "SUM([forPay]) / ([retailPriceWithDisc] * [quantity]) * 100", name="Маржа", output_type="percent", on_dashboard=True)
+    d = (await c.get(url, params=q)).json()
+    assert d["has_formulas"] and d["has_data"]
+    k = {x["code"]: x for x in d["kpis"]}
+    assert k["revenue"]["total"] == "1160.00"                                              # WB 250 + 10 + Ozon 900
+    assert {m["marketplace"]: m["value"] for m in k["revenue"]["by_marketplace"]} == {"wildberries": "260.00", "ozon": "900.00"}
+    assert k["revenue"]["series"]["2026-07"] == "1160.00" and k["revenue"]["color"] == "#336699" and k["revenue"]["unit"] == "₽"
+    assert k["margin"]["output_type"] == "percent" and k["margin"]["total"] is None       # проценты не суммируются между маркетплейсами
+    assert "comm" not in k                                                                 # не помечено «на дашборде»
+    assert [f["code"] for f in d["chart_fields"]] == ["revenue", "comm"]                  # сегменты столбцов — поля «в диаграмме»
+    by = {(s["marketplace"], s["name"]): s["values"] for s in d["stores"]}
+    assert len(d["stores"]) == 3                                                           # каждый магазин — отдельный столбец
+    assert sorted(v["revenue"] for s, v in by.items() if s[0] == "wildberries") == ["10.00", "250.00"]
+    assert [v["revenue"] for s, v in by.items() if s[0] == "ozon"] == ["900.00"]
+    assert all("comm" in v for s, v in by.items() if s[0] == "wildberries")                # сегмент задан у WB; у Ozon такого поля нет

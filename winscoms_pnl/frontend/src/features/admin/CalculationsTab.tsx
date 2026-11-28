@@ -1,26 +1,49 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../../api/client";
-import type { CalcDef, CalcFieldInfo, CalcOutput, CalcValidation, CalcVersion, Organization } from "../../api/types";
+import type { CalcDef, CalcDisplay, CalcFieldInfo, CalcOutput, CalcValidation, CalcVersion, NegativeStyle, Organization, RowStyle } from "../../api/types";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Modal, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
+import { formatCell } from "../../utils/calcFormat";
 import { addDays, formatDateTime, isoDate } from "../../utils/format";
-import { formatCalc } from "../../components/CalcValues";
 
 const REPORTS = [{ id: "wildberries", title: "Wildberries" }, { id: "ozon", title: "Ozon" }];
 const OUTPUTS: { id: CalcOutput; title: string }[] = [
   { id: "number", title: "Число" }, { id: "integer", title: "Целое число" }, { id: "currency", title: "Деньги, ₽" }, { id: "percent", title: "Процент" },
 ];
+const ROW_STYLES: { id: RowStyle; title: string }[] = [
+  { id: "normal", title: "Обычная строка" }, { id: "subtotal", title: "Итоговая (жирная)" }, { id: "memo", title: "Справочная (серая, курсив)" }, { id: "header", title: "Заголовок раздела (без формулы)" },
+];
+const NEG: { id: NegativeStyle; title: string }[] = [{ id: "red", title: "Красным: −1 234" }, { id: "parens", title: "В скобках: (1 234)" }, { id: "plain", title: "Обычным: -1 234" }];
 const TYPE_TITLE = { number: "число", string: "текст", date: "дата" } as const;
 const OPS = ["+", "−", "×", "÷", "(", ")"];
 const OP_TEXT: Record<string, string> = { "+": " + ", "−": " - ", "×": " * ", "÷": " / ", "(": "(", ")": ")" };
 const SNIPPETS = [
-  { label: "SUMIF", text: 'SUMIF([сумма], [поле_критерия], "критерий")' },
-  { label: "SUMIFS", text: 'SUMIFS([сумма], [поле1], "критерий1", [поле2], "критерий2")' },
-  { label: "SUM", text: "SUM([поле1] * [поле2])" },
+  { label: "SUMIFS", text: 'SUMIFS([сумма], [поле1], "критерий1", [поле2], "критерий2")', hint: "сумма строк, подходящих под ВСЕ критерии" },
+  { label: "SUMIF", text: 'SUMIF([сумма], [поле], "критерий")', hint: "сумма строк, подходящих под один критерий" },
+  { label: "SUM", text: "SUM([поле1] * [поле2])", hint: "сумма построчного выражения" },
+  { label: "COUNTIFS", text: 'COUNTIFS([поле], "критерий")', hint: "число строк по условиям" },
+  { label: "COUNT", text: "COUNT()", hint: "число строк" },
+  { label: "IF", text: "IF([поле] > 0, [поле], 0)", hint: "условие: > >= < <= = <>" },
+  { label: "ABS", text: "ABS([поле])", hint: "модуль" },
+  { label: "ROUND", text: "ROUND([поле], 2)", hint: "округление" },
+  { label: "MIN", text: "MIN([a], [b])", hint: "меньшее" },
+  { label: "MAX", text: "MAX([a], [b])", hint: "большее" },
 ];
 
-interface Draft { code: string; name: string; expression: string; output_type: CalcOutput; is_active: boolean; isNew: boolean; version?: number }
-const empty: Draft = { code: "", name: "", expression: "", output_type: "number", is_active: true, isNew: true };
+interface Draft extends CalcDisplay { code: string; name: string; expression: string; is_active: boolean; isNew: boolean; version?: number }
+const blank: Draft = {
+  code: "", name: "", expression: "", output_type: "number", is_active: true, isNew: true, row_style: "normal", level: 0, decimals: null, unit: null,
+  negative_style: "red", show_total: true, description: null, color: null, on_dashboard: false, in_chart: false,
+};
+const fromDef = (d: CalcDef, isNew = false): Draft => ({
+  code: isNew ? `${d.code}_copy` : d.code, name: isNew ? `${d.name} (копия)` : d.name, expression: d.expression, output_type: d.output_type, is_active: d.is_active, isNew, version: isNew ? undefined : d.version,
+  row_style: d.row_style, level: d.level, decimals: d.decimals, unit: d.unit, negative_style: d.negative_style, show_total: d.show_total, description: d.description, color: d.color,
+  on_dashboard: d.on_dashboard, in_chart: d.in_chart,
+});
+const displayOf = (d: Draft): CalcDisplay => ({
+  output_type: d.output_type, row_style: d.row_style, level: d.level, decimals: d.decimals, unit: d.unit?.trim() || null, negative_style: d.negative_style,
+  show_total: d.show_total, description: d.description?.trim() || null, color: d.color, on_dashboard: d.on_dashboard, in_chart: d.in_chart,
+});
 
 export default function CalculationsTab() {
   const [report, setReport] = useState("wildberries");
@@ -33,32 +56,48 @@ export default function CalculationsTab() {
 
   useEffect(() => { setDraft(null); setMsg(null); }, [report]);
 
+  async function move(code: string, dir: -1 | 1) {
+    const codes = (defs.data ?? []).map((d) => d.code);
+    const i = codes.indexOf(code), j = i + dir;
+    if (i < 0 || j < 0 || j >= codes.length) return;
+    [codes[i], codes[j]] = [codes[j], codes[i]];
+    try { await api.put(`${base}/order`, { codes }); defs.reload(); } catch (x) { setMsg({ kind: "error", text: x instanceof ApiError ? x.message : "Не удалось изменить порядок" }); }
+  }
+
   return (
     <>
       <div className="mp-tabs" role="tablist" aria-label="Отчёт">
         {REPORTS.map((r) => <button key={r.id} role="tab" aria-selected={report === r.id} className={report === r.id ? "active" : ""} onClick={() => setReport(r.id)}>{r.title}</button>)}
       </div>
-      <p className="muted small">Здесь задаётся, как считаются показатели отчёта и дашборда из сохранённых данных маркетплейса. Загрузка данных от этих настроек не зависит.
-        Поля с кодами <code>revenue</code>, <code>logistics</code>, <code>profit</code> заменяют встроенные показатели «Выручка», «Логистика», «Прибыль» на дашборде; остальные показываются в блоке «Расчётные показатели».</p>
+      <p className="muted small">Все цифры в P&L и на дашборде считаются только по этим формулам — встроенных расчётов нет. Строки таблицы идут в том порядке, как в списке; параметры отображения
+        (стиль, отступ, знаки, единицы) задаются в карточке поля. Загрузка данных от этих настроек не зависит.</p>
       {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
       <div className="calc-layout">
-        <Card title="Расчётные поля" actions={<Button variant="primary" onClick={() => { setMsg(null); setDraft({ ...empty }); }}>+ Новое поле</Button>}>
+        <Card title="Строки отчёта" actions={<Button variant="primary" onClick={() => { setMsg(null); setDraft({ ...blank }); }}>+ Новое поле</Button>}>
           {defs.loading && !defs.data && <Spinner />}
           {defs.error && <ErrorState message={defs.error} onRetry={defs.reload} />}
-          {defs.data && defs.data.length === 0 && <EmptyState title="Расчётов пока нет" hint="Создайте первое поле, например «Выручка»." />}
+          {defs.data && defs.data.length === 0 && <EmptyState title="Строк пока нет" hint="Создайте заголовок раздела и первые показатели, например «Выручка»." />}
           <ul className="plain-list calc-list">
-            {defs.data?.map((d) => (
-              <li key={d.id} className={draft?.code === d.code ? "active" : ""}>
-                <button className="link-btn" onClick={() => { setMsg(null); setDraft({ code: d.code, name: d.name, expression: d.expression, output_type: d.output_type, is_active: d.is_active, isNew: false, version: d.version }); }}>
-                  <b>{d.name}</b>
-                </button>{" "}
-                <span className="muted small">{`{${d.code}}`} · v{d.version}</span> {!d.is_active && <Badge>выключено</Badge>}
-                <div className="muted small calc-expr">{d.expression}</div>
+            {defs.data?.map((d, i) => (
+              <li key={d.id} className={`${draft?.code === d.code && !draft.isNew ? "active" : ""} ${d.row_style === "header" ? "is-header" : ""}`} style={{ paddingLeft: d.level * 12 }}>
+                <div className="calc-row-head">
+                  <button className="link-btn" onClick={() => { setMsg(null); setDraft(fromDef(d)); }}><b>{d.name}</b></button>
+                  <span className="calc-move">
+                    <button type="button" className="icon-btn" aria-label={`Выше: ${d.name}`} disabled={i === 0} onClick={() => move(d.code, -1)}>↑</button>
+                    <button type="button" className="icon-btn" aria-label={`Ниже: ${d.name}`} disabled={i === defs.data!.length - 1} onClick={() => move(d.code, 1)}>↓</button>
+                    <button type="button" className="icon-btn" aria-label={`Копировать: ${d.name}`} title="Копировать как новое поле" onClick={() => { setMsg(null); setDraft(fromDef(d, true)); }}>⧉</button>
+                  </span>
+                </div>
+                <div className="calc-tags">
+                  <span className="muted small">{d.row_style === "header" ? "заголовок раздела" : `{${d.code}}`} · v{d.version}</span>
+                  {!d.is_active && <Badge>выключено</Badge>}{d.on_dashboard && <Badge tone="accent">дашборд</Badge>}{d.in_chart && <Badge tone="neutral">диаграмма</Badge>}
+                </div>
+                {d.expression && <div className="muted small calc-expr">{d.expression}</div>}
               </li>
             ))}
           </ul>
         </Card>
-        {draft && <Editor key={draft.code || "new"} report={report} base={base} draft={draft} fields={fields.data ?? []} fieldsLoading={fields.loading}
+        {draft && <Editor key={`${draft.code}|${draft.isNew}`} base={base} draft={draft} fields={fields.data ?? []} fieldsLoading={fields.loading}
           fieldsError={fields.error} defs={defs.data ?? []} orgs={orgs.data ?? []}
           onClose={() => setDraft(null)} onSaved={(t) => { setMsg({ kind: "ok", text: t }); setDraft(null); defs.reload(); }} />}
       </div>
@@ -66,11 +105,12 @@ export default function CalculationsTab() {
   );
 }
 
-function Editor({ report, base, draft, fields, fieldsLoading, fieldsError, defs, orgs, onClose, onSaved }: {
-  report: string; base: string; draft: Draft; fields: CalcFieldInfo[]; fieldsLoading: boolean; fieldsError: string | null; defs: CalcDef[]; orgs: Organization[];
+function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, onClose, onSaved }: {
+  base: string; draft: Draft; fields: CalcFieldInfo[]; fieldsLoading: boolean; fieldsError: string | null; defs: CalcDef[]; orgs: Organization[];
   onClose: () => void; onSaved: (text: string) => void;
 }) {
   const [d, setD] = useState<Draft>(draft);
+  const set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }));
   const [val, setVal] = useState<CalcValidation | null>(null);
   const [checking, setChecking] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -80,10 +120,11 @@ function Editor({ report, base, draft, fields, fieldsLoading, fieldsError, defs,
   const [history, setHistory] = useState<CalcVersion[] | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const today = isoDate(new Date());
+  const header = d.row_style === "header";
 
   // проверка формулы на лету (с задержкой), чтобы ошибки были видны до сохранения
   useEffect(() => {
-    if (!d.expression.trim()) { setVal(null); return; }
+    if (header || !d.expression.trim()) { setVal(null); return; }
     setChecking(true);
     const t = setTimeout(async () => {
       try {
@@ -95,30 +136,32 @@ function Editor({ report, base, draft, fields, fieldsLoading, fieldsError, defs,
       finally { setChecking(false); }
     }, 450);
     return () => clearTimeout(t);
-  }, [d.expression, d.output_type, org, base]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [d.expression, d.output_type, org, base, header]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function insert(text: string) {
     const el = area.current;
     const s = el?.selectionStart ?? d.expression.length, e = el?.selectionEnd ?? d.expression.length;
-    const next = d.expression.slice(0, s) + text + d.expression.slice(e);
-    setD({ ...d, expression: next });
+    set({ expression: d.expression.slice(0, s) + text + d.expression.slice(e) });
     requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(s + text.length, s + text.length); });
   }
 
   const shown = useMemo(() => fields.filter((f) => !q || f.key.toLowerCase().includes(q.toLowerCase()) || f.label.toLowerCase().includes(q.toLowerCase())), [fields, q]);
   const codeOk = /^[a-z][a-z0-9_]{0,63}$/.test(d.code);
-  const canSave = !busy && codeOk && d.name.trim() !== "" && d.expression.trim() !== "" && (val?.ok === true || (!d.is_active && val === null));
+  const canSave = !busy && codeOk && d.name.trim() !== "" && (header || (d.expression.trim() !== "" && (val?.ok === true || (!d.is_active && val === null))));
+  const sample = formatCell("-1234.5", { ...displayOf(d), output_type: d.output_type });
 
   async function save() {
     setBusy(true); setErr(null);
     try {
-      if (d.isNew) await api.post(`${base}/definitions`, { code: d.code, name: d.name.trim(), expression: d.expression, output_type: d.output_type, is_active: d.is_active });
-      else await api.put(`${base}/definitions/${d.code}`, { name: d.name.trim(), expression: d.expression, output_type: d.output_type, is_active: d.is_active });
+      const disp = displayOf(d);
+      const { output_type, ...display } = disp;
+      if (d.isNew) await api.post(`${base}/definitions`, { code: d.code, name: d.name.trim(), expression: header ? "" : d.expression, output_type, is_active: d.is_active, ...display });
+      else await api.put(`${base}/definitions/${d.code}`, { name: d.name.trim(), expression: header ? "" : d.expression, output_type, is_active: d.is_active, display });
       onSaved(`Поле «${d.name.trim()}» сохранено`);
     } catch (x) { setErr(x instanceof ApiError ? x.message : "Не удалось сохранить"); } finally { setBusy(false); }
   }
   async function remove() {
-    if (!window.confirm(`Удалить расчётное поле «${d.name}»? История изменений сохранится.`)) return;
+    if (!window.confirm(`Удалить «${d.name}»? История изменений сохранится.`)) return;
     setBusy(true); setErr(null);
     try { await api.del(`${base}/definitions/${d.code}`); onSaved(`Поле «${d.name}» удалено`); }
     catch (x) { setErr(x instanceof ApiError ? x.message : "Не удалось удалить"); } finally { setBusy(false); }
@@ -128,68 +171,94 @@ function Editor({ report, base, draft, fields, fieldsLoading, fieldsError, defs,
   return (
     <Card title={d.isNew ? "Новое поле" : `Поле «${draft.name}»`} className="calc-editor" actions={<Button variant="ghost" onClick={onClose}>Закрыть</Button>}>
       <div className="form-two">
-        <Field label="Название"><input value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} maxLength={200} placeholder="Выручка" /></Field>
+        <Field label="Название"><input value={d.name} onChange={(e) => set({ name: e.target.value })} maxLength={200} placeholder="Выручка" /></Field>
         <Field label="Код" hint="Латиница, цифры, _. Для ссылок из других формул: {код}">
-          <input value={d.code} disabled={!d.isNew} onChange={(e) => setD({ ...d, code: e.target.value })} maxLength={64} placeholder="revenue" aria-invalid={d.code !== "" && !codeOk} />
+          <input value={d.code} disabled={!d.isNew} onChange={(e) => set({ code: e.target.value })} maxLength={64} placeholder="revenue" aria-invalid={d.code !== "" && !codeOk} />
         </Field>
-        <Field label="Тип значения"><select value={d.output_type} onChange={(e) => setD({ ...d, output_type: e.target.value as CalcOutput })}>{OUTPUTS.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}</select></Field>
-        <label className="check"><input type="checkbox" checked={d.is_active} onChange={(e) => setD({ ...d, is_active: e.target.checked })} /> Использовать в отчётах и на дашборде</label>
+        <Field label="Вид строки"><select value={d.row_style} onChange={(e) => set({ row_style: e.target.value as RowStyle })}>{ROW_STYLES.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}</select></Field>
+        {!header && <Field label="Тип значения"><select value={d.output_type} onChange={(e) => set({ output_type: e.target.value as CalcOutput })}>{OUTPUTS.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}</select></Field>}
       </div>
 
-      <div className="calc-builder">
-        <div>
-          <Field label="Формула">
-            <textarea ref={area} rows={5} value={d.expression} spellCheck={false} aria-label="Формула" aria-invalid={val?.ok === false}
-              onChange={(e) => setD({ ...d, expression: e.target.value })} placeholder='[retailPriceWithDisc] * [quantity]' />
-          </Field>
-          <div className="calc-ops" aria-label="Операции">
-            {OPS.map((o) => <button key={o} type="button" className="chip" aria-label={`Вставить ${o}`} onClick={() => insert(OP_TEXT[o])}>{o}</button>)}
-            {SNIPPETS.map((s) => <button key={s.label} type="button" className="chip" onClick={() => insert(s.text)}>{s.label}</button>)}
-            {defs.filter((x) => x.code !== d.code && x.is_active).length > 0 && (
-              <select aria-label="Вставить расчётное поле" value="" onChange={(e) => { if (e.target.value) insert(`{${e.target.value}}`); }}>
-                <option value="">{"{ } расчётное поле…"}</option>
-                {defs.filter((x) => x.code !== d.code && x.is_active).map((x) => <option key={x.code} value={x.code}>{x.name} {`{${x.code}}`}</option>)}
-              </select>
-            )}
+      {!header && (
+        <div className="calc-builder">
+          <div>
+            <Field label="Формула">
+              <textarea ref={area} rows={5} value={d.expression} spellCheck={false} aria-label="Формула" aria-invalid={val?.ok === false}
+                onChange={(e) => set({ expression: e.target.value })} placeholder='[retailPriceWithDisc] * [quantity]' />
+            </Field>
+            <div className="calc-ops" aria-label="Операции">
+              {OPS.map((o) => <button key={o} type="button" className="chip" aria-label={`Вставить ${o}`} onClick={() => insert(OP_TEXT[o])}>{o}</button>)}
+              {SNIPPETS.map((s) => <button key={s.label} type="button" className="chip" title={s.hint} onClick={() => insert(s.text)}>{s.label}</button>)}
+              {defs.filter((x) => x.code !== d.code && x.is_active && x.row_style !== "header").length > 0 && (
+                <select aria-label="Вставить расчётное поле" value="" onChange={(e) => { if (e.target.value) insert(`{${e.target.value}}`); }}>
+                  <option value="">{"{ } расчётное поле…"}</option>
+                  {defs.filter((x) => x.code !== d.code && x.is_active && x.row_style !== "header").map((x) => <option key={x.code} value={x.code}>{x.name} {`{${x.code}}`}</option>)}
+                </select>
+              )}
+            </div>
+            <div className="calc-status" role="status" aria-live="polite">
+              {checking && <span className="muted small">Проверяем…</span>}
+              {!checking && val?.ok && <Notice kind="ok">Формула корректна. {val.mode_hint}.{val.preview && (val.preview.error ? ` Предпросмотр: ${val.preview.error}` : ` Предпросмотр за 30 дней: ${formatCell(val.preview.value, displayOf(d)).text}`)}</Notice>}
+              {!checking && val && !val.ok && <Notice kind="error">{val.error?.message}{errPos !== null && <> <span className="muted small">(символ {errPos + 1}: «{d.expression.slice(errPos, errPos + 12)}»)</span></>}</Notice>}
+            </div>
+            <Field label="Предпросмотр на данных организации" hint="Необязательно: покажет значение за последние 30 дней">
+              <select value={org} onChange={(e) => setOrg(e.target.value)}><option value="">—</option>{orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
+            </Field>
+            <details className="calc-help"><summary>Как писать формулы</summary>
+              <ul>
+                <li><code>[поле]</code> — столбец данных; выбирайте поля справа. Десятичный разделитель — точка (<code>0.22</code>), аргументы функций разделяются запятой.</li>
+                <li>Арифметика: <code>+ − * /</code> и скобки. Деление на ноль даёт «нет данных».</li>
+                <li><b>Суммировать вручную не нужно.</b> Формула без функций суммирования считается построчно и суммируется: <code>[retailPriceWithDisc] * [quantity]</code>.</li>
+                <li>Условная сумма: <code>SUMIFS([forPay], [docTypeName], "Продажа", [quantity], "&gt;0")</code>. Критерии: <code>"Продажа"</code>, <code>"&lt;&gt;Возврат"</code>, <code>"&gt;=10"</code>.</li>
+                <li>Условие: <code>IF([forPay] &gt; 0, [forPay], 0)</code>; <code>SUM(IF(…))</code> — построчно, <code>IF(SUM([a]) &gt; 100, …)</code> — по итогам. Также ABS, ROUND, MIN, MAX, COUNT, COUNTIFS.</li>
+                <li>Если есть SUMIFS/SUM/COUNT или <code>{"{код}"}</code>, голые столбцы заменяются суммами за период: <code>SUMIFS(…) - [deliveryService]</code>.</li>
+                <li>Композиция: <code>{"{revenue}"} - {"{cost}"}</code> — ссылка на другое поле этого отчёта.</li>
+              </ul>
+            </details>
           </div>
-          <div className="calc-status" role="status" aria-live="polite">
-            {checking && <span className="muted small">Проверяем…</span>}
-            {!checking && val?.ok && <Notice kind="ok">Формула корректна. {val.mode_hint}.{val.preview && (val.preview.error ? ` Предпросмотр: ${val.preview.error}` : ` Предпросмотр за 30 дней: ${formatCalc(val.preview.value, d.output_type)}`)}</Notice>}
-            {!checking && val && !val.ok && <Notice kind="error">{val.error?.message}{errPos !== null && <> <span className="muted small">(символ {errPos + 1}: «{d.expression.slice(errPos, errPos + 12)}»)</span></>}</Notice>}
-          </div>
-          <Field label="Предпросмотр на данных организации" hint="Необязательно: покажет значение за последние 30 дней">
-            <select value={org} onChange={(e) => setOrg(e.target.value)}><option value="">—</option>{orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
-          </Field>
-          <details className="calc-help"><summary>Как писать формулы</summary>
-            <ul>
-              <li><code>[поле]</code> — столбец данных. Выбирайте поля справа — вручную набирать ключи не нужно.</li>
-              <li>Арифметика: <code>+ − * /</code> и скобки. Деление на ноль даёт «нет данных».</li>
-              <li><b>Суммировать вручную не нужно.</b> Формула без функций считается построчно и суммируется: <code>[retailPriceWithDisc] * [quantity]</code>.</li>
-              <li>Условная сумма: <code>SUMIFS([forPay], [docTypeName], "Продажа", [quantity], "&gt;0")</code>. Критерии: <code>"Продажа"</code>, <code>"&lt;&gt;Возврат"</code>, <code>"&gt;=10"</code>.</li>
-              <li>Если в формуле есть функции или <code>{"{код}"}</code>, голые столбцы заменяются суммами за период: <code>SUMIFS(…) - [deliveryService]</code>.</li>
-              <li>Композиция: <code>{"{revenue}"} - {"{cost}"}</code> — ссылка на другое расчётное поле отчёта.</li>
+
+          <aside className="calc-picker" aria-label="Поля отчёта">
+            <Field label="Поля отчёта"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Поиск по названию или ключу" aria-label="Поиск поля" /></Field>
+            {fieldsLoading && <Spinner />}
+            {fieldsError && <Notice kind="error">{fieldsError}</Notice>}
+            <ul className="plain-list picker-list">
+              {shown.map((f) => (
+                <li key={f.key}>
+                  <button type="button" className="picker-item" onClick={() => insert(`[${f.key}]`)} title={f.sample ? `Пример значения: ${f.sample}` : "В загруженных данных пока не встречалось"}>
+                    <span className="picker-label">{f.label}</span>
+                    <span className="muted small">{f.key !== f.label ? f.key : ""}</span>
+                    <span className="picker-tags"><Badge tone={f.type === "number" ? "accent" : "neutral"}>{TYPE_TITLE[f.type]}</Badge>{!f.in_data && <Badge tone="warn" title="Поле известно из справочника, но в сохранённых данных ещё не найдено">нет в данных</Badge>}</span>
+                  </button>
+                </li>
+              ))}
+              {!fieldsLoading && shown.length === 0 && <li className="muted small">Ничего не найдено</li>}
             </ul>
-          </details>
+          </aside>
         </div>
+      )}
 
-        <aside className="calc-picker" aria-label="Поля отчёта">
-          <Field label="Поля отчёта"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Поиск по названию или ключу" aria-label="Поиск поля" /></Field>
-          {fieldsLoading && <Spinner />}
-          {fieldsError && <Notice kind="error">{fieldsError}</Notice>}
-          <ul className="plain-list picker-list">
-            {shown.map((f) => (
-              <li key={f.key}>
-                <button type="button" className="picker-item" onClick={() => insert(`[${f.key}]`)} title={f.sample ? `Пример значения: ${f.sample}` : "В загруженных данных пока не встречалось"}>
-                  <span className="picker-label">{f.label}</span>
-                  <span className="muted small">{f.key !== f.label ? f.key : ""}</span>
-                  <span className="picker-tags"><Badge tone={f.type === "number" ? "accent" : "neutral"}>{TYPE_TITLE[f.type]}</Badge>{!f.in_data && <Badge tone="warn" title="Поле известно из справочника, но в сохранённых данных ещё не найдено">нет в данных</Badge>}</span>
-                </button>
-              </li>
-            ))}
-            {!fieldsLoading && shown.length === 0 && <li className="muted small">Ничего не найдено</li>}
-          </ul>
-        </aside>
-      </div>
+      <fieldset className="calc-display">
+        <legend>Отображение</legend>
+        <div className="form-grid cols calc-display-grid">
+          <Field label="Отступ"><select value={d.level} onChange={(e) => set({ level: Number(e.target.value) })}>{[0, 1, 2, 3].map((n) => <option key={n} value={n}>{n === 0 ? "Без отступа" : `Уровень ${n}`}</option>)}</select></Field>
+          {!header && <>
+            <Field label="Знаков после запятой"><select value={d.decimals ?? ""} onChange={(e) => set({ decimals: e.target.value === "" ? null : Number(e.target.value) })}><option value="">По типу</option>{[0, 1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}</select></Field>
+            <Field label="Единица" hint="₽, шт., %"><input value={d.unit ?? ""} maxLength={16} onChange={(e) => set({ unit: e.target.value })} placeholder="по типу" /></Field>
+            <Field label="Отрицательные"><select value={d.negative_style} onChange={(e) => set({ negative_style: e.target.value as NegativeStyle })}>{NEG.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}</select></Field>
+            <Field label="Цвет в диаграммах"><input type="color" value={d.color ?? "#4f7cff"} onChange={(e) => set({ color: e.target.value })} aria-label="Цвет в диаграммах" /></Field>
+          </>}
+        </div>
+        <Field label="Подсказка при наведении"><input value={d.description ?? ""} maxLength={500} onChange={(e) => set({ description: e.target.value })} placeholder="Что означает показатель" /></Field>
+        <div className="calc-checks">
+          <label className="check"><input type="checkbox" checked={d.is_active} onChange={(e) => set({ is_active: e.target.checked })} /> Показывать в отчётах</label>
+          {!header && <>
+            <label className="check"><input type="checkbox" checked={d.show_total} onChange={(e) => set({ show_total: e.target.checked })} /> Колонка «Итого»</label>
+            <label className="check"><input type="checkbox" checked={d.on_dashboard} onChange={(e) => set({ on_dashboard: e.target.checked })} /> Ключевой показатель на дашборде</label>
+            <label className="check"><input type="checkbox" checked={d.in_chart} onChange={(e) => set({ in_chart: e.target.checked })} /> Сегмент диаграммы «по магазинам»</label>
+          </>}
+        </div>
+        {!header && <p className="muted small calc-sample">Так будет выглядеть −1 234,5: <b className={sample.negative ? "neg" : ""}>{sample.text}</b></p>}
+      </fieldset>
 
       {err && <Notice kind="error">{err}</Notice>}
       <div className="form-actions calc-actions">

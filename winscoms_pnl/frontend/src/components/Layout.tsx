@@ -1,6 +1,8 @@
 import { useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import PeriodBar from "../period/PeriodBar";
+import { PeriodProvider } from "../period/PeriodContext";
 import { Button } from "./ui";
 
 const I = (d: string) => <svg className="nav-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
@@ -21,6 +23,7 @@ const GROUPS = [
 export default function Layout() {
   const { me, membership, setOrgId, logout } = useAuth();
   const nav = useNavigate();
+  const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<boolean>(() => { try { return localStorage.getItem("nav-collapsed") === "1"; } catch { return false; } });
   const toggleCollapsed = () => setCollapsed((c) => { const n = !c; try { localStorage.setItem("nav-collapsed", n ? "1" : "0"); } catch { /* хранилище недоступно — состояние только на время сессии */ } return n; });
@@ -56,7 +59,12 @@ export default function Layout() {
           </div>
         ))}
       </nav>
-      <main className="content"><Outlet /></main>
+      <PeriodProvider>
+        <main className="content">
+          {(pathname === "/" || pathname === "/pnl") && <PeriodBar />}
+          <Outlet />
+        </main>
+      </PeriodProvider>
     </div>
   );
 }

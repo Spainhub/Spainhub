@@ -75,3 +75,30 @@ def test_cycle_detection_and_dependencies():
     assert detect_cycle("a", {"a": {"b"}, "b": {"a"}}) == ["a", "b", "a"]
     assert detect_cycle("a", {"a": {"b"}, "b": set()}) is None
     assert dependencies(parse("{a} + SUM([quantity]) / {b}")) == {"a", "b"}
+
+
+def test_extended_functions_parse_and_compile():
+    for ok in ("IF([quantity] > 0, [forPay], 0)", "ABS([forPay])", "ROUND([forPay] * 0.22, 2)", "MAX(SUM([forPay]), 0)", "MIN({a}, 100)",
+               'COUNTIFS([docTypeName], "Продажа", [quantity], ">0")', 'COUNTIF([docTypeName], "Продажа")', "COUNT()", "COUNT([nmId])",
+               "IF(SUM([forPay]) >= 1000, SUM([forPay]) * 0.1, 0)", "SUMIFS(ABS([forPay]), [docTypeName], \"Продажа\")"):
+        a = analyze(ok, WB, known_calcs={"a"})
+        build_query(Ctx(WB, {"a": (analyze("[quantity]", WB).ast, "row")}), [("x", a.ast, a.mode)], granularity="total", with_account=False)
+    assert analyze("IF([quantity] > 0, [forPay], 0)", WB).mode == "row"            # скалярные функции не делают формулу «по итогам»
+    assert analyze("ROUND(SUM([forPay]) / COUNT(), 2)", WB).mode == "aggregate"
+
+
+def test_extended_function_errors():
+    assert "сравнение" in err("IF([quantity], 1, 0)")
+    assert "от 2 до 10" in err("MIN([quantity])")
+    assert "от 0 до 6" in err("ROUND([forPay], 9)")
+    assert "ABS принимает" in err("ABS([a], [b])".replace("[a]", "[quantity]").replace("[b]", "[forPay]"))
+    assert "Сравнение допустимо только" in err("[quantity] > 1")
+    assert "COUNTIFS" in err('COUNTIFS([docTypeName])')
+    assert "пары" in err('COUNTIFS([docTypeName], "Продажа", [quantity])')
+    assert "COUNT" in err("COUNT([quantity], [forPay])")
+
+
+def test_decimal_point_only_comma_separates_arguments():
+    a = analyze("IF(SUM([forPay]) >= 1000,1,0)", WB)
+    assert a.mode == "aggregate"
+    assert analyze("[forPay] * 0.22", WB).mode == "row"

@@ -1,158 +1,135 @@
-import { render, screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
-import { jsonError, me, metric, mockFetch, ORG, overview } from "../../test/fixtures";
+import { beforeEach, describe, expect, it } from "vitest";
+import { dashboard, jsonError, kpi, me, mockFetch, ORG } from "../../test/fixtures";
 import { renderApp } from "../../test/render";
-import { Kpi } from "./Dashboard";
 
-const OV = `GET /api/v1/orgs/${ORG}/reports/overview`;
-const steps = {
-  [`GET /api/v1/orgs/${ORG}/settings`]: { tax_regime: "usn_income" },
-  [`GET /api/v1/orgs/${ORG}/seller-accounts`]: [{ id: "a", last_sync_at: "x" }, { id: "b", last_sync_at: "x" }],
-  [`GET /api/v1/orgs/${ORG}/costs`]: [{ id: 1 }],
-  [`GET /api/v1/orgs/${ORG}/manual-entries`]: [{ id: 1 }],
-};
-const base = (extra: Record<string, unknown> = {}) => ({ "GET /api/v1/auth/me": me(), ...steps, ...extra });
+const DASH = `GET /api/v1/orgs/${ORG}/reports/dashboard`;
+const ACCS = `GET /api/v1/orgs/${ORG}/seller-accounts`;
+const acc = (over = {}) => ({ id: "a1", marketplace: "wildberries", name: "WB", token_hint: "abcd", status: "active", last_validated_at: null, last_sync_at: "x", created_at: "x", ...over });
+const base = (extra: Record<string, unknown> = {}) => ({ "GET /api/v1/auth/me": me(), [ACCS]: [acc()], ...extra });
 
-describe("единый дашборд по всем магазинам", () => {
-  it("показывает выручку, логистику и прибыль по каждому маркетплейсу и итог", async () => {
-    mockFetch(base({ [OV]: overview() }));
+beforeEach(() => localStorage.clear());
+
+describe("дашборд: ключевые показатели и диаграммы только из формул", () => {
+  it("показывает ключевые показатели по всем магазинам; без пояснительного заголовка и блока расчётов", async () => {
+    mockFetch(base({ [DASH]: dashboard() }));
     renderApp("/");
-    const total = await screen.findByTestId("total-kpis");
-    expect(within(total).getByTestId("kpi-total-revenue")).toHaveTextContent("123 600");
-    expect(within(await screen.findByTestId("kpi-wildberries-revenue")).getByText(/120 000/)).toBeInTheDocument();
-    expect(screen.getByTestId("kpi-ozon-revenue")).toHaveTextContent("3 600");
-    expect(screen.getByRole("heading", { name: /Wildberries/ })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: /Ozon/ })).toBeInTheDocument();
-    expect(screen.getByText("97.1% выручки".replace(".", ","))).toBeInTheDocument();          // доля WB в общей выручке
+    const revenue = await screen.findByTestId("kpi-revenue");
+    expect(revenue).toHaveTextContent("123 600,00 ₽");
+    expect(revenue).toHaveTextContent("▲");                                                      // рост к прошлому периоду
+    expect(screen.getByTestId("kpi-margin")).toHaveTextContent("Wildberries: 25,00 %");         // проценты не суммируются — показаны по маркетплейсам
+    expect(screen.queryByText(/Все ваши магазины в одном окне/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Дашборд" })).toBeNull();
+    expect(screen.queryByText("Расчётные показатели")).toBeNull();                              // расчётные показатели — только в P&L
+    expect(screen.queryByText("Дополнительные показатели")).toBeNull();
   });
 
-  it("фильтр по маркетплейсу: остаётся только выбранный, итог = его показатели", async () => {
-    mockFetch(base({ [OV]: overview() }));
+  it("подсказка показателя: описание, значения по маркетплейсам и прошлый период", async () => {
+    mockFetch(base({ [DASH]: dashboard() }));
     renderApp("/");
-    await screen.findByTestId("total-kpis");
-    await userEvent.selectOptions(screen.getByLabelText("Маркетплейс"), "ozon");
-    expect(screen.getByTestId("kpi-total-revenue")).toHaveTextContent("3 600");
-    expect(screen.queryByTestId("kpi-wildberries-revenue")).toBeNull();
-    expect(screen.queryByText("Сравнение маркетплейсов")).toBeNull();
-    await userEvent.selectOptions(screen.getByLabelText("Маркетплейс"), "all");
-    expect(screen.getByTestId("kpi-total-revenue")).toHaveTextContent("123 600");
+    const tip = within(await screen.findByTestId("kpi-revenue")).getByRole("tooltip", { hidden: true });
+    expect(tip).toHaveTextContent("Продажи без возвратов");
+    expect(tip).toHaveTextContent("Wildberries");
+    expect(tip).toHaveTextContent("120 000,00 ₽");
+    expect(tip).toHaveTextContent("Ozon");
+    expect(tip).toHaveTextContent("Пред. период");
+    expect(tip).toHaveTextContent("100 000,00 ₽");
   });
 
-  it("недоступные метрики — «—» с причиной, а не нули", async () => {
-    mockFetch(base({ [OV]: overview() }));
+  it("столбчатая диаграмма с накоплением: один столбец на магазин, сегменты — выбранные показатели; подсказка при наведении", async () => {
+    mockFetch(base({ [DASH]: dashboard() }));
     renderApp("/");
-    const log = await screen.findByTestId("kpi-ozon-logistics");
-    expect(within(log).getByText("—")).toBeInTheDocument();
-    expect(log).toHaveTextContent("нет логистики и услуг");
-    expect(log).not.toHaveTextContent(/^Логистика0/);
-    const profit = screen.getByTestId("kpi-ozon-profit");
-    expect(profit).toHaveTextContent("Нет себестоимости для 2 из 6 шт.");
-    expect(profit).toHaveTextContent("Предварительно: 2 260 ₽");
-    // в итоге логистика — известная часть с пометкой, прибыль заблокирована
-    expect(screen.getByTestId("kpi-total-logistics")).toHaveTextContent("Данные неполные: Ozon: нет данных");
-    expect(screen.getByTestId("kpi-total-profit")).toHaveTextContent("Предварительно: 32 260 ₽");
-    expect(screen.getByText(/Часть показателей не рассчитана/)).toBeInTheDocument();
+    const chart = await screen.findByRole("img", { name: "Показатели по магазинам" });
+    const bars = Array.from(chart.querySelectorAll("[data-bar]"));
+    expect(bars.map((b) => b.getAttribute("data-bar"))).toEqual(["s1", "s2", "s3"]);                 // каждый магазин — отдельный столбец
+    expect(bars[0].querySelectorAll("rect.seg")).toHaveLength(2);                                      // выручка + расходы
+    expect(bars[2].querySelectorAll("rect.seg")).toHaveLength(1);                                      // у Ozon нет значения «расходы» — нулевой сегмент не рисуем
+    expect(bars[0].querySelector("rect.seg")).toHaveAttribute("fill", "#336699");                      // цвет из настроек поля
+    await userEvent.hover(bars[0].querySelector("rect.seg")!);
+    await waitFor(() => expect(document.querySelector(".chart-tip")).not.toBeNull());
+    const t = document.querySelector(".chart-tip") as HTMLElement;
+    expect(t).toHaveTextContent("WB основной");
+    expect(t).toHaveTextContent("Выручка: 100 000,00");
+    expect(t).toHaveTextContent("Расходы: 30 000,00");
+    expect(t).toHaveTextContent("77%");                                                               // доля сегмента в столбце
   });
 
-  it("сравнение с предыдущим периодом: рост расходов — плохо, снижение — хорошо", async () => {
-    mockFetch(base({ [OV]: overview() }));
+  it("динамика: переключение показателя; проценты в динамику не попадают", async () => {
+    mockFetch(base({ [DASH]: dashboard({ kpis: [...dashboard().kpis, kpi({ code: "costs", name: "Расходы", total: "35000.00", by_marketplace: [{ marketplace: "wildberries", title: "Wildberries", value: "35000.00", previous: null }], series: { "2026-06": "1", "2026-07": "2" }, series_by_marketplace: { wildberries: { "2026-06": "10000.00", "2026-07": "35000.00" } } })] }) }));
     renderApp("/");
-    const wbLog = await screen.findByTestId("kpi-wildberries-logistics");
-    expect(wbLog).toHaveTextContent("\u221220,00 % к предыдущему периоду".replace("\u2212", "\u2212"));
-    expect(within(wbLog).getByText(/к предыдущему периоду/)).toHaveClass("good");            // логистика 15 000 → 12 000
-    expect(within(screen.getByTestId("kpi-wildberries-revenue")).getByText(/к предыдущему периоду/)).toHaveClass("good");
+    const group = await screen.findByRole("group", { name: "Показатель динамики" });
+    expect(within(group).queryByRole("button", { name: "Маржа" })).toBeNull();
+    expect(await screen.findByRole("img", { name: "Динамика: Выручка" })).toBeInTheDocument();
+    await userEvent.click(within(group).getByRole("button", { name: "Расходы" }));
+    expect(await screen.findByRole("img", { name: "Динамика: Расходы" })).toBeInTheDocument();
   });
 
-  it("график сравнения: три группы показателей, столбец на каждый маркетплейс, «н/д» вместо нулевого столбца", async () => {
-    mockFetch(base({ [OV]: overview() }));
+  it("«Начало работы» — компактно и внизу страницы, после диаграмм", async () => {
+    mockFetch(base({ [ACCS]: [acc({ last_sync_at: null })], [DASH]: dashboard() }));
     renderApp("/");
-    const chart = await screen.findByRole("img", { name: "Сравнение маркетплейсов: выручка, логистика и прибыль" });
-    const titles = Array.from(chart.querySelectorAll("title")).map((t) => (t.textContent ?? "").replace(/\u00a0/g, " "));
-    expect(titles).toHaveLength(6);                                                          // 3 показателя × 2 маркетплейса
-    expect(titles).toContain("Выручка, Wildberries: 120 000,00");
-    expect(titles).toContain("Выручка, Ozon: 3 600,00");
-    expect(titles.some((t) => t?.startsWith("Логистика, Ozon: В отчёте реализации Ozon нет логистики и услуг"))).toBe(true);
-    expect(chart.querySelectorAll("rect").length).toBeGreaterThanOrEqual(6);
-    expect(within(chart.parentElement as HTMLElement).getByText("н/д", { selector: "li" , exact: false } as never)).toBeDefined();
+    const setup = await screen.findByRole("region", { name: "Начало работы" });
+    expect(setup).toHaveTextContent("Загрузить данные");
+    const chart = screen.getByRole("img", { name: "Показатели по магазинам" });
+    expect(chart.compareDocumentPosition(setup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();   // подсказка ниже диаграмм
+    expect(setup.closest(".card")).toBeNull();                                                      // не большая карточка
   });
 
-  it("динамика выручки по месяцам и таблица дополнительных показателей", async () => {
-    mockFetch(base({ [OV]: overview() }));
-    renderApp("/");
-    expect(await screen.findByRole("img", { name: "Динамика выручки по маркетплейсам" })).toBeInTheDocument();
-    const table = screen.getByRole("table", { name: "Дополнительные показатели" });
-    const row = (name: string) => within(table).getByText(name).closest("tr") as HTMLElement;
-    expect(within(row("Продано, шт.")).getAllByRole("cell").map((c) => c.textContent)).toEqual(["100", "6", "106"]);
-    expect(within(row("Доля возвратов")).getAllByRole("cell")[1]).toHaveTextContent("16,67 %");
-    expect(within(row("Начислено к выплате*")).getAllByRole("cell")[2]).toHaveTextContent("нет данных");     // итог не заполнен — не 0
-    expect(within(row("Себестоимость")).getAllByRole("cell")[1]).toHaveTextContent("нет данных");
-  });
-
-  it("смена периода запрашивает сводку заново", async () => {
-    const { calls } = mockFetch(base({ [OV]: overview() }));
-    renderApp("/");
-    await screen.findByTestId("total-kpis");
-    await userEvent.selectOptions(screen.getByLabelText("Период"), "last");
-    const last = calls.filter((c) => c.url.pathname.endsWith("/reports/overview")).at(-1)!;
-    expect(last.url.searchParams.get("granularity")).toBe("month");
-    expect(calls.filter((c) => c.url.pathname.endsWith("/reports/overview")).length).toBeGreaterThanOrEqual(2);
-  });
-
-  it("если магазины не подключены — приглашение подключить; без политики — мастер настройки", async () => {
-    mockFetch(base({ [OV]: () => jsonError(409, "Нет подключённых магазинов. Подключите маркетплейс в разделе «Подключения».") }));
-    renderApp("/");
+  it("состояния: нет магазинов, формулы не заданы, нет данных, ошибка", async () => {
+    mockFetch({ "GET /api/v1/auth/me": me(), [ACCS]: [], [DASH]: () => jsonError(409, "Нет подключённых магазинов") });
+    const a = renderApp("/");
     expect(await screen.findByText("Магазины ещё не подключены")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Подключить магазин" })).toHaveAttribute("href", "/connections");
-  });
+    a.unmount();
 
-  it("пустое состояние и ошибка загрузки", async () => {
-    mockFetch(base({ [OV]: overview({ has_any_data: false }) }));
-    const { unmount } = renderApp("/");
-    expect(await screen.findByText("За выбранный период нет данных")).toBeInTheDocument();
-    unmount();
-    mockFetch(base({ [OV]: () => jsonError(500, "x") }));
+    mockFetch({ "GET /api/v1/auth/me": me("admin", true), [ACCS]: [acc()], [DASH]: dashboard({ has_formulas: false, kpis: [], stores: [], chart_fields: [], has_data: false }) });
+    const b = renderApp("/");
+    expect(await screen.findByText("Показатели дашборда не настроены")).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Настроить расчёты" }).length).toBeGreaterThan(0);
+    b.unmount();
+
+    mockFetch(base({ [DASH]: dashboard({ has_data: false }) }));
+    const c = renderApp("/");
+    expect(await screen.findByText(/За выбранный период нет данных/)).toBeInTheDocument();
+    c.unmount();
+
+    mockFetch(base({ [DASH]: () => jsonError(500, "boom") }));
     renderApp("/");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Ошибка сервера");
-  });
-
-  it("один маркетплейс — тоже работает (без сетки сравнения)", async () => {
-    const ov = overview();
-    mockFetch(base({ [OV]: { ...ov, marketplaces: [ov.marketplaces[0]], total: { ...ov.total, metrics: ov.marketplaces[0].metrics } } }));
-    renderApp("/");
-    expect(await screen.findByTestId("kpi-wildberries-profit")).toHaveTextContent("30 000");
-    expect(screen.queryByTestId("mp-ozon")).toBeNull();
-  });
-
-  it("KPI: неполные данные помечены, рост затрат отмечен как плохой", () => {
-    const { rerender } = render(<Kpi title="Логистика" now={metric("120.00")} before={metric("100.00")} costLike />);
-    expect(screen.getByText(/\+20,00 % к предыдущему периоду/)).toHaveClass("bad");
-    rerender(<Kpi title="Прибыль" now={metric("120.00", "incomplete", ["Нет логистики Ozon"])} before={metric("100.00")} />);
-    expect(screen.getByText(/Данные неполные: Нет логистики Ozon/)).toBeInTheDocument();
-    expect(screen.getByText(/\+20,00 % к предыдущему периоду/)).toHaveClass("good");
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
   });
 });
 
-describe("мастер первой настройки", () => {
-  const empty = (over: Record<string, unknown> = {}) => ({
-    "GET /api/v1/auth/me": me(), [OV]: overview(),
-    [`GET /api/v1/orgs/${ORG}/settings`]: null, [`GET /api/v1/orgs/${ORG}/seller-accounts`]: [],
-    [`GET /api/v1/orgs/${ORG}/costs`]: [], [`GET /api/v1/orgs/${ORG}/manual-entries`]: [], ...over,
+describe("общий фильтр периода", () => {
+  it("один период для дашборда и P&L: меняется сверху, запоминается и применяется ко всем отчётам", async () => {
+    const calls: URL[] = [];
+    const { calls: c } = mockFetch(base({
+      [DASH]: (u: URL) => { calls.push(u); return dashboard(); },
+      [`GET /api/v1/orgs/${ORG}/reports/calculations`]: { periods: [], fields: [] },
+    }));
+    const first = renderApp("/");
+    await screen.findByTestId("kpi-revenue");
+    await userEvent.click(screen.getByRole("button", { name: "Прошлый месяц" }));
+    await userEvent.selectOptions(screen.getByLabelText("Детализация"), "total");
+    await waitFor(() => expect(calls.at(-1)!.searchParams.get("granularity")).toBe("total"));
+    const lastMonthFrom = calls.at(-1)!.searchParams.get("date_from");
+    first.unmount();
+    renderApp("/pnl");                                                                              // тот же период в другом отчёте
+    await screen.findByRole("tablist", { name: "Маркетплейс" });
+    await waitFor(() => {
+      const p = c.filter((x) => x.url.pathname.endsWith("/reports/calculations")).at(-1)!.url.searchParams;
+      expect(p.get("date_from")).toBe(lastMonthFrom);
+      expect(p.get("granularity")).toBe("total");
+    });
+    expect(screen.getByRole("button", { name: "Прошлый месяц" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("показывает шаги, подсвечивает следующий и ведёт к нужному разделу", async () => {
-    mockFetch(empty());
+  it("неверный диапазон не отправляется на сервер и показывает причину; панель периода только в отчётах", async () => {
+    const { calls } = mockFetch(base({ [DASH]: dashboard(), [`GET /api/v1/orgs/${ORG}/seller-accounts`]: [acc()] }));
     renderApp("/");
-    const box = await screen.findByRole("region", { name: "Начало работы" });
-    expect(box).toHaveTextContent("Выполнено 0 из 5");
-    expect(within(box).getByRole("link", { name: "Открыть настройки" })).toHaveAttribute("href", "/settings");
-    expect(within(box).getByRole("link", { name: "Загрузить себестоимость" })).toHaveAttribute("href", "/expenses?tab=costs");
-  });
-
-  it("скрывается, когда всё настроено", async () => {
-    mockFetch(base({ [OV]: overview() }));
-    renderApp("/");
-    await screen.findByTestId("total-kpis");
-    expect(screen.queryByRole("region", { name: "Начало работы" })).toBeNull();
+    await screen.findByTestId("kpi-revenue");
+    const n = calls.filter((x) => x.url.pathname.endsWith("/reports/dashboard")).length;
+    const from = screen.getByLabelText("С");
+    await userEvent.clear(from); await userEvent.type(from, "2099-12-31");
+    expect(await screen.findByText("Дата «По» раньше даты «С»")).toBeInTheDocument();
+    expect(calls.filter((x) => x.url.pathname.endsWith("/reports/dashboard")).length).toBe(n);
   });
 });

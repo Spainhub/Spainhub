@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, String, Text, UniqueConstraint, func, text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -21,6 +21,17 @@ class CalculationField(Base):
     expression: Mapped[str] = mapped_column(Text)
     output_type: Mapped[str] = mapped_column(String(16), server_default="number")
     position: Mapped[int] = mapped_column(Integer, server_default="0")
+    # --- отображение (как строка выглядит в таблице P&L и на дашборде) ---
+    row_style: Mapped[str] = mapped_column(String(16), server_default="normal")       # normal | subtotal | header | memo
+    level: Mapped[int] = mapped_column(Integer, server_default="0")                   # отступ 0..3
+    decimals: Mapped[int | None] = mapped_column(Integer)                             # знаков после запятой (по умолчанию по типу)
+    unit: Mapped[str | None] = mapped_column(String(16))                              # подпись единицы: ₽, шт., %
+    negative_style: Mapped[str] = mapped_column(String(12), server_default="red")     # red | parens | plain
+    show_total: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))    # показывать колонку «Итого»
+    description: Mapped[str | None] = mapped_column(Text)                             # подсказка при наведении
+    color: Mapped[str | None] = mapped_column(String(7))                              # цвет в диаграммах (#rrggbb)
+    on_dashboard: Mapped[bool] = mapped_column(Boolean, server_default=text("false")) # ключевой показатель дашборда
+    in_chart: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))     # сегмент столбцов «по магазинам»
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     version: Mapped[int] = mapped_column(Integer, server_default="1")
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
@@ -30,6 +41,10 @@ class CalculationField(Base):
     __table_args__ = (
         UniqueConstraint("report", "code", name="uq_calculation_fields_report_code"),
         CheckConstraint("output_type in ('number','integer','currency','percent')", name="output_type_valid"),
+        CheckConstraint("row_style in ('normal','subtotal','header','memo')", name="row_style_valid"),
+        CheckConstraint("negative_style in ('red','parens','plain')", name="negative_style_valid"),
+        CheckConstraint("level between 0 and 3", name="level_valid"),
+        CheckConstraint("decimals is null or decimals between 0 and 6", name="decimals_valid"),
     )
 
 
@@ -48,6 +63,7 @@ class CalculationFieldVersion(Base):
     expression: Mapped[str] = mapped_column(Text)
     output_type: Mapped[str] = mapped_column(String(16))
     is_active: Mapped[bool] = mapped_column(Boolean)
+    display: Mapped[dict | None] = mapped_column(JSONB)                   # снимок параметров отображения
     changed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     __table_args__ = (Index("ix_calc_versions_field", "field_id", "version"),)

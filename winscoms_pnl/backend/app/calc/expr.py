@@ -8,6 +8,9 @@
   [поле]   — столбец исходных данных (ключ или подпись из каталога полей);
   {код}    — другое расчётное поле того же отчёта (композиция);
   SUM(выражение)                          — сумма построчного выражения;
+  COUNT() / COUNT([поле])                 — число строк / строк, где поле заполнено;
+  COUNTIF([поле], "критерий"), COUNTIFS([п1], "к1", [п2], "к2") — число строк по условиям;
+  ABS(x), ROUND(x, знаков), MIN(a, b, …), MAX(a, b, …), IF(условие, то, иначе) — условие: a > b, a >= b, a < b, a <= b, a = b, a <> b;
   SUMIF(сумма, поле, "критерий")          — условная сумма;
   SUMIFS(сумма, поле1, "крит1", поле2, "крит2", …) — сумма строк, удовлетворяющих ВСЕМ критериям.
   Критерий: "Продажа" (равно), "=Продажа", "<>Продажа", ">0", ">=10", "<5", "<=5".
@@ -28,7 +31,10 @@ from decimal import Decimal, InvalidOperation
 MAX_LEN = 2000
 MAX_DEPTH = 30
 MAX_CRITERIA = 10
-FUNCTIONS = {"SUM", "SUMIF", "SUMIFS"}
+AGG_FUNCS = {"SUM", "SUMIF", "SUMIFS", "COUNT", "COUNTIF", "COUNTIFS"}      # дают сумму/число по строкам → формула «по итогам»
+SCALAR_FUNCS = {"ABS", "ROUND", "MIN", "MAX", "IF"}                              # работают и построчно, и над итогами
+FUNCTIONS = AGG_FUNCS | SCALAR_FUNCS
+CMP_OPS = (">=", "<=", "<>", ">", "<", "=")
 NUMERIC, STRING, DATE = "number", "string", "date"
 OUTPUT_TYPES = ("number", "integer", "currency", "percent")
 
@@ -91,6 +97,14 @@ class Call:
 
 
 @dataclass(frozen=True)
+class Cmp:
+    op: str
+    l: object
+    r: object
+    pos: int = 0
+
+
+@dataclass(frozen=True)
 class FieldInfo:
     key: str
     label: str
@@ -98,7 +112,7 @@ class FieldInfo:
 
 
 # ------------------------------- лексер -------------------------------
-_NUM = re.compile(r"\d+(?:[.,]\d+)?")
+_NUM = re.compile(r"\d+(?:\.\d+)?")          # десятичный разделитель — точка; запятая разделяет аргументы функций
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
@@ -118,6 +132,10 @@ def tokenize(text: str) -> list[Tok]:
         c = text[i]
         if c.isspace():
             i += 1
+        elif c in "<>=":
+            two = text[i:i + 2]
+            op = two if two in (">=", "<=", "<>") else c
+            out.append(Tok("op", op, i)); i += len(op)
         elif c in "+-*/(),":
             out.append(Tok("op", c, i)); i += 1
         elif c == "[":
@@ -143,7 +161,7 @@ def tokenize(text: str) -> list[Tok]:
             out.append(Tok("str", text[i + 1:j], i)); i = j + 1
         elif c.isdigit():
             m = _NUM.match(text, i)
-            out.append(Tok("num", m.group(0).replace(",", "."), i)); i = m.end()
+            out.append(Tok("num", m.group(0), i)); i = m.end()
         elif c.isalpha() or c == "_":
             m = _IDENT.match(text, i)
             if not m:
@@ -179,6 +197,8 @@ class _Parser:
 
     def parse(self):
         node = self.expr()
+        if self.cur.kind == "op" and self.cur.value in CMP_OPS:
+            raise CalcError("Сравнение допустимо только первым аргументом IF, например IF([a] > 0, [a], 0)", self.cur.pos)
         if self.cur.kind != "eof":
             raise CalcError(f"Неожиданный фрагмент «{self.cur.value}»", self.cur.pos)
         return node
@@ -194,6 +214,15 @@ class _Parser:
             node = Bin(op.value, node, self.term(), op.pos)
         self.depth -= 1
         return node
+
+    def cond(self):
+        """Условие IF: выражение, оператор сравнения, выражение."""
+        left = self.expr()
+        c = self.cur
+        if c.kind == "op" and c.value in CMP_OPS:
+            self.i += 1
+            return Cmp(c.value, left, self.expr(), c.pos)
+        raise CalcError("В IF первым аргументом должно быть сравнение, например IF([a] > 0, [a], 0)", c.pos)
 
     def term(self):
         node = self.unary()
@@ -235,7 +264,7 @@ class _Parser:
             self.expect_op("(")
             args = []
             if not self.eat("op", ")"):
-                args.append(self.expr())
+                args.append(self.cond() if name == "IF" else self.expr())
                 while self.eat("op", ","):
                     args.append(self.expr())
                 self.expect_op(")")
@@ -280,17 +309,59 @@ def analyze(text: str, catalog: dict[str, FieldInfo], *, known_calcs: set[str] |
     by_label = {f.label.lower(): f.key for f in catalog.values()}
     res = Analysis(ast, "row")
     has_agg = False
+    counts_rows = False
 
     def num_field(node: Field) -> Field:
         info = _resolve(node.name, node.pos, catalog, by_label)
         if info.type != NUMERIC:
             raise CalcError(f"Поле «{info.label}» не числовое ({info.type}) — его нельзя использовать в арифметике и суммах. "
-                            "Используйте его как критерий в SUMIF/SUMIFS", node.pos)
+                            "Используйте его как критерий в SUMIF/SUMIFS/COUNTIFS", node.pos)
         res.fields.add(info.key)
         return Field(info.key, node.pos)
 
+    def criteria(node: Call, args: tuple) -> list:
+        """Пары «поле, критерий» (SUMIFS/COUNTIFS)."""
+        if (len(args) // 2) > MAX_CRITERIA:
+            raise CalcError(f"Слишком много критериев (максимум {MAX_CRITERIA})", node.pos)
+        out: list = []
+        for f, c in zip(args[0::2], args[1::2]):
+            if not isinstance(f, Field):
+                raise CalcError("Поле критерия должно быть именем столбца в [ ]", getattr(f, "pos", node.pos))
+            info = _resolve(f.name, f.pos, catalog, by_label)
+            res.fields.add(info.key)
+            if isinstance(c, Num):
+                c = Str(str(c.value), c.pos)
+            if not isinstance(c, Str):
+                raise CalcError('Критерий — это текст в кавычках, например ">0" или "Продажа"', getattr(c, "pos", node.pos))
+            parse_criterion(c.value, info, c.pos)
+            out += [Field(info.key, f.pos), c]
+        return out
+
+    def scalar(node: Call, rec):
+        """ABS / ROUND / MIN / MAX / IF; rec — обход аргументов (построчный или по итогам)."""
+        a, n = node.args, node.name
+        if n == "ABS":
+            if len(a) != 1:
+                raise CalcError("ABS принимает одно значение: ABS([поле])", node.pos)
+            return Call(n, (rec(a[0]),), node.pos)
+        if n == "ROUND":
+            if len(a) not in (1, 2):
+                raise CalcError("ROUND(значение, знаков_после_запятой)", node.pos)
+            digits = a[1] if len(a) == 2 else Num(Decimal(0))
+            if not isinstance(digits, Num) or digits.value != digits.value.to_integral_value() or not (0 <= digits.value <= 6):
+                raise CalcError("ROUND: число знаков — целое от 0 до 6", getattr(digits, "pos", node.pos))
+            return Call(n, (rec(a[0]), digits), node.pos)
+        if n in ("MIN", "MAX"):
+            if len(a) < 2 or len(a) > 10:
+                raise CalcError(f"{n} принимает от 2 до 10 значений: {n}([a], [b])", node.pos)
+            return Call(n, tuple(rec(x) for x in a), node.pos)
+        if len(a) != 3 or not isinstance(a[0], Cmp):                       # IF
+            raise CalcError("IF(условие, значение_если_да, значение_если_нет); условие — сравнение: [a] > 0", node.pos)
+        c = a[0]
+        return Call(n, (Cmp(c.op, rec(c.l), rec(c.r), c.pos), rec(a[1]), rec(a[2])), node.pos)
+
     def row(node):
-        """Построчное выражение: числа, числовые поля, арифметика."""
+        """Построчное выражение: числа, числовые поля, арифметика, скалярные функции."""
         if isinstance(node, Num):
             return node
         if isinstance(node, Field):
@@ -299,16 +370,22 @@ def analyze(text: str, catalog: dict[str, FieldInfo], *, known_calcs: set[str] |
             return Neg(row(node.x), node.pos)
         if isinstance(node, Bin):
             return Bin(node.op, row(node.l), row(node.r), node.pos)
+        if isinstance(node, Call) and node.name in SCALAR_FUNCS:
+            return scalar(node, row)
         if isinstance(node, Str):
-            raise CalcError("Текст допустим только как критерий в SUMIF/SUMIFS", node.pos)
-        raise CalcError("Внутри суммируемого выражения нельзя использовать функции и {расчётные поля}", getattr(node, "pos", None))
+            raise CalcError("Текст допустим только как критерий в SUMIF/SUMIFS/COUNTIFS", node.pos)
+        if isinstance(node, Cmp):
+            raise CalcError("Сравнение допустимо только первым аргументом IF", node.pos)
+        raise CalcError("Внутри суммируемого выражения нельзя использовать SUM/COUNT и {расчётные поля}", getattr(node, "pos", None))
 
     def agg(node):
         nonlocal has_agg
         if isinstance(node, Num):
             return node
         if isinstance(node, Str):
-            raise CalcError("Текст допустим только как критерий в SUMIF/SUMIFS", node.pos)
+            raise CalcError("Текст допустим только как критерий в SUMIF/SUMIFS/COUNTIFS", node.pos)
+        if isinstance(node, Cmp):
+            raise CalcError("Сравнение допустимо только первым аргументом IF", node.pos)
         if isinstance(node, Field):
             return num_field(node)                    # «голый» столбец = сумма столбца
         if isinstance(node, Calc):
@@ -324,36 +401,42 @@ def analyze(text: str, catalog: dict[str, FieldInfo], *, known_calcs: set[str] |
         if isinstance(node, Bin):
             return Bin(node.op, agg(node.l), agg(node.r), node.pos)
         if isinstance(node, Call):
+            a, n = node.args, node.name
+            if n in SCALAR_FUNCS:
+                return scalar(node, agg)
             has_agg = True
-            a = node.args
-            if node.name == "SUM":
+            if n == "SUM":
                 if len(a) != 1:
                     raise CalcError("SUM принимает одно выражение: SUM([поле] * [поле])", node.pos)
                 return Call("SUM", (row(a[0]),), node.pos)
-            if node.name == "SUMIF" and len(a) != 3:
+            if n == "SUMIF" and len(a) != 3:
                 raise CalcError('SUMIF(сумма, поле_критерия, "критерий") — нужно 3 аргумента', node.pos)
-            if node.name == "SUMIFS" and (len(a) < 3 or len(a) % 2 == 0):
+            if n == "SUMIFS" and (len(a) < 3 or len(a) % 2 == 0):
                 raise CalcError('SUMIFS(сумма, поле1, "критерий1", поле2, "критерий2", …) — после суммы пары «поле, критерий»', node.pos)
-            if (len(a) - 1) // 2 > MAX_CRITERIA:
-                raise CalcError(f"Слишком много критериев (максимум {MAX_CRITERIA})", node.pos)
-            out = [row(a[0])]
-            for f, c in zip(a[1::2], a[2::2]):
-                if not isinstance(f, Field):
-                    raise CalcError("Поле критерия должно быть именем столбца в [ ]", getattr(f, "pos", node.pos))
-                info = _resolve(f.name, f.pos, catalog, by_label)
-                res.fields.add(info.key)
-                if isinstance(c, Num):
-                    c = Str(str(c.value), c.pos)
-                if not isinstance(c, Str):
-                    raise CalcError('Критерий — это текст в кавычках, например ">0" или "Продажа"', getattr(c, "pos", node.pos))
-                parse_criterion(c.value, info, c.pos)
-                out += [Field(info.key, f.pos), c]
-            return Call(node.name, tuple(out), node.pos)
+            if n in ("SUMIF", "SUMIFS"):
+                return Call(n, (row(a[0]), *criteria(node, a[1:])), node.pos)
+            if n == "COUNT":
+                nonlocal counts_rows
+                if len(a) > 1:
+                    raise CalcError("COUNT() — число строк, COUNT([поле]) — строк с заполненным полем", node.pos)
+                if a:
+                    if not isinstance(a[0], Field):
+                        raise CalcError("В COUNT укажите поле в [ ] или оставьте скобки пустыми", node.pos)
+                    info = _resolve(a[0].name, a[0].pos, catalog, by_label)
+                    res.fields.add(info.key)
+                    return Call(n, (Field(info.key, a[0].pos),), node.pos)
+                counts_rows = True
+                return Call(n, (), node.pos)
+            if n == "COUNTIF" and len(a) != 2:
+                raise CalcError('COUNTIF([поле], "критерий") — нужно 2 аргумента', node.pos)
+            if n == "COUNTIFS" and (len(a) < 2 or len(a) % 2 == 1):
+                raise CalcError('COUNTIFS([поле1], "критерий1", [поле2], "критерий2", …) — пары «поле, критерий»', node.pos)
+            return Call(n, tuple(criteria(node, a)), node.pos)
         raise CalcError("Неподдерживаемая конструкция", getattr(node, "pos", None))
 
     bound = agg(ast)
     res.ast, res.mode = bound, ("aggregate" if has_agg else "row")
-    if not res.fields and not res.calcs:
+    if not res.fields and not res.calcs and not counts_rows:
         raise CalcError("В формуле нет ни одного поля данных")
     return res
 
@@ -390,7 +473,7 @@ def dependencies(ast) -> set[str]:
             out.add(n.code)
         elif isinstance(n, (Neg,)):
             walk(n.x)
-        elif isinstance(n, Bin):
+        elif isinstance(n, (Bin, Cmp)):
             walk(n.l); walk(n.r)
         elif isinstance(n, Call):
             for a in n.args:

@@ -26,6 +26,38 @@ _CATALOG_TTL = 60.0
 _cache: dict[str, tuple[float, dict[str, FieldInfo]]] = {}
 
 
+DISPLAY_DEFAULTS = {"row_style": "normal", "level": 0, "decimals": None, "unit": None, "negative_style": "red", "show_total": True,
+                    "description": None, "color": None, "on_dashboard": False, "in_chart": False}
+ROW_STYLES = ("normal", "subtotal", "header", "memo")
+NEGATIVE_STYLES = ("red", "parens", "plain")
+
+
+def clean_display(raw: dict | None) -> dict:
+    """Параметры отображения строки: значения по умолчанию + проверка. Не влияют на сам расчёт."""
+    d = {**DISPLAY_DEFAULTS, **{k: v for k, v in (raw or {}).items() if k in DISPLAY_DEFAULTS}}
+    if d["row_style"] not in ROW_STYLES:
+        raise HTTPException(422, f"Стиль строки: {', '.join(ROW_STYLES)}")
+    if d["negative_style"] not in NEGATIVE_STYLES:
+        raise HTTPException(422, f"Отрицательные значения: {', '.join(NEGATIVE_STYLES)}")
+    if not isinstance(d["level"], int) or not 0 <= d["level"] <= 3:
+        raise HTTPException(422, "Отступ — целое от 0 до 3")
+    if d["decimals"] is not None and (not isinstance(d["decimals"], int) or not 0 <= d["decimals"] <= 6):
+        raise HTTPException(422, "Знаков после запятой — от 0 до 6")
+    d["unit"] = (d["unit"] or "").strip()[:16] or None
+    d["description"] = (d["description"] or "").strip()[:500] or None
+    if d["color"] is not None and not re.fullmatch(r"#[0-9a-fA-F]{6}", d["color"] or ""):
+        raise HTTPException(422, "Цвет — в формате #rrggbb")
+    for k in ("show_total", "on_dashboard", "in_chart"):
+        d[k] = bool(d[k])
+    if d["row_style"] == "header":                                  # заголовок раздела — без значений
+        d.update(on_dashboard=False, in_chart=False, show_total=False)
+    return d
+
+
+def display_of(f: CalculationField) -> dict:
+    return {k: getattr(f, k) for k in DISPLAY_DEFAULTS}
+
+
 def check_report(report: str) -> str:
     if report not in cat.REPORTS:
         raise HTTPException(404, "Отчёт не найден")
@@ -66,7 +98,7 @@ async def validate(db: AsyncSession, report: str, expression: str, *, code: str 
     """Проверка формулы без сохранения. Ошибки формулы возвращаются как данные (ok=false), а не как HTTP-ошибка."""
     check_report(report)
     catalog = await catalog_for(db, report, fresh=True)
-    defs = await list_defs(db, report, only_active=True)
+    defs = [d for d in await list_defs(db, report, only_active=True) if d.row_style != "header"]
     known = {d.code for d in defs}
     try:
         res = analyze_for(expression, catalog, known, code)
@@ -85,7 +117,7 @@ async def validate(db: AsyncSession, report: str, expression: str, *, code: str 
 def _snapshot(db: AsyncSession, f: CalculationField, action: str, user_id) -> None:
     db.add(CalculationFieldVersion(
         field_id=f.id, report=f.report, code=f.code, version=f.version, action=action, name=f.name, expression=f.expression,
-        output_type=f.output_type, is_active=f.is_active, changed_by=user_id))
+        output_type=f.output_type, is_active=f.is_active, display=display_of(f), changed_by=user_id))
 
 
 async def _validated(db, report, code, expression, is_active) -> None:
@@ -95,7 +127,7 @@ async def _validated(db, report, code, expression, is_active) -> None:
 
 
 async def create(db: AsyncSession, *, report: str, code: str, name: str, expression: str, output_type: str, is_active: bool,
-                 user_id, ip) -> CalculationField:
+                 user_id, ip, display: dict | None = None) -> CalculationField:
     check_report(report)
     _check_meta(code, name, output_type)
     existing = await list_defs(db, report)
@@ -103,9 +135,15 @@ async def create(db: AsyncSession, *, report: str, code: str, name: str, express
         raise HTTPException(422, f"Не более {MAX_FIELDS_PER_REPORT} расчётных полей на отчёт")
     if any(d.code == code for d in existing):
         raise HTTPException(409, f"Поле с кодом «{code}» уже есть в этом отчёте")
-    await _validated(db, report, code, expression, is_active)
+    disp = clean_display(display)
+    if disp["row_style"] == "header":
+        expression = ""
+    else:
+        if not expression.strip():
+            raise HTTPException(422, "Введите формулу")
+        await _validated(db, report, code, expression, is_active)
     f = CalculationField(report=report, code=code, name=name.strip(), expression=expression.strip(), output_type=output_type,
-                         is_active=is_active, position=max([d.position for d in existing], default=0) + 10, created_by=user_id, updated_by=user_id)
+                         is_active=is_active, position=max([d.position for d in existing], default=0) + 10, created_by=user_id, updated_by=user_id, **disp)
     db.add(f)
     await db.flush()
     _snapshot(db, f, "create", user_id)
@@ -123,7 +161,7 @@ async def get(db: AsyncSession, report: str, code: str) -> CalculationField:
 async def dependents(db: AsyncSession, report: str, code: str) -> list[str]:
     out = []
     for d in await list_defs(db, report):
-        if d.code != code and d.is_active:
+        if d.code != code and d.is_active and d.row_style != "header" and d.expression:
             try:
                 if code in dependencies(parse(d.expression)):
                     out.append(d.code)
@@ -133,7 +171,7 @@ async def dependents(db: AsyncSession, report: str, code: str) -> list[str]:
 
 
 async def update(db: AsyncSession, *, report: str, code: str, name: str, expression: str, output_type: str, is_active: bool,
-                 position: int | None, user_id, ip) -> CalculationField:
+                 position: int | None, user_id, ip, display: dict | None = None) -> CalculationField:
     check_report(report)
     f = await get(db, report, code)
     _check_meta(None, name, output_type)
@@ -141,7 +179,16 @@ async def update(db: AsyncSession, *, report: str, code: str, name: str, express
         deps = await dependents(db, report, code)
         if deps:
             raise HTTPException(409, f"Нельзя отключить: на поле ссылаются {', '.join('{' + d + '}' for d in deps)}")
-    if is_active:
+    disp = clean_display(display if display is not None else display_of(f))
+    if disp["row_style"] == "header":
+        if await dependents(db, report, code):
+            raise HTTPException(409, "Нельзя сделать заголовком: на поле ссылаются другие формулы")
+        expression = ""
+    elif not expression.strip():
+        raise HTTPException(422, "Введите формулу")
+    if disp["row_style"] == "header":
+        pass
+    elif is_active:
         await _validated(db, report, code, expression, is_active)
     else:
         try:
@@ -149,6 +196,8 @@ async def update(db: AsyncSession, *, report: str, code: str, name: str, express
         except CalcError as e:
             raise HTTPException(422, detail={"message": e.message, "pos": e.pos})
     f.name, f.expression, f.output_type, f.is_active = name.strip(), expression.strip(), output_type, is_active
+    for k, v in disp.items():
+        setattr(f, k, v)
     if position is not None:
         f.position = position
     f.version += 1
@@ -173,17 +222,30 @@ async def delete(db: AsyncSession, *, report: str, code: str, user_id, ip) -> No
     await db.delete(f)
 
 
+async def reorder(db: AsyncSession, *, report: str, codes: list[str], user_id, ip) -> None:
+    """Порядок строк в таблице: коды в нужной последовательности (неуказанные остаются в конце)."""
+    check_report(report)
+    defs = {d.code: d for d in await list_defs(db, report)}
+    unknown = [c for c in codes if c not in defs]
+    if unknown:
+        raise HTTPException(404, f"Нет полей: {', '.join(unknown)}")
+    rest = [d.code for d in defs.values() if d.code not in codes]
+    for i, c in enumerate([*dict.fromkeys(codes), *rest]):
+        defs[c].position = (i + 1) * 10
+    audit.record(db, "calculation.reordered", actor=user_id, ip=ip, report=report)
+
+
 async def versions(db: AsyncSession, report: str, code: str) -> list[CalculationFieldVersion]:
     q = select(CalculationFieldVersion).where(CalculationFieldVersion.report == report, CalculationFieldVersion.code == code)
     return list((await db.execute(q.order_by(CalculationFieldVersion.id.desc()).limit(100))).scalars())
 
 
 # ------------------------------- вычисление -------------------------------
-def _fmt(v: Decimal | None, output_type: str) -> str | None:
+def _fmt(v: Decimal | None, output_type: str, decimals: int | None = None) -> str | None:
     if v is None:
         return None
-    q = Decimal(1) if output_type == "integer" else Decimal("0.01")
-    return str(v.quantize(q, rounding=ROUND_HALF_UP))
+    n = decimals if decimals is not None else (0 if output_type == "integer" else 2)
+    return str(v.quantize(Decimal(1).scaleb(-n), rounding=ROUND_HALF_UP))
 
 
 async def _run(db: AsyncSession, report: str, items, defs, params: dict, granularity: str, with_account: bool):
@@ -202,21 +264,23 @@ async def evaluate(db: AsyncSession, *, org_id: uuid.UUID, report: str, d1: date
     from app.services.pnl import bucket_keys                      # локально: избегаем циклического импорта
     check_report(report)
     catalog = await catalog_for(db, report)
-    defs = await list_defs(db, report, only_active=True)
+    all_defs = await list_defs(db, report, only_active=True)
+    defs = [d for d in all_defs if d.row_style != "header"]
     known = {d.code for d in defs}
     compiled: dict[str, tuple[object, str]] = {}
     meta: list[dict] = []
     errors: dict[str, str] = {}
-    sources = [(d.code, d.name, d.expression, d.output_type) for d in defs]
+    sources = [(d.code, d.name, d.expression, d.output_type, display_of(d)) for d in all_defs]
     if extra:
-        sources.append((extra[0], extra[0], extra[1], extra[2]))
-    for code, name, expr, otype in sources:
-        try:
-            a = analyze_for(expr, catalog, known | ({extra[0]} if extra else set()), code)
-            compiled[code] = (a.ast, a.mode)
-        except CalcError as e:
-            errors[code] = e.message
-        meta.append({"code": code, "name": name, "output_type": otype})
+        sources.append((extra[0], extra[0], extra[1], extra[2], clean_display(None)))
+    for code, name, expr, otype, disp in sources:
+        if disp["row_style"] != "header":
+            try:
+                a = analyze_for(expr, catalog, known | ({extra[0]} if extra else set()), code)
+                compiled[code] = (a.ast, a.mode)
+            except CalcError as e:
+                errors[code] = e.message
+        meta.append({"code": code, "name": name, "output_type": otype, **disp})
     if extra is None and codes is not None:
         meta = [m for m in meta if m["code"] in codes]
     want = [m["code"] for m in meta if m["code"] in compiled]
@@ -250,6 +314,6 @@ async def evaluate(db: AsyncSession, *, org_id: uuid.UUID, report: str, d1: date
     out = []
     for m in meta:
         vals = per.get(m["code"], {})
-        cells = {k: _fmt(vals.get(k), m["output_type"]) for k in [*periods, "total"]}
+        cells = {k: _fmt(vals.get(k), m["output_type"], m["decimals"]) for k in [*periods, "total"]}
         out.append({**m, "error": errors.get(m["code"]), "values": cells})
     return {"periods": periods, "fields": out}
