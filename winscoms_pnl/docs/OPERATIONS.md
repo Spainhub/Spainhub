@@ -1,0 +1,91 @@
+# Управление приложением (шпаргалка)
+
+Все команды — на сервере, из папки с `docker-compose.yml`:
+```bash
+cd /root/projects/winscoms_pnl/winscoms_pnl
+```
+Сервисы compose: `db` (PostgreSQL), `backend` (API), `worker` (загрузки WB/Ozon и ежедневный планировщик), `frontend`, `proxy` (nginx, порт `127.0.0.1:8091`).
+
+## Перезапуск
+
+| Задача | Команда |
+|---|---|
+| **Обновить до новой версии с пересборкой** (миграции, бэкап БД, проверка, откат при сбое) — основной способ | `bash deploy/scripts/deploy.sh` |
+| Просто перезапустить без пересборки | `docker compose restart` |
+| Перезапустить один сервис | `docker compose restart backend` · `worker` · `frontend` · `proxy` |
+| Перезапустить после смены `.env` (restart НЕ перечитывает `.env`) | `docker compose up -d --force-recreate backend worker` |
+| Остановить / запустить всё | `docker compose stop` / `docker compose up -d --no-build` |
+| Перезапустить автодеплой | `sudo systemctl restart winscoms-autodeploy` |
+| Перезапуск сервера | `sudo reboot` — контейнеры поднимутся сами (`restart: unless-stopped`) |
+
+**Никогда** не выполняйте `docker compose down -v` (удалит базу) и `git clean -fdx` (удалит `.env`).
+
+После перезапуска проверьте:
+```bash
+docker compose ps                                       # все сервисы Up/healthy
+curl -s http://127.0.0.1:8091/api/v1/health/ready      # {"status":"ok","database":"up"}
+```
+
+## Как доставить новую версию на сервер
+Сервер берёт код из ветки `winscoms/main` (GitHub Actions делает `git reset --hard origin/winscoms/main`, затем автодеплой пересобирает приложение).
+Изменения из ветки `claude/charming-volta-xbewiy` попадут на сервер после слияния в `winscoms/main`. Вручную:
+```bash
+git fetch origin && git checkout winscoms/main && git merge origin/claude/charming-volta-xbewiy && git push origin winscoms/main
+```
+Через 30–60 с автодеплой соберёт образы, выполнит миграции (бэкап БД в `~/backups/` делается автоматически) и перезапустит `backend` и `worker`.
+Можно не ждать и сразу запустить `bash deploy/scripts/deploy.sh`.
+
+## Логи и диагностика
+```bash
+docker compose ps
+docker compose logs -f --tail=100 backend      # ошибки API (у ошибок 5xx в ответе есть код запроса X-Request-ID)
+docker compose logs -f --tail=100 worker       # синхронизации; логгеры winscoms.ozon, winscoms.ozon.policy, winscoms.sync
+journalctl -u winscoms-autodeploy -f           # автодеплой
+docker compose logs --tail=50 proxy db
+```
+Полезно искать в логах worker: `ozon mode switched` (смена режима premium/base), `ozon retry` (повторы 429/5xx), `sync step failed`, `ozon month replaced by daily data`.
+
+## Загрузка данных (синхронизация)
+- Автоматически: раз в сутки после 06:00 МСК worker создаёт задание на каждый магазин. Ozon: 3 последних полных месяца + 3 дня по дням; WB: окно 7 дней.
+- Вручную: «Подключения» → «Загрузить за 3 месяца»; при ошибке — «Повторить» в истории загрузок.
+- Режим Ozon (Premium / Базовый) и статус последней загрузки видны в карточке магазина.
+- Статус «Нужен новый токен» — ключ отклонён (401): «Заменить ключ». Ключ проверяется перед сохранением.
+- Задание «зависло»: `docker compose restart worker` — задание продолжится с последнего чекпоинта, дублей не будет.
+- Посмотреть задания в БД:
+  ```bash
+  docker compose exec db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB" -c "select kind,status,mode,error_code,created_at from sync_jobs order by created_at desc limit 10"'
+  ```
+  (под RLS без контекста организации таблицы пусты — запрос от владельца БД `POSTGRES_USER` видит всё.)
+
+## Администрирование
+```bash
+docker compose exec backend python -m app.cli create-admin --email you@example.com   # администратор платформы
+docker compose exec backend alembic current                                          # версия миграций (ожидается 0006)
+docker compose exec backend alembic upgrade head                                     # применить миграции вручную
+```
+Пользователей и организации создаёт администратор платформы в разделе «Администрирование».
+
+## Бэкап и восстановление
+```bash
+mkdir -p ~/backups && docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > ~/backups/winscoms_$(date +%F_%H%M).sql.gz
+```
+Перед каждой миграцией `deploy.sh` делает бэкап сам (`~/backups/pre-migration_*.sql.gz`). Храните `ENCRYPTION_KEYS` из `.env` отдельно: без него сохранённые ключи магазинов не расшифровать.
+
+## Откат
+- Автоматически: если новая версия не прошла `/health/ready`, `deploy.sh` возвращает предыдущие образы.
+- Вручную:
+  ```bash
+  docker tag winscoms_pnl-backend:previous winscoms_pnl-backend:latest
+  docker tag winscoms_pnl-frontend:previous winscoms_pnl-frontend:latest
+  docker compose up -d --no-build
+  ```
+- Миграцию `0006` откатывает `alembic downgrade 0005` (только вместе с откатом кода).
+
+## Настройки загрузки Ozon (`.env` → переменные `OZON_*`, необязательно)
+`OZON_FULL_MONTHS=3`, `OZON_INITIAL_DAILY_DAYS=30`, `OZON_UPDATE_DAILY_DAYS=3`, `OZON_DAILY_RETENTION_DAYS=90`, `OZON_RETRY_ATTEMPTS=4`, `OZON_MIN_INTERVAL_SECONDS=0.4`.
+После изменения: `docker compose up -d --force-recreate backend worker`.
+
+## Интерфейс
+- Левое меню: кнопка «‹‹» в шапке сворачивает его до иконок (запоминается в браузере); на телефоне — кнопка «☰».
+- P&L: вкладки Wildberries / Ozon переключают отчёты; у каждого маркетплейса своя структура. Нажатие на название строки показывает, из чего она сложена.
+- Дашборд: выбор периода и маркетплейса в правом верхнем углу.
