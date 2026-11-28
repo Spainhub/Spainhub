@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import OrgContext, client_ip, org_context, require_org_role
 from app.db.session import get_session
-from app.financial.pl_template import MANUAL_CATEGORIES, TEMPLATE
+from app.financial.pl_template import ALL_SPECS, MANUAL_CATEGORIES
 from app.models import ManualEntry, OrgSettings, ProductCost, Role, SellerAccount
 from app.schemas.pnl import CostOut, ManualEntryIn, ManualEntryOut, SettingsIn, SettingsOut
 from app.services import audit, costs, pnl as pnl_service
@@ -165,15 +165,17 @@ async def pnl_report(
 async def pnl_drilldown(
     line: str, date_from: date, date_to: date, account_id: uuid.UUID | None = None,
     currency: str = Query("RUB", pattern=r"^[A-Z]{3}$"), limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0),
+    marketplace: str | None = Query(None, pattern="^(wildberries|ozon)$"),
     oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session),
 ):
     """Из чего сложена строка: импортированные транзакции, ручные записи или проданные штуки с применённой себестоимостью."""
     _range(date_from, date_to)
-    spec = next((s for s in TEMPLATE if s.id == line), None)
+    spec = ALL_SPECS.get(line)
     if spec is None:
         raise HTTPException(404, "Строка не найдена")
-    p = {"org": oc.org_id, "d1": date_from, "d2": date_to, "cur": currency, "acc": account_id, "lim": limit, "off": offset}
-    acc_sql = "AND {a}.seller_account_id = :acc" if account_id else ""
+    p = {"org": oc.org_id, "d1": date_from, "d2": date_to, "cur": currency, "acc": account_id, "lim": limit, "off": offset, "mp": marketplace}
+    acc_sql = ("AND {a}.seller_account_id = :acc" if account_id else "") + (
+        " AND {a}.seller_account_id IN (SELECT sa.id FROM seller_accounts sa WHERE sa.marketplace = :mp)" if marketplace else "")
     if spec.kind == "imported" and spec.line_types:
         rows = (await db.execute(text(f"""
             SELECT fe.id, fe.transaction_id, ft.source_id, fe.entry_date, fe.line_type, fe.amount::text, fe.nm_id,

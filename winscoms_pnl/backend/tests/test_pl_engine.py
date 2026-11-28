@@ -211,3 +211,16 @@ def test_real_sample_reconciles_forpay_with_pnl_lines():
     rhs = val(r, "sales_gross") - val(r, "commission") - val(r, "acquiring")
     assert abs(lhs - rhs) <= D("0.02") * n_sales
     assert val(r, "commission") > 0                                     # валовая комиссия положительна, хотя Σ(vw+vwNds) < 0 бывает
+
+
+def test_marketplace_templates_are_separate_and_valid():
+    from app.financial.pl_template import OZON_TEMPLATE, TEMPLATE, WB_TEMPLATE, template_for, validate_template
+    validate_template(WB_TEMPLATE)
+    validate_template(OZON_TEMPLATE)
+    ids = lambda t: {s.id for s in t}
+    assert template_for(None) is TEMPLATE and template_for("ozon") is OZON_TEMPLATE and template_for("wildberries") is WB_TEMPLATE
+    assert "acquiring" in ids(WB_TEMPLATE) and "wb_payout_estimate" in ids(WB_TEMPLATE)
+    assert not ({"acquiring", "acceptance", "penalties", "wb_payout_estimate"} & ids(OZON_TEMPLATE))
+    assert {"ozon_bonus", "ozon_stars"} <= ids(OZON_TEMPLATE) and not ({"ozon_bonus", "ozon_stars"} & ids(WB_TEMPLATE))
+    names = {s.id: s.name for s in OZON_TEMPLATE}
+    assert "WB" not in names["advertising_wb"] and "Ozon" in names["wb_for_pay"]

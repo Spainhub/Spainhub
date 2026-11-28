@@ -22,14 +22,17 @@ export default function Layout() {
   const { me, membership, setOrgId, logout } = useAuth();
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<boolean>(() => { try { return localStorage.getItem("nav-collapsed") === "1"; } catch { return false; } });
+  const toggleCollapsed = () => setCollapsed((c) => { const n = !c; try { localStorage.setItem("nav-collapsed", n ? "1" : "0"); } catch { /* хранилище недоступно — состояние только на время сессии */ } return n; });
   if (!me) return null;
   const groups = me.user.is_platform_admin
     ? [...GROUPS.slice(0, 2), { title: "Управление", items: [...GROUPS[2].items, { to: "/admin", label: "Администрирование", icon: ICON.shield }] }]
     : GROUPS;
   return (
-    <div className="shell">
+    <div className={`shell ${collapsed ? "nav-collapsed" : ""}`}>
       <header className="topbar">
         <button className="icon-btn menu-btn" aria-label="Меню" aria-expanded={open} onClick={() => setOpen(!open)}>☰</button>
+        <button className="icon-btn collapse-btn" aria-label={collapsed ? "Развернуть меню" : "Свернуть меню"} aria-expanded={!collapsed} title={collapsed ? "Развернуть меню" : "Свернуть меню"} onClick={toggleCollapsed}>{collapsed ? "»" : "«"}</button>
         <div className="brand">WIN<span>SCOMS</span></div>
         {open && <button className="nav-scrim" aria-label="Закрыть меню" onClick={() => setOpen(false)} />}
         <div className="topbar-right">
@@ -48,7 +51,7 @@ export default function Layout() {
           <div key={g.title} className="nav-group">
             <div className="nav-title">{g.title}</div>
             {g.items.map((i) => (
-              <NavLink key={i.to} to={i.to} end={"end" in i ? i.end : undefined} onClick={() => setOpen(false)} className={({ isActive }) => (isActive ? "active" : "")}>{i.icon}<span>{i.label}</span></NavLink>
+              <NavLink key={i.to} to={i.to} end={"end" in i ? i.end : undefined} onClick={() => setOpen(false)} title={collapsed ? i.label : undefined} aria-label={i.label} className={({ isActive }) => (isActive ? "active" : "")}>{i.icon}<span>{i.label}</span></NavLink>
             ))}
           </div>
         ))}

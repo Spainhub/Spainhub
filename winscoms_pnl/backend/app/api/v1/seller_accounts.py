@@ -13,7 +13,7 @@ from app.integrations.registry import get_clients
 from app.core.crypto import decrypt
 from app.models import Role, SellerAccount, SyncJob
 from app.schemas.marketplace import (
-    SellerAccountCreate, SellerAccountOut, SyncJobOut, SyncStart, ValidateOut,
+    LastJobOut, SellerAccountCreate, SellerAccountOut, SyncJobOut, SyncStart, ValidateOut,
 )
 from app.services import audit
 from app.services import normalization
@@ -28,29 +28,65 @@ class TokenUpdate(BaseModel):
     client_id: str | None = Field(default=None, max_length=64, pattern=r"^[0-9A-Za-z_-]+$")
 
 
+async def _out(db: AsyncSession, org_id: uuid.UUID, accounts: list[SellerAccount]) -> list[SellerAccountOut]:
+    """Аккаунты + статус последней загрузки каждого (токен в ответ не попадает)."""
+    ids = [a.id for a in accounts]
+    last: dict = {}
+    if ids:
+        rows = (await db.execute(select(SyncJob).where(SyncJob.organization_id == org_id, SyncJob.seller_account_id.in_(ids))
+                                 .distinct(SyncJob.seller_account_id).order_by(SyncJob.seller_account_id, SyncJob.created_at.desc()))).scalars()
+        last = {j.seller_account_id: j for j in rows}
+    out = []
+    for a in accounts:
+        o = SellerAccountOut.model_validate(a)
+        o.last_job = LastJobOut.model_validate(last[a.id]) if a.id in last else None
+        out.append(o)
+    return out
+
+
+async def _check_key(clients, marketplace: str, token: str, client_id: str | None) -> None:
+    """Проверка ключа перед сохранением: невалидный ключ не сохраняется."""
+    try:
+        await clients[marketplace].validate(token, client_id=client_id)
+    except AuthError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, e.message)
+    except MarketplaceError as e:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Не удалось проверить ключ: {e.message}")
+    finally:
+        for c in clients.values():
+            if hasattr(c, "aclose"):
+                await c.aclose()
+
+
 @router.get("", response_model=list[SellerAccountOut])
 async def list_accounts(oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session)):
     q = select(SellerAccount).where(SellerAccount.organization_id == oc.org_id, SellerAccount.status != "disconnected")
-    return list((await db.execute(q.order_by(SellerAccount.created_at))).scalars())
+    return await _out(db, oc.org_id, list((await db.execute(q.order_by(SellerAccount.created_at))).scalars()))
 
 
 @router.post("", response_model=SellerAccountOut, status_code=status.HTTP_201_CREATED)
-async def create_account(body: SellerAccountCreate, request: Request, oc: OrgContext = Depends(_manage), db: AsyncSession = Depends(get_session)):
-    return await svc.create_account(
+async def create_account(body: SellerAccountCreate, request: Request, oc: OrgContext = Depends(_manage), db: AsyncSession = Depends(get_session), clients=Depends(get_clients)):
+    await _check_key(clients, body.marketplace, body.token.get_secret_value(), body.client_id)
+    acc = await svc.create_account(
         db, org_id=oc.org_id, user_id=oc.auth.user.id, marketplace=body.marketplace, name=body.name,
         token=body.token.get_secret_value(), ip=client_ip(request), client_id=body.client_id,
     )
+    acc.last_validated_at = datetime.now(timezone.utc)
+    return (await _out(db, oc.org_id, [acc]))[0]
 
 
 @router.put("/{account_id}/token", response_model=SellerAccountOut)
-async def replace_token(account_id: uuid.UUID, body: TokenUpdate, request: Request, oc: OrgContext = Depends(_manage), db: AsyncSession = Depends(get_session)):
+async def replace_token(account_id: uuid.UUID, body: TokenUpdate, request: Request, oc: OrgContext = Depends(_manage), db: AsyncSession = Depends(get_session), clients=Depends(get_clients)):
     acc = await svc.get_account(db, oc.org_id, account_id)
-    svc.set_token(acc, body.token.get_secret_value().strip())
-    if acc.marketplace == "ozon" and body.client_id:
-        acc.client_id = body.client_id
-    acc.last_validated_at = None
+    new_token = body.token.get_secret_value().strip()
+    new_client_id = body.client_id if (acc.marketplace == "ozon" and body.client_id) else acc.client_id
+    await _check_key(clients, acc.marketplace, new_token, new_client_id)      # старый ключ остаётся, если новый не прошёл проверку
+    svc.set_token(acc, new_token)
+    acc.client_id = new_client_id
+    acc.last_validated_at = datetime.now(timezone.utc)
+    acc.ozon_mode = acc.ozon_mode_checked_at = None                       # новый ключ — другая подписка: режим определится заново
     audit.record(db, "seller_account.token_replaced", actor=oc.auth.user.id, org=oc.org_id, ip=client_ip(request), account_id=str(acc.id))
-    return acc
+    return (await _out(db, oc.org_id, [acc]))[0]
 
 
 @router.delete("/{account_id}", status_code=status.HTTP_204_NO_CONTENT)

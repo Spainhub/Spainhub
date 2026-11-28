@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.financial import engine
 from app.financial.engine import CogsInput, PeriodInputs, Settings
 from app.financial.model import PENDING, nature_of
-from app.financial.pl_template import TEMPLATE
+from app.financial.pl_template import template_for
 from app.integrations.registry import DATA_GAPS, GAP_NOTE
 from app.models import FinancialEntry, FinancialTransaction, ManualEntry, OrgSettings, SellerAccount
 
@@ -188,7 +188,7 @@ async def build_pnl(db: AsyncSession, *, org_id, account_id, d1: date, d2: date,
     cfg = await load_settings(db, org_id)
     cur = await resolve_currency(db, org_id, account_id, d1, d2, currency, marketplace)
     data = await load_report_data(db, org_id=org_id, account_id=account_id, d1=d1, d2=d2, granularity=granularity, currency=cur, marketplace=marketplace)
-    report = engine.build_report(data.periods, data.total, cfg)
+    report = engine.build_report(data.periods, data.total, cfg, template_for(marketplace))
     return {
         "date_from": d1.isoformat(), "date_to": d2.isoformat(), "granularity": granularity, "currency": cur,
         "account_id": str(account_id) if account_id else None, "marketplace": marketplace,

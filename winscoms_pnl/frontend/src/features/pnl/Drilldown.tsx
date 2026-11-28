@@ -9,18 +9,18 @@ const PAGE = 100;
 type Row = Record<string, unknown>;
 const s = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
-export default function Drilldown({ orgId, line, from, to, accountId, currency, onClose }: {
-  orgId: string; line: PnlLine; from: string; to: string; accountId: string; currency: string; onClose: () => void;
+export default function Drilldown({ orgId, line, from, to, accountId, currency, marketplace, onClose }: {
+  orgId: string; line: PnlLine; from: string; to: string; accountId: string; currency: string; marketplace?: string; onClose: () => void;
 }) {
   const [offset, setOffset] = useState(0);
   const [items, setItems] = useState<Row[]>([]);
   const q = useAsync(async () => {
     const r = await api.get<DrilldownResponse>(`/orgs/${orgId}/reports/pnl/drilldown`, {
-      line: line.id, date_from: from, date_to: to, account_id: accountId || undefined, currency, limit: PAGE, offset,
+      line: line.id, date_from: from, date_to: to, account_id: accountId || undefined, marketplace, currency, limit: PAGE, offset,
     });
     setItems((prev) => (offset === 0 ? r.items : [...prev, ...r.items]));
     return r;
-  }, [orgId, line.id, from, to, accountId, currency, offset]);
+  }, [orgId, line.id, from, to, accountId, currency, marketplace, offset]);
 
   const kind = q.data?.kind;
   return (

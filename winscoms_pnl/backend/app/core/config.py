@@ -28,8 +28,13 @@ class Settings(BaseSettings):
     history_months: int = 3               # глубина первичной загрузки (WB)
     # Ozon: отчёт реализации по дням доступен не более 32 календарных дней назад (подписка Premium Plus/Pro)
     ozon_api_url: str = "https://api-seller.ozon.ru"   # адрес не из ТЗ — подтвердить
-    ozon_min_interval_seconds: int = 3    # лимиты Ozon для метода не заданы — консервативный интервал между запросами
-    ozon_history_days: int = 31           # глубина первичной загрузки Ozon (≤ 32 дней от сегодня)
+    ozon_min_interval_seconds: float = 0.4   # пауза между запросами Ozon
+    ozon_full_months: int = 3             # сколько последних полных месяцев грузится помесячным методом при каждом обновлении
+    ozon_initial_daily_days: int = 30     # первичная загрузка: дней дневного метода (Premium)
+    ozon_update_daily_days: int = 3       # ежедневное обновление: дней дневного метода
+    ozon_daily_retention_days: int = 90   # дневные строки старше — удаляются
+    ozon_retry_attempts: int = 4          # попыток на запрос при 429/5xx
+    ozon_retry_base_seconds: float = 1.0  # базовая задержка повтора (растёт ×2)
     ozon_request_timeout_seconds: int = 60
     daily_sync_overlap_days_wb: int = 7
     daily_sync_overlap_days_ozon: int = 7

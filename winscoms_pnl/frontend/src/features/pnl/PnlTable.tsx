@@ -54,7 +54,7 @@ export default function PnlTable({ report, compare, onDrill }: Props) {
   const allIds = [...parents];
 
   return (
-    <div className="table-wrap" role="region" aria-label="Таблица P&L" tabIndex={0}>
+    <div className="table-wrap pnl-wrap" role="region" aria-label="Таблица P&L" tabIndex={0}>
       <div className="table-tools">
         <button className="link-btn" onClick={() => setCollapsed(new Set())}>Развернуть всё</button>
         <button className="link-btn" onClick={() => setCollapsed(new Set(allIds))}>Свернуть всё</button>

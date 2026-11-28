@@ -9,7 +9,7 @@ import pytest
 
 from app.financial.model import INCONSISTENT, OK, nature_of
 from app.integrations.errors import AuthError, BadRequest, ParseError, RateLimited, TemporaryError
-from app.integrations.ozon.client import ENDPOINT_PATH, OzonClient, day_base
+from app.integrations.ozon.client import ENDPOINT_PATH, OzonClient, day_base, month_base
 from app.integrations.ozon.mapper import normalize
 
 KEY = "OZON-SECRET-API-KEY-0123456789"
@@ -33,8 +33,12 @@ def amounts(n):
     return {e.line_type: e.amount for e in n.entries}
 
 
+async def _no_sleep(_):                       # повторы без реального ожидания
+    return None
+
+
 def make_client(handler):
-    return OzonClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    return OzonClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)), sleep=_no_sleep)
 
 
 # ------------------------------- клиент -------------------------------
@@ -45,13 +49,13 @@ async def test_request_contract_headers_and_body():
         seen["req"] = req
         return httpx.Response(200, json={"rows": [{"rowNumber": 1, "item": {"sku": 1}}]})
 
-    page = await make_client(handler).fetch_page(KEY, date_from=date(2026, 10, 1), date_to=date(2026, 10, 3), cursor=2, limit=0, client_id="12345")
+    page = await make_client(handler).fetch_page(KEY, date_from=date(2026, 7, 1), date_to=date(2026, 10, 3), cursor=5, limit=0, client_id="12345", kind="daily")
     req = seen["req"]
     assert req.method == "POST" and req.url.path == ENDPOINT_PATH
     assert req.headers["Client-Id"] == "12345" and req.headers["Api-Key"] == KEY
     assert json.loads(req.content) == {"day": 3, "month": 10, "year": 2026}          # курсор 2 → 3 октября
     assert KEY not in req.content.decode() and KEY not in str(req.url)
-    assert page.next_cursor == 3 and page.done is True                               # 3 октября — последний день
+    assert page.next_cursor == 6 and page.done is True                               # 3 октября — последний шаг плана (3 месяца + 3 дня)
     assert page.replace_range == (day_base(date(2026, 10, 3)), day_base(date(2026, 10, 3)) + 99_999)
     assert page.records[0]["_day"] == "2026-10-03"
 
@@ -59,18 +63,18 @@ async def test_request_contract_headers_and_body():
 async def test_empty_day_is_not_end_of_period_and_none_rows_ok():
     for body in ({"rows": []}, {"rows": None}, {}):
         page = await make_client(lambda r, b=body: httpx.Response(200, json=b)).fetch_page(
-            KEY, date_from=date(2026, 10, 1), date_to=date(2026, 10, 5), cursor=0, limit=0, client_id="1")
-        assert page.records == [] and page.done is False and page.next_cursor == 1
+            KEY, date_from=date(2026, 7, 1), date_to=date(2026, 10, 5), cursor=3, limit=0, client_id="1", kind="daily")
+        assert page.records == [] and page.done is False and page.next_cursor == 4
 
 
 async def test_cursor_beyond_period_finishes_without_request():
     called = []
     page = await make_client(lambda r: called.append(r) or httpx.Response(200, json={})).fetch_page(
-        KEY, date_from=date(2026, 10, 1), date_to=date(2026, 10, 2), cursor=2, limit=0, client_id="1")
+        KEY, date_from=date(2026, 7, 1), date_to=date(2026, 10, 2), cursor=6, limit=0, client_id="1", kind="daily")
     assert page.done is True and not called
 
 
-@pytest.mark.parametrize("status,exc", [(400, BadRequest), (401, AuthError), (403, AuthError), (404, BadRequest), (409, TemporaryError),
+@pytest.mark.parametrize("status,exc", [(400, BadRequest), (401, AuthError), (403, AuthError), (409, TemporaryError),
                                         (429, RateLimited), (500, TemporaryError), (503, TemporaryError)])
 async def test_status_mapping_without_secret_leak(status, exc):
     with pytest.raises(exc) as ei:
@@ -79,11 +83,11 @@ async def test_status_mapping_without_secret_leak(status, exc):
     assert KEY not in ei.value.message
 
 
-async def test_403_mentions_premium_subscription():
+async def test_monthly_403_is_fatal_access_error():
     with pytest.raises(AuthError) as ei:
         await make_client(lambda r: httpx.Response(403, json={"message": "Access denied"})).fetch_page(
-            KEY, date_from=date(2026, 10, 1), date_to=date(2026, 10, 1), cursor=0, limit=0, client_id="1")
-    assert "Premium" in ei.value.message and "Client-Id" in ei.value.message
+            KEY, date_from=date(2026, 7, 1), date_to=date(2026, 10, 1), cursor=0, limit=0, client_id="1", kind="daily")
+    assert "Client-Id" in ei.value.message
 
 
 async def test_missing_client_id_and_bad_payloads_and_network():

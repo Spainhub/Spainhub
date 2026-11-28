@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
-import type { PnlLine, PnlReport, SellerAccount } from "../../api/types";
+import type { Marketplace, PnlLine, PnlReport, SellerAccount } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { Button, Card, EmptyState, ErrorState, Field, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
@@ -11,6 +11,10 @@ import Drilldown from "./Drilldown";
 import PnlTable from "./PnlTable";
 
 type Gran = "total" | "month" | "day";
+const MP_TABS: { id: Marketplace; title: string; color: string }[] = [
+  { id: "wildberries", title: "Wildberries", color: "#a23ee6" },
+  { id: "ozon", title: "Ozon", color: "#1d6bff" },
+];
 
 export function presets(today = new Date()) {
   const y = today.getFullYear(), m = today.getMonth();
@@ -27,29 +31,52 @@ export default function PnlPage() {
   const { orgId } = useAuth();
   const org = orgId!;
   const p0 = presets()[0];
+  const [mp, setMp] = useState<Marketplace>("wildberries");
   const [draft, setDraft] = useState({ from: p0.from, to: p0.to, gran: "month" as Gran, account: "", compare: false });
   const [applied, setApplied] = useState(draft);
   const [drill, setDrill] = useState<PnlLine | null>(null);
 
   const accounts = useAsync(() => api.get<SellerAccount[]>(`/orgs/${org}/seller-accounts`), [org]);
+  const mpAccounts = (accounts.data ?? []).filter((a) => a.marketplace === mp);
+  const hasAccounts = (m: Marketplace) => (accounts.data ?? []).some((a) => a.marketplace === m);
+  const picked = useRef(false);
+  useEffect(() => {                                   // по умолчанию — маркетплейс, у которого есть магазины
+    if (accounts.data && !picked.current) {
+      picked.current = true;
+      if (!hasAccounts("wildberries") && hasAccounts("ozon")) setMp("ozon");
+    }
+  }, [accounts.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  function switchMp(m: Marketplace) {                 // структуры WB и Ozon не смешиваются: фильтр аккаунта сбрасывается
+    setMp(m); setDrill(null);
+    setDraft((d) => ({ ...d, account: "" })); setApplied((a) => ({ ...a, account: "" }));
+  }
   const report = useAsync(
-    () => api.get<PnlReport>(`/orgs/${org}/reports/pnl`, { date_from: applied.from, date_to: applied.to, granularity: applied.gran, account_id: applied.account || undefined }),
-    [org, applied],
+    () => api.get<PnlReport>(`/orgs/${org}/reports/pnl`, { date_from: applied.from, date_to: applied.to, granularity: applied.gran, account_id: applied.account || undefined, marketplace: mp }),
+    [org, applied, mp],
+    !accounts.data || hasAccounts(mp),
   );
   const prev = previousPeriod(applied.from, applied.to);
   const cmp = useAsync(
-    () => api.get<PnlReport>(`/orgs/${org}/reports/pnl`, { date_from: prev.from, date_to: prev.to, granularity: "total", account_id: applied.account || undefined }),
-    [org, applied, prev.from, prev.to],
+    () => api.get<PnlReport>(`/orgs/${org}/reports/pnl`, { date_from: prev.from, date_to: prev.to, granularity: "total", account_id: applied.account || undefined, marketplace: mp }),
+    [org, applied, prev.from, prev.to, mp],
     applied.compare,
   );
 
   const invalid = draft.to < draft.from;
   const dayTooLong = draft.gran === "day" && (Date.parse(draft.to) - Date.parse(draft.from)) / 86400000 + 1 > 62;
-  const r = report.data;
+  const r = hasAccounts(mp) ? report.data : null;
 
   return (
     <>
-      <PageHeader title="P&L отчёт" subtitle="Управленческий отчёт о прибылях и убытках. Нажмите на название строки, чтобы увидеть, из чего она сложена" />
+      <PageHeader title="P&L отчёт" subtitle="Отчёт о прибылях и убытках отдельно по каждому маркетплейсу. Нажмите на название строки, чтобы увидеть, из чего она сложена" />
+      <div className="mp-tabs" role="tablist" aria-label="Маркетплейс">
+        {MP_TABS.map((t) => (
+          <button key={t.id} role="tab" aria-selected={mp === t.id} className={mp === t.id ? "active" : ""} onClick={() => switchMp(t.id)}>
+            <i className="sw" style={{ background: t.color }} />{t.title}
+            {accounts.data && <small>{(accounts.data ?? []).filter((a) => a.marketplace === t.id).length || "—"}</small>}
+          </button>
+        ))}
+      </div>
       <Card className="filter-card">
         <div className="presets" aria-label="Быстрый выбор периода">
           <span className="muted small">Период:</span>
@@ -63,12 +90,14 @@ export default function PnlPage() {
               <option value="month">По месяцам</option><option value="day">По дням</option><option value="total">Итого</option>
             </select>
           </Field>
-          <Field label="Маркетплейс / аккаунт">
-            <select value={draft.account} onChange={(e) => setDraft({ ...draft, account: e.target.value })}>
-              <option value="">Все аккаунты</option>
-              {(accounts.data ?? []).map((a) => <option key={a.id} value={a.id}>Wildberries — {a.name}</option>)}
-            </select>
-          </Field>
+          {mpAccounts.length > 1 && (
+            <Field label="Магазин">
+              <select value={draft.account} onChange={(e) => setDraft({ ...draft, account: e.target.value })}>
+                <option value="">Все магазины</option>
+                {mpAccounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            </Field>
+          )}
           <label className="check"><input type="checkbox" checked={draft.compare} onChange={(e) => setDraft({ ...draft, compare: e.target.checked })} /> Сравнить с предыдущим периодом</label>
           <div className="filters-submit"><Button type="submit" variant="primary" disabled={invalid || dayTooLong}>Применить</Button></div>
         </form>
@@ -76,7 +105,12 @@ export default function PnlPage() {
         {dayTooLong && <Notice kind="warn">Детализация по дням — не более 62 дней</Notice>}
       </Card>
 
-      {report.loading && <Spinner label="Считаем отчёт…" />}
+      {accounts.data && !hasAccounts(mp) && (
+        <EmptyState title={`Магазины ${MP_TABS.find((t) => t.id === mp)!.title} не подключены`} hint="Подключите магазин, чтобы увидеть его P&L.">
+          <Link className="btn btn-primary" to="/connections">+ Добавить магазин</Link>
+        </EmptyState>
+      )}
+      {report.loading && hasAccounts(mp) && <Spinner label="Считаем отчёт…" />}
       {report.error && report.errorStatus === 409 && /учётная политика/i.test(report.error) ? (
         <Notice kind="warn">{report.error} <Link to="/settings">Открыть настройки</Link></Notice>
       ) : report.error && <ErrorState message={report.error} onRetry={report.reload} />}
@@ -84,7 +118,7 @@ export default function PnlPage() {
       {r && !report.loading && (
         <>
           {r.coverage.days_with_data === 0 ? (
-            <EmptyState title="За выбранный период нет данных" hint="Выберите другой период или подключите аккаунт Wildberries и запустите загрузку.">
+            <EmptyState title="За выбранный период нет данных" hint="Выберите другой период или дождитесь загрузки данных магазина.">
               <Link className="btn btn-primary" to="/connections">Перейти к подключениям</Link>
             </EmptyState>
           ) : (
@@ -97,7 +131,7 @@ export default function PnlPage() {
           )}
         </>
       )}
-      {drill && r && <Drilldown orgId={org} line={drill} from={applied.from} to={applied.to} accountId={applied.account} currency={r.currency} onClose={() => setDrill(null)} />}
+      {drill && r && <Drilldown orgId={org} line={drill} from={applied.from} to={applied.to} accountId={applied.account} marketplace={mp} currency={r.currency} onClose={() => setDrill(null)} />}
     </>
   );
 }

@@ -67,6 +67,8 @@ def ozon_client(version: int = 1, fail_status: int | None = None) -> OzonClient:
         if fail_status:
             return httpx.Response(fail_status, json={"code": 5, "message": "not found", "details": []})
         body = json.loads(req.content)
+        if req.url.path == "/v2/finance/realization":          # помесячный отчёт в этих тестах «ещё не сформирован»
+            return httpx.Response(404, json={"message": "report not found"})
         return httpx.Response(200, json={"rows": ozon_rows(body["day"], version)})
 
     return OzonClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
@@ -90,10 +92,18 @@ async def add_account(maker, org_id, marketplace, *, period, client_id=None, nam
                           encrypted_token=encrypt("secret-key-0123456789"), token_hint="6789")
         db.add(a)
         await db.flush()
-        j = SyncJob(organization_id=org_id, seller_account_id=a.id, kind="initial", period_from=period[0], period_to=period[1])
+        # Ozon: задание-обновление = 3 помесячных шага + 3 дня до period_to; WB: обычная загрузка
+        j = SyncJob(organization_id=org_id, seller_account_id=a.id, kind="manual" if marketplace == "ozon" else "initial", period_from=period[0], period_to=period[1])
         db.add(j)
         await db.commit()
         return a.id, j.id
+
+
+@pytest.fixture(autouse=True)
+def _long_retention(monkeypatch):
+    """Данные тестов — июль 2026; правило хранения (90 дней) проверяется отдельно в test_ozon_sync_rules."""
+    from app.core.config import get_settings
+    monkeypatch.setattr(get_settings(), "ozon_daily_retention_days", 100_000)
 
 
 @pytest.fixture
@@ -120,7 +130,7 @@ async def test_ozon_sync_walks_days_empty_day_is_not_the_end(maker, world):
         n_raw = len((await db.execute(select(RawRecord).where(RawRecord.seller_account_id == acc))).scalars().all())
         n_tx = len((await db.execute(select(FinancialTransaction).where(FinancialTransaction.seller_account_id == acc))).scalars().all())
         marketplaces = set((await db.execute(select(FinancialTransaction.marketplace).where(FinancialTransaction.seller_account_id == acc))).scalars())
-    assert j.status == "succeeded" and j.pages_fetched == 3 and j.cursor_rrd_id == 3     # день 2 пустой, но обход продолжился
+    assert j.status == "succeeded" and j.pages_fetched == 6 and j.cursor_rrd_id == 6     # 3 месяца (404) + 3 дня; день 2 пустой, но обход продолжился
     assert (j.records_fetched, j.records_saved, n_raw, n_tx) == (3, 3, 3, 3) and marketplaces == {"ozon"}
 
 
@@ -129,8 +139,8 @@ async def test_ozon_rate_interval_is_per_marketplace(maker, world):
     await add_account(maker, org, "ozon", period=(J1, J3), client_id="1")
     clients = {"wildberries": WbFake([]), "ozon": ozon_client()}
     assert await process_next(maker, clients, now=T0) is True
-    assert await process_next(maker, clients, now=T0 + timedelta(seconds=1)) is False      # интервал Ozon (3 с) ещё не прошёл
-    assert await process_next(maker, clients, now=T0 + timedelta(seconds=4)) is True
+    assert await process_next(maker, clients, now=T0 + timedelta(milliseconds=100)) is False      # пауза Ozon (0,4 с) ещё не прошла
+    assert await process_next(maker, clients, now=T0 + timedelta(seconds=1)) is True
 
 
 async def test_resync_replaces_day_updated_by_ozon_without_duplicates(maker, world):
@@ -157,7 +167,7 @@ async def test_ozon_error_statuses_are_reported(maker, world):
     async with maker() as db:
         await set_rls_context(db, org_id=org)
         j, a = await db.get(SyncJob, job), await db.get(SellerAccount, acc)
-    assert j.status == "failed" and j.error_code == "auth_error" and "Premium" in j.error_message
+    assert j.status == "failed" and j.error_code == "auth_error" and "403" in j.error_message
     assert a.status == "auth_error"
 
 
@@ -178,12 +188,14 @@ async def test_account_api_for_ozon_requires_client_id_and_hides_secrets(world, 
     assert {a["marketplace"] for a in listing} == {"ozon", "wildberries"}      # один пользователь видит магазины обоих маркетплейсов
 
 
-async def test_ozon_sync_window_is_31_days_to_yesterday(world):
+async def test_ozon_sync_window_is_three_full_months_to_yesterday(world):
     c, h = world["adm"]
     acc = (await c.post(u(world, "/seller-accounts"), headers=h, json={"marketplace": "ozon", "name": "OZ", "token": "k" * 30, "client_id": "1"})).json()
     job = (await c.post(u(world, f"/seller-accounts/{acc['id']}/sync"), headers=h, json={"months": 3})).json()
     d1, d2 = date.fromisoformat(job["period_from"]), date.fromisoformat(job["period_to"])
-    assert (d2 - d1).days == 30 and d2 < datetime.now(timezone(timedelta(hours=3))).date()    # months игнорируется, сегодня не берём
+    today = datetime.now(timezone(timedelta(hours=3))).date()
+    assert d1.day == 1 and d2 == today - timedelta(days=1)                                  # months игнорируется, сегодня не берём
+    assert (today.year * 12 + today.month) - (d1.year * 12 + d1.month) == 3                  # последние 3 полных месяца
 
 
 async def test_validate_uses_marketplace_client_and_client_id(world):
@@ -200,7 +212,7 @@ async def test_validate_uses_marketplace_client_and_client_id(world):
         c, h = world["adm"]
         acc = (await c.post(u(world, "/seller-accounts"), headers=h, json={"marketplace": "ozon", "name": "OZ", "token": "ozon-key-0123456789", "client_id": "555"})).json()
         r = await c.post(u(world, f"/seller-accounts/{acc['id']}/validate"), headers=h)
-        assert r.json()["valid"] is True and calls == [("ozon-key-0123456789", "555")]
+        assert r.json()["valid"] is True and calls == [("ozon-key-0123456789", "555")] * 2      # при сохранении и при ручной проверке
     finally:
         app.dependency_overrides.pop(get_clients, None)
 
@@ -351,5 +363,20 @@ async def test_daily_scheduler_creates_one_job_per_account_per_day(maker, world)
         await set_rls_context(db, platform_admin=True)
         jobs = {j.seller_account_id: j for j in (await db.execute(select(SyncJob).where(SyncJob.kind == "daily", SyncJob.seller_account_id.in_([wb, oz])))).scalars()}
     assert jobs[wb].period_to == date(2026, 10, 20) and (jobs[wb].period_to - jobs[wb].period_from).days == 7
-    assert jobs[oz].period_to == date(2026, 10, 19) and (jobs[oz].period_to - jobs[oz].period_from).days == 6      # Ozon: до вчера
+    assert jobs[oz].period_to == date(2026, 10, 19) and jobs[oz].period_from == date(2026, 7, 1)      # Ozon: 3 полных месяца, до вчера
     assert await enqueue_daily(maker, now + timedelta(hours=1)) == 0           # в тот же день повторно не создаёт
+
+
+async def test_pnl_api_returns_separate_structures_per_marketplace(maker, world):
+    await seed_both(maker, world)
+    c, _ = world["adm"]
+    base = {"date_from": "2026-07-01", "date_to": "2026-07-31", "granularity": "total"}
+    ids = {}
+    for mp in ("wildberries", "ozon"):
+        r = await c.get(u(world, "/reports/pnl"), params={**base, "marketplace": mp})
+        assert r.status_code == 200
+        ids[mp] = {ln["id"] for ln in r.json()["lines"]}
+    assert "acquiring" in ids["wildberries"] and "acquiring" not in ids["ozon"]
+    assert "ozon_bonus" in ids["ozon"] and "ozon_bonus" not in ids["wildberries"]
+    d = await c.get(u(world, "/reports/pnl/drilldown"), params={**base, "line": "ozon_bonus", "marketplace": "ozon"})
+    assert d.status_code == 200

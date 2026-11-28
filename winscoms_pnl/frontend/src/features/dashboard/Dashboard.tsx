@@ -142,7 +142,13 @@ export default function Dashboard() {
   const [sel, setSel] = useState(last30.id);
   const cur = options.find((o) => o.id === sel)!;
   const q = useAsync(() => api.get<Overview>(`/orgs/${org}/reports/overview`, { date_from: cur.from, date_to: cur.to, granularity: "month" }), [org, sel]);
-  const ov = q.data;
+  const [mpFilter, setMpFilter] = useState<"all" | Marketplace>("all");
+  const full = q.data;
+  const one = full && mpFilter !== "all" ? full.marketplaces.find((m) => m.marketplace === mpFilter) : undefined;
+  // фильтр по маркетплейсу: «итого» становится показателями выбранного маркетплейса
+  const ov: Overview | null | undefined = full && one
+    ? { ...full, marketplaces: [one], total: { metrics: one.metrics, previous: one.previous, series: one.series } }
+    : full;
   const noSettings = q.errorStatus === 409 && /учётная политика/i.test(q.error ?? "");
   const noAccounts = q.errorStatus === 409 && !noSettings;
   const blocked = ov && ov.marketplaces.some((m) => MAIN.some((k) => m.metrics[k.key].value === null));
@@ -151,7 +157,15 @@ export default function Dashboard() {
   return (
     <>
       <PageHeader title="Дашборд" subtitle="Все ваши магазины в одном окне: выручка, логистика и прибыль по маркетплейсам и в целом"
-        actions={<select aria-label="Период" value={sel} onChange={(e) => setSel(e.target.value)}>{options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</select>} />
+        actions={<>
+          {full && full.marketplaces.length > 1 && (
+            <select aria-label="Маркетплейс" value={mpFilter} onChange={(e) => setMpFilter(e.target.value as "all" | Marketplace)}>
+              <option value="all">Все маркетплейсы</option>
+              {full.marketplaces.map((m) => <option key={m.marketplace} value={m.marketplace}>{m.title}</option>)}
+            </select>
+          )}
+          <select aria-label="Период" value={sel} onChange={(e) => setSel(e.target.value)}>{options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</select>
+        </>} />
       <SetupChecklist org={org} />
       {q.loading && <Spinner />}
       {q.error && !noSettings && !noAccounts && <ErrorState message={q.error} onRetry={q.reload} />}
@@ -163,16 +177,16 @@ export default function Dashboard() {
         <>
           {blocked && <Notice kind="warn">Часть показателей не рассчитана: не хватает данных (себестоимость, логистика Ozon). Они показаны как «—» с причиной — нули мы не подставляем. <Link to="/expenses?tab=costs">Заполнить себестоимость</Link></Notice>}
           <section aria-label="Итого по всем магазинам">
-            <h2 className="section-title">Итого по всем магазинам</h2>
+            <h2 className="section-title">{one ? one.title : "Итого по всем магазинам"}</h2>
             <div className="kpis kpis-3" data-testid="total-kpis">
               {MAIN.map((k) => <Kpi key={k.key} title={k.title} now={ov.total.metrics[k.key]} before={ov.total.previous[k.key]} costLike={k.costLike} testId={`kpi-total-${k.key}`} />)}
             </div>
           </section>
-          <section aria-label="По маркетплейсам">
+          {!one && <section aria-label="По маркетплейсам">
             <h2 className="section-title">По маркетплейсам</h2>
             <div className={multi ? "mp-grid" : ""}>{ov.marketplaces.map((m) => <MarketplaceCard key={m.marketplace} m={m} totalRevenue={ov.total.metrics.revenue.value} />)}</div>
-          </section>
-          <Card title="Сравнение маркетплейсов" className="chart-card"><ComparisonChart ov={ov} /></Card>
+          </section>}
+          {!one && <Card title="Сравнение маркетплейсов" className="chart-card"><ComparisonChart ov={ov} /></Card>}
           {ov.periods.length > 1 && <Card title="Динамика выручки"><Dynamics ov={ov} /></Card>}
           <Card title="Дополнительные показатели"><ExtraTable ov={ov} />
             <p className="muted small">* Начислено к выплате — справочная сумма по данным маркетплейса (WB: forPay, Ozon: total); это не выручка и не прибыль. Прибыль = выручка − затраты маркетплейса − себестоимость (валовая); налоги и операционные расходы — в P&L отчёте.</p>

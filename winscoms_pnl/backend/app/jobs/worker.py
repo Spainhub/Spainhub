@@ -13,7 +13,7 @@ from app.jobs.scheduler import enqueue_daily
 from app.jobs.sync_runner import process_next
 
 log = logging.getLogger("winscoms.worker")
-POLL_SECONDS = 10
+POLL_SECONDS = 1     # короткий опрос: пауза между запросами Ozon — 0,4 с, WB — ~1 мин (регулируется next_request_at)
 
 
 async def main() -> None:
