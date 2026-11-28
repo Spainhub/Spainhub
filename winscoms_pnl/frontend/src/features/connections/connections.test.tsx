@@ -39,7 +39,7 @@ describe("подключения", () => {
     const tokenInput = screen.getByLabelText(/API-токен Wildberries/);
     expect(tokenInput).toHaveAttribute("type", "password");
     await userEvent.type(tokenInput, "my-secret-token-0123456789");
-    await userEvent.click(screen.getByRole("button", { name: "Подключить аккаунт" }));
+    await userEvent.click(screen.getByRole("button", { name: "Подключить магазин" }));
     expect(await screen.findByText("Магазин 1", { selector: "h2" })).toBeInTheDocument();
     const post = calls.find((c) => c.method === "POST")!;
     expect(JSON.parse(String(post.init?.body))).toMatchObject({ name: "Магазин 1", token: "my-secret-token-0123456789", marketplace: "wildberries" });
@@ -96,13 +96,13 @@ describe("подключения", () => {
     renderApp("/connections");
     expect(await screen.findByText("Нужен новый токен")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Загрузить за 3 месяца" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Заменить токен" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Заменить ключ" })).toBeEnabled();
   });
 
   it("когда аккаунты есть, добавление ещё одного — по кнопке в шапке (в окне)", async () => {
     mockFetch(routes());
     renderApp("/connections");
-    await userEvent.click(await screen.findByRole("button", { name: "+ Подключить аккаунт" }));
+    await userEvent.click(await screen.findByRole("button", { name: "+ Добавить магазин" }));
     expect(within(await screen.findByRole("dialog")).getByLabelText(/API-токен/)).toHaveAttribute("type", "password");
   });
 
@@ -117,21 +117,22 @@ describe("подключения", () => {
     await userEvent.type(screen.getByLabelText(/Название магазина/), "Ozon магазин");
     await userEvent.type(screen.getByLabelText(/Client-Id Ozon/), "98765");
     await userEvent.type(screen.getByLabelText(/Api-Key Ozon/), "ozon-secret-key-0123456789");
-    await userEvent.click(screen.getByRole("button", { name: "Подключить аккаунт" }));
+    await userEvent.click(screen.getByRole("button", { name: "Подключить магазин" }));
     expect(await screen.findByText("Ozon магазин", { selector: "h2" })).toBeInTheDocument();
     expect(JSON.parse(String(calls.find((c) => c.method === "POST")!.init?.body))).toEqual({ marketplace: "ozon", name: "Ozon магазин", client_id: "98765", token: "ozon-secret-key-0123456789" });
     expect(document.body.textContent).not.toContain("ozon-secret-key");
   });
 
-  it("карточка Ozon: Client-Id, подпись Api-Key, загрузка за 31 день без параметра months", async () => {
-    const oz = acc({ marketplace: "ozon", name: "Ozon магазин", client_id: "98765" });
+  it("карточка Ozon: Client-Id, подпись Api-Key, загрузка за 3 месяца без параметра months, режим загрузки", async () => {
+    const oz = acc({ marketplace: "ozon", name: "Ozon магазин", client_id: "98765", ozon_mode: "base" });
     const { calls } = mockFetch({ ...routes("admin", [oz]), [`POST ${B}/a1/sync`]: job({ status: "queued" }) });
     renderApp("/connections");
     expect(await screen.findByText("Client-Id")).toBeInTheDocument();
     expect(screen.getByText("98765")).toBeInTheDocument();
     expect(screen.getByText("Api-Key")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Загрузить за 31 день" }));
-    expect(await screen.findByText(/последние 31 день/)).toBeInTheDocument();
+    expect(screen.getByTestId("ozon-mode")).toHaveTextContent(/Базовый/);                // режим загрузки виден пользователю
+    await userEvent.click(screen.getByRole("button", { name: "Загрузить за 3 месяца" }));
+    expect(await screen.findByText(/последние 3 полных месяца/)).toBeInTheDocument();
     expect(JSON.parse(String(calls.find((c) => c.url.pathname.endsWith("/a1/sync"))!.init?.body))).toEqual({});
   });
 
@@ -155,5 +156,23 @@ describe("подключения", () => {
     mockFetch({ "GET /api/v1/auth/me": me(), [`GET ${B}`]: () => jsonError(500, "x") });
     renderApp("/connections");
     expect(await screen.findByRole("alert")).toHaveTextContent("Ошибка сервера");
+  });
+
+  it("Premium-режим Ozon отображается; ошибка последней загрузки показана понятным текстом", async () => {
+    const oz = acc({ marketplace: "ozon", name: "Ozon магазин", client_id: "98765", ozon_mode: "premium" });
+    mockFetch(routes("admin", [oz], [job({ status: "failed", error_message: "Ozon не принял Client-Id или Api-Key (401)." })]));
+    renderApp("/connections");
+    expect(await screen.findByTestId("ozon-mode")).toHaveTextContent(/Premium/);
+    expect(await screen.findByText(/Последняя загрузка: Ozon не принял Client-Id/)).toBeInTheDocument();
+  });
+
+  it("неверный ключ при добавлении не сохраняется: показано сообщение сервера", async () => {
+    mockFetch({ ...routes(), [`GET ${B}`]: [], [`POST ${B}`]: () => jsonError(422, "Ozon не принял Client-Id или Api-Key (401)") });
+    renderApp("/connections");
+    await userEvent.type(await screen.findByLabelText(/Название магазина/), "М");
+    await userEvent.type(screen.getByLabelText(/API-токен Wildberries/), "my-secret-token-0123456789");
+    await userEvent.click(screen.getByRole("button", { name: "Подключить магазин" }));
+    expect(await screen.findByText(/Ozon не принял Client-Id/)).toBeInTheDocument();
+    expect(screen.queryByText("Магазин 1", { selector: "h2" })).toBeNull();
   });
 });

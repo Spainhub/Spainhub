@@ -28,6 +28,6 @@ cd frontend && npm install && npm run build
 docker compose run --rm backend alembic upgrade head
 ```
 
-Перенос и деплой: [скачать проект](docs/TRANSFER.md) · [развернуть на VPS: finans.winscoms.com, автозапуск и автодеплой](docs/DEPLOY_VPS.md).
+Перенос и деплой: [скачать проект](docs/TRANSFER.md) · [развернуть на VPS: finans.winscoms.com, автозапуск и автодеплой](docs/DEPLOY_VPS.md). · [управление и перезапуск](docs/OPERATIONS.md) · [план корректировок](docs/adjustment-plan.md)
 
 Решения и допущения: [docs/decisions.md](docs/decisions.md).

@@ -12,7 +12,7 @@ export interface PnlLine {
   values: Record<string, CellValue>;
 }
 export interface PnlReport {
-  date_from: string; date_to: string; granularity: "total" | "month" | "day"; currency: string; account_id: string | null;
+  date_from: string; date_to: string; granularity: "total" | "month" | "day"; currency: string; account_id: string | null; marketplace?: Marketplace | null;
   settings: { tax_regime: "usn_income" | "osno"; usn_rate: string; profit_tax_rate: string; vat_sales_rate: string; vat_services_rate: string };
   quality: { transactions_by_status: Record<string, number>; excluded_pending_amounts: Record<string, string>; import_issues: number };
   coverage: { days_in_range: number; days_with_data: number; missing_days: string[]; missing_days_count: number };
@@ -20,12 +20,13 @@ export interface PnlReport {
 }
 
 export type Marketplace = "wildberries" | "ozon";
-export interface SellerAccount { id: string; marketplace: Marketplace; name: string; client_id: string | null; token_hint: string | null; status: "active" | "auth_error" | "disconnected"; last_validated_at: string | null; last_sync_at: string | null; created_at: string }
+export interface SellerAccount { id: string; marketplace: Marketplace; name: string; client_id: string | null; token_hint: string | null; status: "active" | "auth_error" | "disconnected"; last_validated_at: string | null; last_sync_at: string | null; created_at: string; ozon_mode?: "premium" | "base" | null; ozon_mode_checked_at?: string | null; last_job?: LastJob | null }
+export interface LastJob { id: string; kind: string; status: SyncJob["status"]; mode: string | null; error_code: string | null; error_message: string | null; pages_fetched: number; records_saved: number; started_at: string | null; finished_at: string | null; created_at: string }
 export interface SyncJob {
   id: string; seller_account_id: string; kind: string; period_from: string; period_to: string;
   status: "queued" | "running" | "succeeded" | "failed" | "partial" | "cancelled";
   pages_fetched: number; records_fetched: number; records_saved: number; attempts: number;
-  error_code: string | null; error_message: string | null; scheduled_at: string; started_at: string | null; finished_at: string | null; created_at: string;
+  mode?: string | null; error_code: string | null; error_message: string | null; scheduled_at: string; started_at: string | null; finished_at: string | null; created_at: string;
 }
 export interface NormalizationSummary { raw_records: number; normalized: number; by_status: Record<string, number>; by_category: Record<string, number>; needs_attention: number }
 

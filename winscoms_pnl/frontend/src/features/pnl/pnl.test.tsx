@@ -73,18 +73,19 @@ describe("страница P&L", () => {
   });
 
   it("фильтр по датам и аккаунту отправляет параметры на сервер", async () => {
-    const { calls } = mockFetch(base({ [REPORT]: report() }));
+    const two = [...base()[`GET /api/v1/orgs/${ORG}/seller-accounts`], { ...base()[`GET /api/v1/orgs/${ORG}/seller-accounts`][0], id: "a2", name: "Магазин 2" }];
+    const { calls } = mockFetch(base({ [REPORT]: report(), [`GET /api/v1/orgs/${ORG}/seller-accounts`]: two }));
     renderApp("/pnl");
     await screen.findByRole("region", { name: "Таблица P&L" });
     const from = screen.getByLabelText("С"), to = screen.getByLabelText("По");
     await userEvent.clear(from); await userEvent.type(from, "2026-06-01");
     await userEvent.clear(to); await userEvent.type(to, "2026-06-30");
     await userEvent.selectOptions(screen.getByLabelText("Детализация"), "day");
-    await userEvent.selectOptions(screen.getByLabelText("Маркетплейс / аккаунт"), "a1");
+    await userEvent.selectOptions(screen.getByLabelText("Магазин"), "a1");
     await userEvent.click(screen.getByRole("button", { name: "Применить" }));
     await waitFor(() => {
       const last = calls.filter((c) => c.url.pathname.endsWith("/reports/pnl")).at(-1)!;
-      expect(Object.fromEntries(last.url.searchParams)).toMatchObject({ date_from: "2026-06-01", date_to: "2026-06-30", granularity: "day", account_id: "a1" });
+      expect(Object.fromEntries(last.url.searchParams)).toMatchObject({ date_from: "2026-06-01", date_to: "2026-06-30", granularity: "day", account_id: "a1", marketplace: "wildberries" });
     });
   });
 
@@ -135,5 +136,44 @@ describe("страница P&L", () => {
     expect(calls.some((c) => c.url.pathname.endsWith("/drilldown") && c.url.searchParams.get("line") === "commission")).toBe(true);
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});
+
+describe("переключатель маркетплейсов в P&L", () => {
+  const accounts = [
+    { id: "a1", marketplace: "wildberries", name: "WB магазин", token_hint: "abcd", status: "active", last_validated_at: null, last_sync_at: null, created_at: "2026-07-01T00:00:00Z" },
+    { id: "a2", marketplace: "ozon", name: "Ozon магазин", client_id: "1", token_hint: "wxyz", status: "active", last_validated_at: null, last_sync_at: null, created_at: "2026-07-01T00:00:00Z" },
+  ];
+
+  it("у каждого маркетплейса свой запрос и своя таблица; переключение свободное", async () => {
+    const ozon = report();
+    ozon.lines = ozon.lines.filter((l) => l.id !== "acquiring");
+    ozon.lines.push({ ...ozon.lines[0], id: "ozon_bonus", name: "Бонусы продавца", kind: "imported", level: 1, parent: "memo" });
+    const { calls } = mockFetch({
+      "GET /api/v1/auth/me": me(),
+      [`GET /api/v1/orgs/${ORG}/seller-accounts`]: accounts,
+      [REPORT]: (url: URL) => (url.searchParams.get("marketplace") === "ozon" ? ozon : report()),
+    });
+    renderApp("/pnl");
+    await screen.findByRole("region", { name: "Таблица P&L" });
+    expect(screen.getByText("Эквайринг")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Wildberries/ })).toHaveAttribute("aria-selected", "true");
+    await userEvent.click(screen.getByRole("tab", { name: /Ozon/ }));
+    expect(await screen.findByText("Бонусы продавца")).toBeInTheDocument();
+    expect(screen.queryByText("Эквайринг")).toBeNull();                       // структуры не смешиваются
+    await waitFor(() => expect(calls.filter((c) => c.url.pathname.endsWith("/reports/pnl")).at(-1)!.url.searchParams.get("marketplace")).toBe("ozon"));
+    await userEvent.click(screen.getByRole("tab", { name: /Wildberries/ }));
+    expect(await screen.findByText("Эквайринг")).toBeInTheDocument();
+  });
+
+  it("если маркетплейс не подключён — пустое состояние со ссылкой на добавление магазина, без запроса отчёта", async () => {
+    const { calls } = mockFetch(base({ [REPORT]: report() }));
+    renderApp("/pnl");
+    await screen.findByRole("region", { name: "Таблица P&L" });
+    const n = calls.filter((c) => c.url.pathname.endsWith("/reports/pnl")).length;
+    await userEvent.click(screen.getByRole("tab", { name: /Ozon/ }));
+    expect(await screen.findByText(/Магазины Ozon не подключены/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "+ Добавить магазин" })).toBeInTheDocument();
+    expect(calls.filter((c) => c.url.pathname.endsWith("/reports/pnl")).length).toBe(n);
   });
 });

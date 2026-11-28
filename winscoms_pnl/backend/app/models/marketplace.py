@@ -27,6 +27,8 @@ class SellerAccount(Base):
     last_validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     next_request_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # не раньше — лимит API
+    ozon_mode: Mapped[str | None] = mapped_column(String(16))           # Ozon: premium (дни + месяцы) | base (только месяцы)
+    ozon_mode_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     __table_args__ = (CheckConstraint("status in ('active','auth_error','disconnected')", name="status_valid"),)
@@ -49,6 +51,7 @@ class SyncJob(Base):
     attempts: Mapped[int] = mapped_column(Integer, server_default="0")          # подряд неудачных
     error_code: Mapped[str | None] = mapped_column(String(40))
     error_message: Mapped[str | None] = mapped_column(Text)
+    mode: Mapped[str | None] = mapped_column(String(16))                # Ozon: режим, определённый этим заданием
     scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -80,3 +83,17 @@ class RawRecord(Base):
         UniqueConstraint("seller_account_id", "source_endpoint", "source_id", name="uq_raw_records_source"),
         Index("ix_raw_records_org_account", "organization_id", "seller_account_id"),
     )
+
+
+class OzonLoadedDay(Base):
+    """День, успешно загруженный дневным методом Ozon (HTTP 200, в т.ч. без строк).
+
+    Нужен, чтобы отличать «день без продаж» от «день не загружен» и решать, чем покрыт месяц: дневными данными
+    (все дни загружены) или помесячным отчётом."""
+
+    __tablename__ = "ozon_loaded_days"
+
+    seller_account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("seller_accounts.id", ondelete="CASCADE"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    loaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

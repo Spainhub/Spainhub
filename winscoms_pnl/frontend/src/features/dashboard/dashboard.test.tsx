@@ -27,6 +27,18 @@ describe("единый дашборд по всем магазинам", () => {
     expect(screen.getByText("97.1% выручки".replace(".", ","))).toBeInTheDocument();          // доля WB в общей выручке
   });
 
+  it("фильтр по маркетплейсу: остаётся только выбранный, итог = его показатели", async () => {
+    mockFetch(base({ [OV]: overview() }));
+    renderApp("/");
+    await screen.findByTestId("total-kpis");
+    await userEvent.selectOptions(screen.getByLabelText("Маркетплейс"), "ozon");
+    expect(screen.getByTestId("kpi-total-revenue")).toHaveTextContent("3 600");
+    expect(screen.queryByTestId("kpi-wildberries-revenue")).toBeNull();
+    expect(screen.queryByText("Сравнение маркетплейсов")).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText("Маркетплейс"), "all");
+    expect(screen.getByTestId("kpi-total-revenue")).toHaveTextContent("123 600");
+  });
+
   it("недоступные метрики — «—» с причиной, а не нули", async () => {
     mockFetch(base({ [OV]: overview() }));
     renderApp("/");

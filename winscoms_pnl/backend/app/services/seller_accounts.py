@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.crypto import encrypt
 from app.integrations.registry import interval_seconds
-from app.jobs.periods import daily_period, initial_period, ozon_daily_period, ozon_initial_period
+from app.jobs.periods import daily_period, initial_period, ozon_period
 from app.models import SellerAccount, SyncJob
 from app.services import audit
 
@@ -64,9 +64,8 @@ async def start_sync(db: AsyncSession, acc: SellerAccount, *, kind: str, months:
         raise HTTPException(status.HTTP_409_CONFLICT, "Аккаунт не готов к синхронизации: проверьте токен")
     cfg = get_settings()
     if acc.marketplace == "ozon":
-        # дневной отчёт Ozon доступен не более 32 дней назад — глубина фиксирована настройкой, months игнорируется
-        p_from, p_to = (ozon_initial_period(cfg.ozon_history_days, today) if kind == "initial"
-                        else ozon_daily_period(today, overlap_days=cfg.daily_sync_overlap_days_ozon))
+        # последние полные месяцы (помесячный метод) + дневной метод за 30 дней (первичная) / 3 дня (обновление); months игнорируется
+        p_from, p_to = ozon_period(today, cfg.ozon_full_months)
     elif kind == "initial":
         p_from, p_to = initial_period(months or cfg.history_months, today)
     else:

@@ -1,28 +1,35 @@
 name: Deploy to VPS
 
+# Любое изменение в winscoms/main (в том числе слияние PR) автоматически обновляет сервер:
+# git → сборка образов → бэкап БД → миграции → перезапуск → проверка готовности (с откатом при сбое).
 on:
   push:
-    branches: [ "winscoms/main" ]   # Ветка, изменения в которой запускают деплой
-  workflow_dispatch:                 # Возможность запустить вручную
+    branches: [ "winscoms/main" ]
+  workflow_dispatch:                 # ручной запуск: Actions → Deploy to VPS → Run workflow
+
+concurrency:                         # два деплоя одновременно не идут; новый ждёт текущий
+  group: deploy-production
+  cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
     environment: production
+    timeout-minutes: 25
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 20m
           script: |
-            set -e
+            set -euo pipefail
             cd /root/projects/winscoms_pnl
             git fetch origin winscoms/main
-            git reset --hard origin/winscoms/main
-            # Если нужно перезапустить сервис, добавьте команду ниже (пример)
-            # systemctl restart your-service-name
+            git reset --hard origin/winscoms/main      # .env не в git и не затрагивается
+            echo "Версия на сервере: $(git log --oneline -1)"
+            # Деплой запускаем здесь, чтобы результат (сборка, миграции, проверка готовности, откат) был виден в логе GitHub
+            # и шаг падал при неудаче. deploy.sh защищён блокировкой от параллельного запуска с winscoms-autodeploy.
+            APP_DIR=/root/projects/winscoms_pnl/winscoms_pnl bash /root/projects/winscoms_pnl/winscoms_pnl/deploy/scripts/deploy.sh

@@ -17,6 +17,8 @@ class Page:
     next_cursor: int | None = None
     done: bool | None = None
     replace_range: tuple[int, int] | None = None
+    source_endpoint: str | None = None      # если страница относится не к основному endpoint клиента (Ozon: помесячный отчёт)
+    meta: dict | None = None                # служебные сведения шага: {"mode": "premium"|"base", "loaded_day": "ГГГГ-ММ-ДД"}
 
     @property
     def is_end(self) -> bool:

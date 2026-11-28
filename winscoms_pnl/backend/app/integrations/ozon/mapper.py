@@ -18,6 +18,7 @@
     (на статус не влияет — подсказка при уточнении смысла amount).
 Логистики, хранения, рекламы в этом методе нет: это пробелы данных (registry.DATA_GAPS), а не нули.
 """
+from calendar import monthrange
 from datetime import date
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 
@@ -74,7 +75,11 @@ def normalize(payload: dict) -> NormalizedRecord:
         sku = item.get("sku")
         day: date | None = None
         try:
-            day = date.fromisoformat(str(payload.get("_day"))) if payload.get("_day") else None
+            if payload.get("_day"):
+                day = date.fromisoformat(str(payload.get("_day")))
+            elif payload.get("_month"):                  # помесячный отчёт: строка датируется последним днём месяца
+                y, m = str(payload["_month"]).split("-")
+                day = date(int(y), int(m), monthrange(int(y), int(m))[1])
         except ValueError:
             issues.append("bad_date:_day")
         if day is None and "bad_date:_day" not in issues:
@@ -138,3 +143,52 @@ def normalize(payload: dict) -> NormalizedRecord:
         return rec
     except Exception as e:                  # страховка: нормализатор не должен ронять синхронизацию
         return NormalizedRecord(category="unclassified", status="unclassified", issues=[f"normalizer_error:{type(e).__name__}"])
+
+
+# ------------------------------- внутренняя модель строки реализации -------------------------------
+CENT = Decimal("0.01")
+_BLOCK_OUT = ("amount", "bonus", "commission", "compensation", "price_per_instance", "quantity", "standard_fee",
+              "bank_coinvestment", "stars", "pick_up_point_coinvestment", "total")
+
+
+def _money(v: object) -> str | None:
+    """Сумма с двумя знаками (строкой, без потери точности)."""
+    try:
+        d = Decimal(str(v).strip())
+    except (InvalidOperation, AttributeError):
+        return None
+    return str(d.quantize(CENT, rounding=ROUND_HALF_EVEN)) if d.is_finite() else None
+
+
+def realization_row(payload: dict) -> dict:
+    """Строка ответа Ozon (дневного или месячного) → единая модель: период, тип, номер строки, SKU, артикул, название,
+    штрихкод (текстом), цена продавца (2 знака), доля комиссии (в процентах) и блоки «Доставка» / «Возврат»
+    (сумма, бонус, комиссия, компенсация, цена за единицу, количество, стандартная комиссия, банковское
+    соинвестирование, баллы, соинвестирование ПВЗ, итого). Деньги — строки с двумя знаками; количество — целое."""
+    item = payload.get("item") if isinstance(payload.get("item"), dict) else {}
+    ratio = _money(Decimal(str(payload["commission_ratio"])) * 100) if payload.get("commission_ratio") not in (None, "") else None
+
+    def blk(name: str) -> dict:
+        raw = payload.get(name) if isinstance(payload.get(name), dict) else {}
+        out: dict = {}
+        for f in _BLOCK_OUT:
+            v = raw.get(f)
+            if f == "quantity":
+                out[f] = int(Decimal(str(v))) if v not in (None, "") else None
+            else:
+                out[f] = _money(v) if v not in (None, "") else None
+        return out
+
+    return {
+        "period": payload.get("_month") or payload.get("_day"),
+        "type": "month" if payload.get("_month") else "day",
+        "row_number": payload.get("rowNumber"),
+        "sku": item.get("sku"),
+        "article": item.get("offer_id"),
+        "name": item.get("name"),
+        "barcode": None if item.get("barcode") in (None, "") else str(item["barcode"]),
+        "seller_price": _money(payload.get("seller_price_per_instance")),
+        "commission_share_pct": ratio,
+        "delivery": blk("delivery_commission"),
+        "return": blk("return_commission"),
+    }

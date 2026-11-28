@@ -19,7 +19,7 @@ class FakeWB:
 
     async def validate(self, token, *, client_id=None):
         self.calls += 1
-        assert token == TOKEN
+        assert token in (TOKEN, "N" * 30)
         if self.error:
             raise self.error
 
@@ -112,7 +112,7 @@ async def test_validate_ok_then_rate_limited_then_auth_error(world):
     r = await c.post(url, headers=h)
     assert r.status_code == 200 and r.json()["valid"] is True
     again = await c.post(url, headers=h)                                             # проверка тоже тратит лимит WB
-    assert again.status_code == 429 and "Retry-After" in again.headers and world["fake"].calls == 1
+    assert again.status_code == 429 and "Retry-After" in again.headers and world["fake"].calls == 2          # +1 — проверка при сохранении
 
     acc2 = (await create(world, name="Второй")).json()
     world["fake"].error = AuthError("Токен недействителен")
@@ -123,7 +123,11 @@ async def test_validate_ok_then_rate_limited_then_auth_error(world):
     # синхронизацию нельзя запустить, пока токен не заменён
     sync = await c.post(f"/api/v1/orgs/{world['a']['id']}/seller-accounts/{acc2['id']}/sync", headers=h)
     assert sync.status_code == 409
-    rep = await c.put(f"/api/v1/orgs/{world['a']['id']}/seller-accounts/{acc2['id']}/token", headers=h, json={"token": "N" * 30})
+    url_t = f"/api/v1/orgs/{world['a']['id']}/seller-accounts/{acc2['id']}/token"
+    bad = await c.put(url_t, headers=h, json={"token": "N" * 30})                    # новый ключ не прошёл проверку — не сохраняется
+    assert bad.status_code == 422 and "недействителен" in bad.text
+    world["fake"].error = None
+    rep = await c.put(url_t, headers=h, json={"token": "N" * 30})
     assert rep.status_code == 200 and rep.json()["status"] == "active" and rep.json()["token_hint"] == "NNNN"
 
 
@@ -149,3 +153,11 @@ async def test_admin_sync_jobs_overview_is_platform_admin_only(world):
     r = await c.get("/api/v1/admin/sync-jobs")
     assert r.status_code == 200 and any(j["seller_account_id"] == acc["id"] for j in r.json())
     assert (await world["adm"][0].get("/api/v1/admin/sync-jobs")).status_code == 403
+
+
+async def test_invalid_key_is_not_saved(world):
+    world["fake"].error = AuthError("Ozon не принял Client-Id или Api-Key (401)")
+    r = await create(world, name="Плохой")
+    assert r.status_code == 422 and "401" in r.text
+    c, _ = world["adm"]
+    assert (await c.get(f"/api/v1/orgs/{world['a']['id']}/seller-accounts")).json() == []

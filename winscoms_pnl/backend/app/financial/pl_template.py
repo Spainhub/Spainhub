@@ -134,3 +134,55 @@ def validate_template(template: tuple[LineSpec, ...] = TEMPLATE) -> None:
         if s.kind == "manual":
             assert s.category
         seen.add(s.id)
+
+
+# ------------------------------- структуры по маркетплейсам -------------------------------
+# Идентификаторы строк общие (на них опираются движок и сводка), различаются состав, названия и пояснения:
+# WB и Ozon не смешиваются в одной таблице — у каждого своя структура.
+_OZON_DROP = {"acquiring", "acceptance", "penalties", "wb_payout_estimate"}     # нет в отчёте реализации Ozon
+_OZON_RENAME = {
+    "advertising_wb": ("Реклама Ozon", "В отчёте реализации Ozon рекламы нет — строка заполнится после подключения соответствующего отчёта"),
+    "vat_input_services": ("НДС по услугам Ozon к вычету", None),
+    "wb_for_pay": ("Ozon: начислено к выплате (итого по отчёту)", "Справка для сверки с личным кабинетом. Это не выручка и не прибыль"),
+}
+_OZON_INFO = (
+    ("ozon_bonus", "Бонусы продавца", "ozon_bonus"), ("ozon_compensation", "Компенсации", "ozon_compensation"),
+    ("ozon_standard_fee", "Стандартная комиссия", "ozon_standard_fee"), ("ozon_bank_coinvestment", "Соинвестирование банка", "ozon_bank_coinvestment"),
+    ("ozon_stars", "Баллы", "ozon_stars"), ("ozon_pvz_coinvestment", "Соинвестирование ПВЗ", "ozon_pvz_coinvestment"),
+)
+
+
+def _build_wb() -> tuple[LineSpec, ...]:
+    return tuple(replace(s, note="WB: возвраты в подтверждённых данных не встречались; при появлении операций строка помечается неполной")
+                 if s.id == "returns" else s for s in TEMPLATE)
+
+
+def _build_ozon() -> tuple[LineSpec, ...]:
+    out: list[LineSpec] = []
+    for s in TEMPLATE:
+        if s.id in _OZON_DROP:
+            continue
+        if s.id == "commission":
+            s = replace(s, note="Комиссия Ozon за реализацию минус комиссия по возвратам (отчёт о реализации)")
+        elif s.id == "returns":
+            s = replace(s, note="Возвраты реализации из отчёта Ozon")
+        elif s.id in _OZON_RENAME:
+            name, note = _OZON_RENAME[s.id]
+            s = replace(s, name=name, note=note if note is not None else s.note)
+        out.append(s)
+        if s.id == "wb_for_pay":                                # справочные компоненты начислений Ozon (в итоги не входят)
+            for sid, name, lt in _OZON_INFO:
+                out.append(LineSpec(sid, name, "memo", "imported", line_types=(lt,), memo=True, in_totals=False,
+                                    note="Справочная расшифровка начислений Ozon; в P&L не входит"))
+    return tuple(out)
+
+
+WB_TEMPLATE = _build_wb()
+OZON_TEMPLATE = _build_ozon()
+_BY_MARKETPLACE = {"wildberries": WB_TEMPLATE, "ozon": OZON_TEMPLATE}
+ALL_SPECS = {s.id: s for s in (*TEMPLATE, *OZON_TEMPLATE)}
+
+
+def template_for(marketplace: str | None) -> tuple[LineSpec, ...]:
+    """Структура P&L маркетплейса; без маркетплейса — общая (все магазины, для сводки)."""
+    return _BY_MARKETPLACE.get(marketplace or "", TEMPLATE)

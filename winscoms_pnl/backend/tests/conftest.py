@@ -83,6 +83,13 @@ async def app(maker):
             yield s
 
     application.dependency_overrides[get_session] = override
+
+    class _AcceptAll:                       # по умолчанию ключи считаются валидными: тесты не ходят в сеть
+        async def validate(self, token, *, client_id=None):
+            return None
+
+    from app.integrations.registry import get_clients
+    application.dependency_overrides[get_clients] = lambda: {"wildberries": _AcceptAll(), "ozon": _AcceptAll()}
     return application
 
 

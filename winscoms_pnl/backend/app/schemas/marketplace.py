@@ -38,6 +38,9 @@ class SellerAccountOut(BaseModel):
     last_validated_at: datetime | None
     last_sync_at: datetime | None
     created_at: datetime
+    ozon_mode: str | None = None                  # premium | base | None (ещё не определён)
+    ozon_mode_checked_at: datetime | None = None
+    last_job: "LastJobOut | None" = None          # статус последней загрузки по магазину
 
 
 class ValidateOut(BaseModel):
@@ -67,3 +70,21 @@ class SyncJobOut(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
     created_at: datetime
+
+
+class LastJobOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    kind: str
+    status: str
+    mode: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    pages_fetched: int
+    records_saved: int
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    created_at: datetime
+
+
+SellerAccountOut.model_rebuild()

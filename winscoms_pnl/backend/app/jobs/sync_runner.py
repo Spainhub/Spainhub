@@ -18,6 +18,8 @@ from app.db.session import set_rls_context
 from app.integrations.base import Page, SalesReportClient
 from app.integrations.errors import AuthError, MarketplaceError, RateLimited, TemporaryError
 from app.integrations.registry import interval_seconds
+from app.jobs import ozon_policy
+from app.jobs.periods import today_msk
 from app.models import RawRecord, SellerAccount, SyncJob
 from app.services.normalization import normalize_pending
 
@@ -69,7 +71,7 @@ async def _claim(maker: async_sessionmaker[AsyncSession], now: datetime):
         claimed = {
             "job_id": job.id, "org_id": job.organization_id, "account_id": account.id,
             "ciphertext": account.encrypted_token, "date_from": job.period_from, "date_to": job.period_to,
-            "cursor": job.cursor_rrd_id, "marketplace": account.marketplace, "client_id": account.client_id,
+            "cursor": job.cursor_rrd_id, "marketplace": account.marketplace, "client_id": account.client_id, "kind": job.kind,
         }
         await db.commit()
         return claimed
@@ -103,13 +105,13 @@ async def _finish_error(maker, c: dict, now: datetime, exc: MarketplaceError | N
     log.warning("sync step failed", extra={"ctx": {"job": str(c["job_id"]), "code": getattr(exc, "code", code)}})
 
 
-async def _insert_raw(db: AsyncSession, job: SyncJob, client: SalesReportClient, records: list[dict], ids: list[int]) -> int:
+async def _insert_raw(db: AsyncSession, job: SyncJob, endpoint: str, records: list[dict], ids: list[int]) -> int:
     saved = 0
     for i in range(0, len(records), INSERT_CHUNK):
         rows = [
             {
                 "organization_id": job.organization_id, "seller_account_id": job.seller_account_id,
-                "source_endpoint": client.source_endpoint, "source_id": ids[i + k],
+                "source_endpoint": endpoint, "source_id": ids[i + k],
                 "sync_job_id": job.id, "payload": rec,
             }
             for k, rec in enumerate(records[i : i + INSERT_CHUNK])
@@ -150,13 +152,16 @@ async def _finish_ok(maker, client: SalesReportClient, c: dict, now: datetime, p
             ids = [client.record_id(r) for r in records]
             new_cursor = page.next_cursor if page.next_cursor is not None else job.cursor_rrd_id + 1
 
+        endpoint = page.source_endpoint or client.source_endpoint
         if page.replace_range is not None:
-            # данные дня могут быть уточнены маркетплейсом: заменяем день целиком (каскадом уйдут транзакции и суммы)
+            # данные периода могут быть уточнены маркетплейсом: заменяем период целиком (каскадом уйдут транзакции и суммы)
             lo, hi = page.replace_range
             await db.execute(delete(RawRecord).where(
-                RawRecord.seller_account_id == job.seller_account_id, RawRecord.source_endpoint == client.source_endpoint,
+                RawRecord.seller_account_id == job.seller_account_id, RawRecord.source_endpoint == endpoint,
                 RawRecord.source_id.between(lo, hi)))
-        saved = await _insert_raw(db, job, client, records, ids) if records else 0
+        saved = await _insert_raw(db, job, endpoint, records, ids) if records else 0
+        if account.marketplace == "ozon":
+            await ozon_policy.apply_page_meta(db, job, account, page.meta, now)
         await normalize_pending(db, org_id=job.organization_id, account_id=job.seller_account_id)
         job.cursor_rrd_id = new_cursor
         job.pages_fetched += 1
@@ -165,6 +170,8 @@ async def _finish_ok(maker, client: SalesReportClient, c: dict, now: datetime, p
         job.attempts = 0
         job.error_code = job.error_message = None
         if page.done:
+            if account.marketplace == "ozon":
+                await ozon_policy.reconcile(db, job.organization_id, job.seller_account_id, today_msk(now))
             job.status, job.finished_at = "succeeded", now
             account.last_sync_at = now
         else:
@@ -193,6 +200,7 @@ async def process_next(
         page = await client.fetch_page(
             token, date_from=c["date_from"], date_to=c["date_to"], cursor=c["cursor"],
             limit=get_settings().wb_page_limit, client_id=c["client_id"],
+            **({"kind": c["kind"]} if c["marketplace"] == "ozon" else {}),
         )
         await _finish_ok(maker, client, c, now, page)
     except DecryptionError:

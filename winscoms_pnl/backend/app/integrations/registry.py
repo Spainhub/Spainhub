@@ -15,6 +15,7 @@ MARKETPLACE_TITLES = {"wildberries": "Wildberries", "ozon": "Ozon"}
 NORMALIZERS: dict[str, Callable[[dict], NormalizedRecord]] = {
     "wb:sales-reports/detailed": wb_mapper.normalize,
     "ozon:realization/by-day": ozon_mapper.normalize,
+    "ozon:realization/month": ozon_mapper.normalize,
 }
 
 # source_endpoint → маркетплейс (поле financial_transactions.marketplace)
