@@ -168,3 +168,20 @@ table.pnl td.num, table.pnl th.num { min-width: 112px; }
 table.pnl tbody tr:hover td, table.pnl tbody tr:hover th { background: #fbfbfc; }
 .status-line { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 8px 0 4px; font-size: 14px; }
 .mode-note { color: var(--muted); font-size: 13px; }
+
+/* ---- v5: вкладка «Расчёты» ---- */
+.calc-layout { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.calc-layout .card { margin-bottom: 0; }
+.calc-list li.active { background: var(--accent-soft); margin: 0 -8px; padding: 6px 8px; border-radius: var(--radius); }
+.calc-expr { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; white-space: normal; }
+.calc-builder { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(240px, 1fr); gap: 16px; margin-top: 12px; }
+.calc-builder textarea { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); resize: vertical; }
+.calc-builder textarea[aria-invalid="true"] { border-color: var(--err); }
+.calc-ops { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; align-items: center; } .calc-ops .chip { min-width: 34px; }
+.calc-status { min-height: 44px; } .calc-help { margin-top: 12px; font-size: 13px; } .calc-help code, .muted code, .calc-editor code { background: var(--bg-soft); padding: 0 4px; border-radius: 4px; }
+.calc-picker { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; }
+.picker-list { max-height: 360px; overflow: auto; margin: 0; } .picker-list li { padding: 0; border-top: 1px solid var(--border); }
+.picker-item { display: flex; flex-direction: column; gap: 1px; width: 100%; text-align: left; background: none; border: 0; padding: 7px 4px; cursor: pointer; font: inherit; }
+.picker-item:hover { background: var(--accent-soft); } .picker-label { font-weight: 600; overflow-wrap: anywhere; } .picker-tags { display: flex; gap: 4px; } .picker-tags .badge { margin-left: 0; }
+.calc-actions { flex-wrap: wrap; margin-top: 12px; }
+@media (max-width: 960px) { .calc-layout, .calc-builder { grid-template-columns: 1fr; } }

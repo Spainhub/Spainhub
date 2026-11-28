@@ -4,6 +4,7 @@ import type { AdminUser, Organization, Role, SyncJob } from "../../api/types";
 import { PageHeader } from "../../components/PageHeader";
 import { Badge, Button, Card, ErrorState, Field, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
+import CalculationsTab from "./CalculationsTab";
 import { formatDateTime } from "../../utils/format";
 
 function Orgs() {
@@ -69,5 +70,15 @@ function Jobs() {
 }
 
 export default function AdminPage() {
-  return (<><PageHeader title="Администрирование" subtitle="Организации, пользователи и состояние загрузок" /><Orgs /><Users /><Jobs /></>);
+  const [tab, setTab] = useState<"general" | "calc">("general");
+  return (
+    <>
+      <PageHeader title="Администрирование" subtitle="Организации, пользователи, загрузки и правила расчётов" />
+      <div className="tabs" role="tablist" aria-label="Разделы администрирования">
+        <button role="tab" aria-selected={tab === "general"} className={tab === "general" ? "active" : ""} onClick={() => setTab("general")}>Организации и пользователи</button>
+        <button role="tab" aria-selected={tab === "calc"} className={tab === "calc" ? "active" : ""} onClick={() => setTab("calc")}>Расчёты</button>
+      </div>
+      {tab === "general" ? <><Orgs /><Users /><Jobs /></> : <CalculationsTab />}
+    </>
+  );
 }

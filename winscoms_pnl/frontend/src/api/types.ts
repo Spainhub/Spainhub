@@ -47,7 +47,7 @@ export type SeriesPoint = Record<"revenue" | "logistics" | "profit", Metric>;
 export interface MarketplaceOverview {
   marketplace: Marketplace; title: string; accounts: number; has_data: boolean; metrics: Metrics; previous: Metrics;
   series: Record<string, SeriesPoint>;
-  coverage: { days_in_range: number; days_with_data: number; missing_days_count: number }; needs_attention: number;
+  coverage: { days_in_range: number; days_with_data: number; missing_days_count: number }; needs_attention: number; calculated?: string[];
 }
 export interface Overview {
   date_from: string; date_to: string; previous_from: string; previous_to: string; granularity: "total" | "month" | "day";
@@ -55,3 +55,10 @@ export interface Overview {
   total: { metrics: Metrics; previous: Metrics; series: Record<string, SeriesPoint> };
   marketplaces: MarketplaceOverview[];
 }
+
+export type CalcOutput = "number" | "integer" | "currency" | "percent";
+export interface CalcDef { id: string; report: string; code: string; name: string; expression: string; output_type: CalcOutput; position: number; is_active: boolean; version: number; updated_at: string }
+export interface CalcVersion { version: number; action: "create" | "update" | "delete"; name: string; expression: string; output_type: CalcOutput; is_active: boolean; changed_by: string | null; changed_at: string }
+export interface CalcFieldInfo { key: string; label: string; type: "number" | "string" | "date"; in_data: boolean; sample: string | null }
+export interface CalcValidation { ok: boolean; mode?: "row" | "aggregate"; mode_hint?: string; fields?: string[]; calcs?: string[]; error?: { message: string; pos: number | null }; preview?: { value: string | null; error: string | null } }
+export interface CalcValues { periods: string[]; fields: { code: string; name: string; output_type: CalcOutput; error: string | null; values: Record<string, string | null> }[] }

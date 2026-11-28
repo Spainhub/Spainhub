@@ -1,9 +1,10 @@
 from app.models.audit import AuditEvent
 from app.models.auth_session import AuthSession
+from app.models.calculation import CalculationField, CalculationFieldVersion
 from app.models.financial import FinancialEntry, FinancialTransaction
 from app.models.marketplace import OzonLoadedDay, RawRecord, SellerAccount, SyncJob
 from app.models.organization import Membership, Organization, Role
 from app.models.pnl import ManualEntry, OrgSettings, ProductCost
 from app.models.user import User
 
-__all__ = ["AuditEvent", "FinancialEntry", "FinancialTransaction", "AuthSession", "ManualEntry", "Membership", "OrgSettings", "ProductCost", "Organization", "OzonLoadedDay", "RawRecord", "Role", "SellerAccount", "SyncJob", "User"]
+__all__ = ["CalculationField", "CalculationFieldVersion", "AuditEvent", "FinancialEntry", "FinancialTransaction", "AuthSession", "ManualEntry", "Membership", "OrgSettings", "ProductCost", "Organization", "OzonLoadedDay", "RawRecord", "Role", "SellerAccount", "SyncJob", "User"]

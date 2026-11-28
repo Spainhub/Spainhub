@@ -10,6 +10,7 @@ import { useAsync } from "../../hooks";
 import { diff, isNegative, pctChange } from "../../utils/decimal";
 import { addDays, formatMoney, formatPercent, isoDate, periodLabel } from "../../utils/format";
 import { presets } from "../pnl/PnlPage";
+import CalcValuesCard from "../../components/CalcValues";
 import SetupChecklist from "./SetupChecklist";
 
 export const MP_COLORS: Record<string, string> = { wildberries: "#a23ee6", ozon: "#1d6bff" };
@@ -71,7 +72,7 @@ function MarketplaceCard({ m, totalRevenue }: { m: MarketplaceOverview; totalRev
   const sharePct = rev !== null && tot && Number(tot) > 0 ? ((Number(rev) / Number(tot)) * 100).toFixed(1).replace(".", ",") : null;
   return (
     <Card className="mp-card" title={<span className="mp-title"><i className="sw" style={{ background: MP_COLORS[m.marketplace] }} />{m.title}<small className="muted"> · магазинов: {m.accounts}</small></span>}
-      actions={sharePct && <Badge tone="neutral">{sharePct}% выручки</Badge>}>
+      actions={<>{m.calculated && m.calculated.length > 0 && <Badge tone="accent" title={`По формулам администратора: ${m.calculated.join(", ")}`}>по формулам</Badge>}{sharePct && <Badge tone="neutral">{sharePct}% выручки</Badge>}</>}>
       {!m.has_data && <Notice kind="warn">За период нет загруженных данных. <Link to="/connections">Проверить загрузку</Link></Notice>}
       <div className="kpis kpis-3" data-testid={`mp-${m.marketplace}`}>
         {MAIN.map((k) => <Kpi key={k.key} title={k.title} now={m.metrics[k.key]} before={m.previous[k.key]} costLike={k.costLike} testId={`kpi-${m.marketplace}-${k.key}`} />)}
@@ -191,6 +192,7 @@ export default function Dashboard() {
           <Card title="Дополнительные показатели"><ExtraTable ov={ov} />
             <p className="muted small">* Начислено к выплате — справочная сумма по данным маркетплейса (WB: forPay, Ozon: total); это не выручка и не прибыль. Прибыль = выручка − затраты маркетплейса − себестоимость (валовая); налоги и операционные расходы — в P&L отчёте.</p>
           </Card>
+          {ov.marketplaces.map((m) => <CalcValuesCard key={m.marketplace} orgId={org} marketplace={m.marketplace} from={cur.from} to={cur.to} granularity="total" quiet title={`Расчётные показатели — ${m.title}`} />)}
           <p className="muted small">Период: {ov.date_from} — {ov.date_to}, сравнение с {ov.previous_from} — {ov.previous_to}. Подробности — в <Link to="/pnl">P&L отчёте</Link>.</p>
         </>
       )}

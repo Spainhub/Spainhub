@@ -7,6 +7,7 @@ import { Button, Card, EmptyState, ErrorState, Field, Notice, Spinner } from "..
 import { useAsync } from "../../hooks";
 import { formatDate, formatMoney, isoDate, previousPeriod } from "../../utils/format";
 import { PageHeader } from "../../components/PageHeader";
+import CalcValuesCard from "../../components/CalcValues";
 import Drilldown from "./Drilldown";
 import PnlTable from "./PnlTable";
 
@@ -131,6 +132,7 @@ export default function PnlPage() {
           )}
         </>
       )}
+      {r && hasAccounts(mp) && !report.loading && <CalcValuesCard orgId={org} marketplace={mp} from={applied.from} to={applied.to} granularity={applied.gran} accountId={applied.account} />}
       {drill && r && <Drilldown orgId={org} line={drill} from={applied.from} to={applied.to} accountId={applied.account} marketplace={mp} currency={r.currency} onClose={() => setDrill(null)} />}
     </>
   );
