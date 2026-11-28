@@ -25,6 +25,7 @@ from app.financial import engine
 from app.financial.engine import CENT, ZERO, LineResult, PeriodInputs
 from app.integrations.registry import DATA_GAPS, GAP_NOTE, LOGISTICS_LINE_TYPES, MARKETPLACE_TITLES
 from app.models import SellerAccount
+from app.services import calculations as calc_service
 from app.services import pnl as pnl_service
 
 ADDITIVE = ["revenue", "returns", "sales_gross", "commission", "marketplace_costs", "logistics", "cogs", "profit", "payout"]
@@ -134,6 +135,40 @@ def combine(per_mp: dict[str, dict[str, dict]]) -> dict[str, dict]:
     return total
 
 
+def _override(metrics: dict[str, dict], code: str, field: dict, value: str | None) -> None:
+    """Подмена встроенного показателя значением расчётного поля администратора (вкладка «Расчёты»)."""
+    note = f"Рассчитано по формуле администратора: {field['name']}"
+    metrics[code] = _m(None if value is None else Decimal(value), "ok" if value is not None else "missing",
+                       [note] if value is not None else [note, "Нет данных за период или деление на ноль"])
+    rev, prof = _dec(metrics["revenue"]), _dec(metrics["profit"])
+    if code in ("revenue", "profit"):
+        metrics["profit_margin_pct"] = _m(_ratio(prof, rev), "ok" if prof is not None else "blocked")
+
+
+async def apply_calculations(db: AsyncSession, *, org_id: uuid.UUID, mp: str, d1: date, d2: date, p1: date, p2: date, granularity: str,
+                             total: dict, prev: dict, series: dict[str, dict]) -> list[str]:
+    """Если у отчёта есть активные расчётные поля revenue / logistics / profit — дашборд берёт их значения вместо встроенных формул.
+    Возвращает коды подменённых показателей. Ошибка в формуле не ломает дашборд: остаётся встроенный расчёт."""
+    defs = {d.code for d in await calc_service.list_defs(db, mp, only_active=True)} & set(calc_service.DASHBOARD_CODES)
+    if not defs:
+        return []
+    codes = tuple(sorted(defs))
+    cur = await calc_service.evaluate(db, org_id=org_id, report=mp, d1=d1, d2=d2, granularity=granularity, codes=codes)
+    before = await calc_service.evaluate(db, org_id=org_id, report=mp, d1=p1, d2=p2, granularity="total", codes=codes)
+    done: list[str] = []
+    for f in cur["fields"]:
+        if f["error"]:
+            continue
+        done.append(f["code"])
+        _override(total, f["code"], f, f["values"].get("total"))
+        for k, m in series.items():
+            _override(m, f["code"], f, f["values"].get(k))
+    for f in before["fields"]:
+        if not f["error"]:
+            _override(prev, f["code"], f, f["values"].get("total"))
+    return sorted(done)
+
+
 @dataclass
 class _Slice:
     periods: list[PeriodInputs]
@@ -165,6 +200,8 @@ async def build_overview(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: d
         per_prev[mp] = marketplace_metrics(prev.total, cfg, mp)
         keys = [p.key for p in data.periods]
         series_by_mp[mp] = {p.key: marketplace_metrics(p, cfg, mp) for p in data.periods}
+        calculated = await apply_calculations(db, org_id=org_id, mp=mp, d1=d1, d2=d2, p1=p1, p2=p2, granularity=granularity,
+                                              total=per_total[mp], prev=per_prev[mp], series=series_by_mp[mp])
         coverage[mp] = data.coverage
         marketplaces.append({
             "marketplace": mp, "title": MARKETPLACE_TITLES.get(mp, mp), "accounts": counts[mp],
@@ -172,7 +209,7 @@ async def build_overview(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: d
             "series": {k: {m: series_by_mp[mp][k][m] for m in SERIES_KEYS} for k in keys},
             "coverage": {"days_in_range": data.coverage["days_in_range"], "days_with_data": data.coverage["days_with_data"],
                          "missing_days_count": data.coverage["missing_days_count"]},
-            "needs_attention": data.quality["import_issues"],
+            "needs_attention": data.quality["import_issues"], "calculated": calculated,
         })
     total = combine(per_total)
     total_prev = combine(per_prev)

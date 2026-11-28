@@ -1,0 +1,125 @@
+"""Проверенная формула → параметризованный SQL по сохранённым строкам (raw_records ⨝ financial_transactions).
+
+Безопасность: в SQL попадают только фиксированные фрагменты; ключи полей, числа и критерии передаются БИНД-параметрами
+(путь в JSONB — как text[]), поэтому ввод админа не может изменить структуру запроса. Имена функций и операторы — из белого списка."""
+import re
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+from app.calc.expr import (
+    Bin, Call, Calc, CalcError, FieldInfo, Field, Neg, Num, Str, analyze, parse_criterion, NUMERIC,
+)
+
+MAX_CALC_DEPTH = 10
+_NUM_RE = "'^ *-?[0-9]+([.,][0-9]+)?([eE][-+]?[0-9]+)? *$'"
+
+
+@dataclass
+class Ctx:
+    catalog: dict[str, FieldInfo]
+    defs: dict[str, tuple[object, str]]            # код → (AST, режим) всех активных расчётных полей отчёта
+    params: dict[str, object] = field(default_factory=dict)
+    n: int = 0
+
+    def p(self, value: object) -> str:
+        name = f"c{self.n}"
+        self.n += 1
+        self.params[name] = value
+        return f":{name}"
+
+
+def _path(key: str) -> list[str]:
+    return key.split(".")
+
+
+def _text(ctx: Ctx, key: str) -> str:
+    return f"(r.payload #>> CAST({ctx.p(_path(key))} AS text[]))"
+
+
+def _num(ctx: Ctx, key: str) -> str:
+    t = _text(ctx, key)
+    return f"(CASE WHEN {t} ~ {_NUM_RE} THEN CAST(replace({t}, ',', '.') AS numeric) END)"
+
+
+def row_sql(ctx: Ctx, node) -> str:
+    if isinstance(node, Num):
+        return f"CAST({ctx.p(node.value)} AS numeric)"
+    if isinstance(node, Field):
+        return _num(ctx, node.name)
+    if isinstance(node, Neg):
+        return f"(-{row_sql(ctx, node.x)})"
+    if isinstance(node, Bin):
+        a, b = row_sql(ctx, node.l), row_sql(ctx, node.r)
+        return f"({a} / NULLIF({b}, 0))" if node.op == "/" else f"({a} {node.op} {b})"
+    raise CalcError("Недопустимое построчное выражение")
+
+
+def _criterion_sql(ctx: Ctx, key: str, text_: str) -> str:
+    info = ctx.catalog[key]
+    op, val = parse_criterion(text_, info)
+    if isinstance(val, Decimal):
+        col = _num(ctx, key)
+        sql_op = {"=": "IS NOT DISTINCT FROM", "<>": "IS DISTINCT FROM"}.get(op, op)
+        return f"({col} {sql_op} CAST({ctx.p(val)} AS numeric))"
+    col = _text(ctx, key)
+    if op == "=":
+        return f"({col} IS NULL OR {col} = '')" if val == "" else f"({col} = {ctx.p(val)})"
+    if op == "<>":
+        return f"({col} IS DISTINCT FROM {ctx.p(val)})"
+    return f"({col} {op} {ctx.p(val)})"                      # даты: ISO-текст сравнивается по порядку
+
+
+def agg_sql(ctx: Ctx, node, depth: int = 0) -> str:
+    if isinstance(node, Num):
+        return f"CAST({ctx.p(node.value)} AS numeric)"
+    if isinstance(node, Field):                                # голый столбец = сумма столбца
+        return f"COALESCE(SUM({_num(ctx, node.name)}), 0)"
+    if isinstance(node, Neg):
+        return f"(-{agg_sql(ctx, node.x, depth)})"
+    if isinstance(node, Bin):
+        a, b = agg_sql(ctx, node.l, depth), agg_sql(ctx, node.r, depth)
+        return f"({a} / NULLIF({b}, 0))" if node.op == "/" else f"({a} {node.op} {b})"
+    if isinstance(node, Calc):
+        if depth >= MAX_CALC_DEPTH:
+            raise CalcError(f"Слишком глубокая цепочка расчётных полей (максимум {MAX_CALC_DEPTH})")
+        if node.code not in ctx.defs:
+            raise CalcError(f"Расчётного поля {{{node.code}}} нет или оно отключено")
+        ast, mode = ctx.defs[node.code]
+        return top_sql(ctx, ast, mode, depth + 1)
+    if isinstance(node, Call):
+        target = row_sql(ctx, node.args[0])
+        conds = [_criterion_sql(ctx, f.name, c.value) for f, c in zip(node.args[1::2], node.args[2::2])]
+        flt = f" FILTER (WHERE {' AND '.join(conds)})" if conds else ""
+        return f"COALESCE(SUM({target}){flt}, 0)"
+    raise CalcError("Неподдерживаемая конструкция")
+
+
+def top_sql(ctx: Ctx, ast, mode: str, depth: int = 0) -> str:
+    return f"COALESCE(SUM({row_sql(ctx, ast)}), 0)" if mode == "row" else agg_sql(ctx, ast, depth)
+
+
+def detect_cycle(code: str, ast_deps: dict[str, set[str]]) -> list[str] | None:
+    """Поиск цикла ссылок {a} → {b} → {a}; возвращает цепочку или None."""
+    stack: list[str] = []
+
+    def dfs(c: str) -> list[str] | None:
+        if c in stack:
+            return stack[stack.index(c):] + [c]
+        stack.append(c)
+        for d in ast_deps.get(c, ()):
+            r = dfs(d)
+            if r:
+                return r
+        stack.pop()
+        return None
+
+    return dfs(code)
+
+
+def build_query(ctx: Ctx, items: list[tuple[str, object, str]], *, granularity: str, with_account: bool) -> str:
+    """SELECT bucket, v0, v1… — одна выборка на все поля отчёта. items: (код, AST, режим)."""
+    bucket = {"day": "to_char(ft.entry_date, 'YYYY-MM-DD')", "month": "to_char(ft.entry_date, 'YYYY-MM')", "total": "'total'"}[granularity]
+    cols = ", ".join(f"{top_sql(ctx, ast, mode)} AS v{i}" for i, (_, ast, mode) in enumerate(items))
+    acc = " AND ft.seller_account_id = :acc" if with_account else ""
+    return (f"SELECT {bucket} AS b, {cols} FROM raw_records r JOIN financial_transactions ft ON ft.raw_record_id = r.id "
+            f"WHERE ft.organization_id = :org AND ft.marketplace = :mp AND ft.entry_date BETWEEN :d1 AND :d2{acc} GROUP BY 1 ORDER BY 1")

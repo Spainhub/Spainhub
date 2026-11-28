@@ -1,0 +1,138 @@
+"""«Расчёты»: управление определениями (администратор платформы) и чтение вычисленных значений (участники организации)."""
+import uuid
+from datetime import date, datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import OrgContext, client_ip, org_context, require_platform_admin
+from app.calc import catalog as cat
+from app.db.session import get_session
+from app.services import calculations as svc
+from app.services.auth import AuthContext
+
+admin_router = APIRouter(prefix="/admin/calculations", tags=["calculations"])
+org_router = APIRouter(prefix="/orgs/{org_id}", tags=["calculations"])
+
+
+class DefIn(BaseModel):
+    code: str = Field(max_length=64)
+    name: str = Field(min_length=1, max_length=200)
+    expression: str = Field(min_length=1, max_length=2000)
+    output_type: str = "number"
+    is_active: bool = True
+
+
+class DefUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    expression: str = Field(min_length=1, max_length=2000)
+    output_type: str = "number"
+    is_active: bool = True
+    position: int | None = None
+
+
+class DefOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    report: str
+    code: str
+    name: str
+    expression: str
+    output_type: str
+    position: int
+    is_active: bool
+    version: int
+    updated_at: datetime
+
+
+class VersionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    version: int
+    action: str
+    name: str
+    expression: str
+    output_type: str
+    is_active: bool
+    changed_by: uuid.UUID | None
+    changed_at: datetime
+
+
+class ValidateIn(BaseModel):
+    expression: str = Field(max_length=2000)
+    code: str | None = Field(default=None, max_length=64)
+    output_type: str = "number"
+    # необязательный предпросмотр на данных организации
+    org_id: uuid.UUID | None = None
+    date_from: date | None = None
+    date_to: date | None = None
+
+
+@admin_router.get("/reports")
+async def reports(_: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    out = []
+    for rid, title in cat.REPORTS.items():
+        out.append({"id": rid, "title": title, "fields": len(await svc.list_defs(db, rid))})
+    return out
+
+
+@admin_router.get("/{report}/fields")
+async def fields(report: str, _: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    """Поля отчёта для выбора: ключи сохранённых данных ∪ справочник. in_data=false — поле известно, но в данных ещё не встречалось."""
+    svc.check_report(report)
+    return await cat.discover(db, report)
+
+
+@admin_router.get("/{report}/definitions", response_model=list[DefOut])
+async def definitions(report: str, _: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    svc.check_report(report)
+    return await svc.list_defs(db, report)
+
+
+@admin_router.post("/{report}/validate")
+async def validate(report: str, body: ValidateIn, _: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    v = await svc.validate(db, report, body.expression, code=body.code)
+    if v["ok"] and body.org_id and body.date_from and body.date_to:
+        if body.date_to < body.date_from:
+            raise HTTPException(422, "date_to раньше date_from")
+        r = await svc.evaluate(db, org_id=body.org_id, report=report, d1=body.date_from, d2=body.date_to, granularity="total",
+                               extra=(body.code or "_preview", body.expression, body.output_type))
+        f = next((x for x in r["fields"] if x["code"] == (body.code or "_preview")), None)
+        v["preview"] = {"value": f["values"].get("total") if f else None, "error": f["error"] if f else None}
+    return v
+
+
+@admin_router.post("/{report}/definitions", response_model=DefOut, status_code=status.HTTP_201_CREATED)
+async def create(report: str, body: DefIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    return await svc.create(db, report=report, code=body.code, name=body.name, expression=body.expression, output_type=body.output_type,
+                            is_active=body.is_active, user_id=ctx.user.id, ip=client_ip(request))
+
+
+@admin_router.put("/{report}/definitions/{code}", response_model=DefOut)
+async def update(report: str, code: str, body: DefUpdate, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    return await svc.update(db, report=report, code=code, name=body.name, expression=body.expression, output_type=body.output_type,
+                            is_active=body.is_active, position=body.position, user_id=ctx.user.id, ip=client_ip(request))
+
+
+@admin_router.delete("/{report}/definitions/{code}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete(report: str, code: str, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    await svc.delete(db, report=report, code=code, user_id=ctx.user.id, ip=client_ip(request))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@admin_router.get("/{report}/definitions/{code}/versions", response_model=list[VersionOut])
+async def versions(report: str, code: str, _: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    svc.check_report(report)
+    return await svc.versions(db, report, code)
+
+
+@org_router.get("/reports/calculations")
+async def calculated_values(
+    marketplace: str, date_from: date, date_to: date, granularity: str = Query("month", pattern="^(total|month|day)$"),
+    account_id: uuid.UUID | None = None, oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session),
+):
+    """Значения расчётных полей выбранного отчёта (маркетплейса) для организации — читается в P&L и на дашборде."""
+    if date_to < date_from:
+        raise HTTPException(422, "date_to раньше date_from")
+    svc.check_report(marketplace)
+    return await svc.evaluate(db, org_id=oc.org_id, report=marketplace, d1=date_from, d2=date_to, granularity=granularity, account_id=account_id)
