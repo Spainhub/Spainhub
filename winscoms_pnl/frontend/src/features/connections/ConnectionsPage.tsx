@@ -112,7 +112,7 @@ function Account({ orgId, acc, canManage, reload }: { orgId: string; acc: Seller
         <div><dt>{acc.marketplace === "ozon" ? "Api-Key" : "Токен"}</dt><dd>•••• {acc.token_hint ?? ""}</dd></div>
         <div><dt>Проверен</dt><dd>{formatDateTime(acc.last_validated_at)}</dd></div>
         <div><dt>Последняя успешная загрузка</dt><dd>{formatDateTime(acc.last_sync_at)}</dd></div>
-        {acc.marketplace === "ozon" && <div><dt>Режим загрузки</dt><dd data-testid="ozon-mode">{ozonModeLabel(acc)}</dd></div>}
+        {acc.marketplace === "ozon" && <div className="meta-wide"><dt>Режим загрузки</dt><dd data-testid="ozon-mode">{ozonModeLabel(acc)}</dd></div>}
       </dl>
       {jobs.data && jobs.data[0] && jobs.data[0].status !== "succeeded" && jobs.data[0].error_message && (
         <Notice kind={jobs.data[0].status === "failed" ? "error" : "warn"}>Последняя загрузка: {jobs.data[0].error_message}</Notice>
@@ -149,15 +149,15 @@ function Account({ orgId, acc, canManage, reload }: { orgId: string; acc: Seller
           <table className="plain">
             <thead><tr><th>Создано</th><th>Период</th><th>Статус</th><th className="num">Записей</th><th>Сообщение</th><th /></tr></thead>
             <tbody>
-              {jobs.data.map((j) => {
+              {jobs.data.slice(0, 10).map((j) => {
                 const [t, bt] = JOB_LABEL[j.status];
                 return (
                   <tr key={j.id}>
-                    <td>{formatDateTime(j.created_at)}</td><td>{j.period_from} — {j.period_to}</td>
+                    <td className="nowrap">{formatDateTime(j.created_at)}</td><td className="nowrap">{j.period_from} — {j.period_to}</td>
                     <td><Badge tone={bt}>{t}</Badge></td>
                     <td className="num">{j.records_saved} / {j.records_fetched}</td>
                     <td className="small">{j.error_message ?? (j.status === "succeeded" ? "Все страницы получены" : "")}</td>
-                    <td>{canManage && (j.status === "failed" || j.status === "partial") && <Button disabled={busy} onClick={() => act(async () => { await api.post(`${base}/sync-jobs/${j.id}/retry`); jobs.reload(); })}>Повторить</Button>}</td>
+                    <td>{canManage && (j.status === "failed" || j.status === "partial") && <Button className="sm" disabled={busy} onClick={() => act(async () => { await api.post(`${base}/sync-jobs/${j.id}/retry`); jobs.reload(); })}>Повторить</Button>}</td>
                   </tr>
                 );
               })}
@@ -165,6 +165,7 @@ function Account({ orgId, acc, canManage, reload }: { orgId: string; acc: Seller
           </table>
         </div>
       )}
+      {jobs.data && jobs.data.length > 10 && <p className="log-note">Показаны последние 10 записей из {jobs.data.length}.</p>}
     </Card>
   );
 }

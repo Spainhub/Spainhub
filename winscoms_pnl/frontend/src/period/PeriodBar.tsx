@@ -5,10 +5,13 @@ export default function PeriodBar() {
   const { period, problem, setPreset, setRange, setGran } = usePeriod();
   return (
     <div className="period-bar" role="group" aria-label="Период отчётов">
-      <div className="period-presets">
+      <div className="period-group">
+        <span>Период</span>
+        <div className="period-presets">
         {presets().map((p) => (
           <button key={p.id} type="button" className={`chip ${period.preset === p.id ? "chip-on" : ""}`} aria-pressed={period.preset === p.id} onClick={() => setPreset(p.id)}>{p.label}</button>
         ))}
+        </div>
       </div>
       <label className="period-field"><span>С</span><input type="date" value={period.from} onChange={(e) => setRange(e.target.value, period.to)} /></label>
       <label className="period-field"><span>По</span><input type="date" value={period.to} onChange={(e) => setRange(period.from, e.target.value)} /></label>

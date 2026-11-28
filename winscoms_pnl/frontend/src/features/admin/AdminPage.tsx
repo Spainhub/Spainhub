@@ -41,7 +41,7 @@ function Users() {
     <Card title="Пользователи">
       <form className="form-grid cols" onSubmit={add} aria-label="Новый пользователь">
         <Field label="Email"><input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required /></Field>
-        <Field label="Пароль" hint="Не короче 12 символов"><input type="password" autoComplete="new-password" minLength={12} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required /></Field>
+        <Field label="Пароль (от 12 символов)"><input type="password" autoComplete="new-password" minLength={12} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required /></Field>
         <Field label="Имя"><input value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} /></Field>
         <Field label="Организация"><select value={f.organization_id} onChange={(e) => setF({ ...f, organization_id: e.target.value })}><option value="">—</option>{orgs.data?.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></Field>
         <Field label="Роль"><select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value as Role })}><option value="admin">Администратор организации</option><option value="member">Участник</option><option value="viewer">Только чтение</option></select></Field>
@@ -57,13 +57,16 @@ function Users() {
   );
 }
 
+const JOB_LABEL: Record<SyncJob["status"], string> = { queued: "В очереди", running: "Выполняется", succeeded: "Готово", failed: "Ошибка", partial: "Частично", cancelled: "Отменено" };
+const JOB_TONE: Record<SyncJob["status"], "neutral" | "ok" | "warn" | "error" | "accent"> = { queued: "neutral", running: "accent", succeeded: "ok", failed: "error", partial: "warn", cancelled: "neutral" };
+
 function Jobs() {
-  const q = useAsync(() => api.get<SyncJob[]>("/admin/sync-jobs", { limit: 50 }), []);
+  const q = useAsync(() => api.get<SyncJob[]>("/admin/sync-jobs", { limit: 10 }), []);
   return (
-    <Card title="Последние загрузки" actions={<Button onClick={q.reload}>Обновить</Button>}>
+    <Card title="Последние загрузки" actions={<><span className="muted small">Последние 10 записей</span><Button onClick={q.reload}>Обновить</Button></>}>
       {q.loading && <Spinner />}{q.error && <ErrorState message={q.error} onRetry={q.reload} />}
       {q.data && <div className="table-wrap"><table className="plain"><thead><tr><th>Создано</th><th>Период</th><th>Статус</th><th className="num">Записей</th><th>Сообщение</th></tr></thead><tbody>
-        {q.data.map((j) => <tr key={j.id}><td>{formatDateTime(j.created_at)}</td><td>{j.period_from} — {j.period_to}</td><td>{j.status}</td><td className="num">{j.records_saved}</td><td className="small">{j.error_message}</td></tr>)}
+        {q.data.slice(0, 10).map((j) => <tr key={j.id}><td className="nowrap">{formatDateTime(j.created_at)}</td><td className="nowrap">{j.period_from} — {j.period_to}</td><td><Badge tone={JOB_TONE[j.status]}>{JOB_LABEL[j.status]}</Badge></td><td className="num">{j.records_saved}</td><td className="small">{j.error_message}</td></tr>)}
       </tbody></table></div>}
     </Card>
   );
