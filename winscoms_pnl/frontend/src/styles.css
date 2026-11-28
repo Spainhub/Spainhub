@@ -232,3 +232,128 @@ tr.rep-header th, tr.rep-header td { background: var(--bg-soft); font-size: 12px
 .calc-display { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; margin: 14px 0 0; } .calc-display legend { font-size: 13px; color: var(--muted); padding: 0 6px; }
 .calc-display-grid { max-width: none; gap: 10px 14px; } .calc-display-grid .field { min-width: 140px; } .calc-display input[type=color] { padding: 2px; height: 34px; width: 56px; }
 .calc-checks { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; } .calc-sample { margin: 8px 0 0; }
+
+/* =====================================================================
+   v7: единая система оформления (минимализм). Идёт последней и переопределяет прежние правила.
+   Сетка 4 px; высота всех полей и кнопок 36 px; подписи 12 px; акцентный цвет — только у главных действий.
+   ===================================================================== */
+:root {
+  --bg: #ffffff; --bg-soft: #f6f7f8; --text: #1f2329; --muted: #6a7079; --border: #e4e6e9; --border-strong: #cfd3d8;
+  --accent: #e8651a; --accent-soft: #fdf1ea; --ctl-h: 36px; --label-h: 22px; --radius: 8px;
+}
+body { font-size: 14px; line-height: 1.5; color: var(--text); -webkit-font-smoothing: antialiased; }
+h1 { font-size: 20px; font-weight: 600; letter-spacing: -.01em; margin: 0; } h2 { font-size: 15px; font-weight: 600; } h3 { font-size: 13px; font-weight: 600; margin: 16px 0 8px; }
+.muted { color: var(--muted); } .small { font-size: 12px; }
+
+/* каркас */
+.topbar { height: 56px; border-bottom: 1px solid var(--border); }
+.sidenav { background: #fafafa; padding: 16px 12px; gap: 16px; }
+.nav-title { font-size: 11px; letter-spacing: .08em; padding: 0 12px 4px; color: #8b9097; }
+.sidenav a { height: 36px; padding: 0 12px; border-radius: 6px; font-size: 14px; color: var(--text); gap: 12px; }
+.sidenav a:hover { background: #f0f1f3; }
+.sidenav a.active { background: #eef0f2; color: var(--text); font-weight: 600; } .sidenav a.active .nav-ico { color: var(--accent); }
+.content { padding: 16px 24px 48px; max-width: 1360px; }
+.page-head { align-items: center; margin-bottom: 16px; gap: 12px 16px; } .page-sub { margin: 2px 0 0; font-size: 13px; }
+
+/* элементы форм: одинаковая высота, подписи сверху, подсказки не влияют на выравнивание */
+input, select, .btn { height: var(--ctl-h); font-size: 14px; border-radius: 6px; border: 1px solid var(--border-strong); }
+input, select { padding: 0 12px; background: #fff; } textarea { font-size: 14px; border-radius: 6px; }
+input[type=checkbox], input[type=radio] { height: auto; width: auto; padding: 0; }
+input[type=color] { padding: 3px; width: 56px; }
+input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); outline-offset: 0; border-color: var(--accent); }
+.field { gap: 6px; min-width: 0; } .field-label { font-size: 12px; font-weight: 500; color: var(--muted); line-height: 16px; min-height: 16px; }
+.field > .small.muted { line-height: 16px; margin-top: -2px; }
+.form-grid.cols, .form-row, .filters, .form-two { align-items: start; }
+.form-grid.cols { gap: 12px 16px; } .form-grid.cols > .btn { margin-top: var(--label-h); }
+.form-two { gap: 12px 16px; }
+fieldset { margin: 0; padding: 0; } legend { padding: 0; font-weight: 600; font-size: 13px; margin-bottom: 8px; }
+.check, .radio { font-size: 14px; gap: 8px; min-height: 24px; }
+.stack { gap: 16px; }
+.form-actions { margin-top: 8px; gap: 8px; }
+
+/* кнопки */
+.btn { padding: 0 14px; background: #fff; font-weight: 500; line-height: 1; transition: background .12s, border-color .12s; }
+.btn:hover:not(:disabled) { background: #f6f7f8; border-color: #b9bec5; }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; } .btn-primary:hover:not(:disabled) { background: #d45a14; border-color: #d45a14; }
+.btn-ghost { border-color: transparent; background: transparent; } .btn-ghost:hover:not(:disabled) { background: #f0f1f3; border-color: transparent; }
+.btn-danger { color: #c62828; border-color: #efc7c7; background: #fff; } .btn-danger:hover:not(:disabled) { background: #fdf3f3; border-color: #e3a9a9; }
+.btn.sm, table .btn { height: 28px; padding: 0 10px; font-size: 13px; }
+.icon-btn { height: auto; border: 0; }
+
+/* вкладки: один вид везде */
+.tabs, .mp-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 0 0 16px; flex-wrap: wrap; }
+.tabs button, .mp-tabs button { height: 40px; padding: 0 14px; font: inherit; font-size: 14px; background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+.tabs button:hover, .mp-tabs button:hover { color: var(--text); }
+.tabs button.active, .tabs .active, .mp-tabs button.active, .tabs [aria-selected=true], .mp-tabs [aria-selected=true] { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+.mp-tabs small { font-weight: 400; color: var(--muted); background: var(--bg-soft); border-radius: 999px; padding: 0 7px; line-height: 18px; }
+.mp-bar { align-items: flex-end; margin-bottom: 16px; gap: 8px 16px; } .mp-bar .mp-tabs { margin: 0; flex: 1 1 auto; } .mp-bar .field { min-width: 200px; padding: 0 0 8px; }
+
+/* панели */
+.card { border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; margin-bottom: 16px; box-shadow: none; }
+.card-head { margin-bottom: 12px; min-height: 28px; gap: 8px 12px; } .card-head h2 { line-height: 28px; }
+.card-actions { display: flex; gap: 8px; align-items: center; }
+.state { border-radius: 10px; padding: 32px 16px; } .notice { border-radius: 8px; padding: 10px 14px; margin: 0 0 12px; font-size: 13px; }
+.badge { height: 20px; line-height: 18px; padding: 0 8px; font-size: 11px; margin-left: 0; vertical-align: middle; }
+.chip { height: 28px; padding: 0 12px; font-size: 13px; display: inline-flex; align-items: center; }
+
+/* таблицы */
+table.plain { width: 100%; border-collapse: collapse; }
+table.plain th { font-size: 12px; font-weight: 500; color: var(--muted); background: var(--bg-soft); text-align: left; padding: 8px 12px; white-space: nowrap; border-bottom: 1px solid var(--border); }
+table.plain td { padding: 10px 12px; vertical-align: middle; border-bottom: 1px solid var(--border); font-size: 14px; white-space: normal; height: 44px; }
+table.plain tbody tr:last-child td { border-bottom: 0; } table.plain tbody tr:hover td { background: #fafbfb; }
+table.plain .num { text-align: right; } .table-wrap { border-radius: 8px; }
+.card .table-wrap { margin-top: 8px; }
+
+/* панель периода: все элементы на одной линии, одинаковая высота и размер текста */
+.period-bar { align-items: flex-end; gap: 12px 16px; padding: 8px 0 16px; margin-bottom: 16px; }
+.period-group, .period-field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.period-group > span, .period-field > span { line-height: 16px; }
+.period-presets { align-self: auto; align-items: center; height: var(--ctl-h); gap: 6px; }
+.period-presets .chip { height: 32px; font-size: 13px; padding: 0 12px; }
+.period-field input, .period-field select { height: var(--ctl-h); font-size: 14px; color: var(--text); font-weight: 400; min-width: 132px; }
+.period-problem { align-self: flex-end; height: var(--ctl-h); display: inline-flex; align-items: center; }
+.chip-on { background: var(--accent-soft); border-color: var(--accent); color: #b84a0c; font-weight: 600; }
+
+/* дашборд */
+.kpis { gap: 12px; margin-bottom: 16px; } .kpi { padding: 14px 16px; border-radius: 10px; } .kpi-title { font-size: 12px; font-weight: 500; }
+.kpi-value { font-size: 24px; font-weight: 600; line-height: 1.25; margin: 4px 0 2px; } .kpi-delta { font-size: 12px; }
+.dash-charts { gap: 16px; } .dash-charts .card-head { min-height: 32px; }
+.setup-compact { margin-top: 16px; padding: 10px 14px; border-radius: 8px; }
+
+/* подключения */
+.meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px 24px; margin: 0 0 12px; } .meta > div { min-width: 0; } .meta dt { font-size: 12px; color: var(--muted); margin-bottom: 2px; } .meta dd { margin: 0; font-size: 14px; overflow-wrap: anywhere; } .meta .meta-wide { grid-column: 1 / -1; }
+.account .actions { margin: 4px 0 0; } .account-foot { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); gap: 8px; } .account h3 { margin-top: 20px; }
+.log-note { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+
+/* редактор расчётов */
+.calc-layout { grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 16px; }
+.calc-builder { gap: 16px; margin-top: 16px; } .calc-builder .field { margin-bottom: 0; }
+.calc-picker { padding: 12px; border-radius: 8px; align-self: stretch; display: flex; flex-direction: column; min-height: 0; } .picker-list { flex: 1; max-height: 420px; }
+.picker-item { padding: 8px 6px; gap: 2px; }
+.calc-ops { margin: 8px 0 12px; gap: 6px; } .calc-ops select { height: 28px; font-size: 13px; padding: 0 8px; }
+.calc-status { min-height: 0; margin-bottom: 12px; } .calc-status .notice { margin: 0; }
+.calc-display { margin-top: 16px; padding: 16px; border-radius: 8px; }
+.calc-display-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px 16px; max-width: none; margin-bottom: 12px; }
+.calc-display .field { min-width: 0; } .calc-display input[type=color] { height: var(--ctl-h); }
+.calc-checks { gap: 8px 24px; margin-top: 12px; } .calc-sample { margin-top: 12px; }
+.calc-actions { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+.calc-list li { padding: 10px 0; } .calc-list li:first-child { border-top: 0; }
+.calc-list li.active { background: var(--bg-soft); margin: 0 -8px; padding: 10px 8px; border-radius: 8px; }
+.calc-list .link-btn { color: var(--text); font-weight: 600; } .calc-list .link-btn:hover { color: var(--accent); text-decoration: none; }
+.plain-list li { padding: 10px 0; }
+
+/* таблица отчёта */
+table.rep th, table.rep td { padding: 8px 14px; } table.rep thead th { font-weight: 500; }
+table.rep .num { min-width: 112px; } tr.rep-header th, tr.rep-header td { padding-top: 12px; }
+@media (max-width: 860px) { .content { padding: 12px 12px 40px; } .calc-layout { grid-template-columns: 1fr; } .period-field input, .period-field select { min-width: 120px; } }
+
+.card form + .table-wrap, .card form + .plain-list { margin-top: 16px; }
+
+/* доводка v7 */
+.sidenav a { height: auto; min-height: 36px; padding: 6px 12px; line-height: 1.3; }
+.period-bar { flex-wrap: wrap; gap: 12px 14px; } .period-presets { gap: 4px; } .period-presets .chip { padding: 0 10px; font-size: 13px; }
+.period-field input, .period-field select { min-width: 0; width: 138px; } .period-field select { width: 132px; }
+.calc-picker { align-self: start; max-height: 520px; } .calc-picker .field input[type=search] { width: 100%; }
+.calc-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 24px; }
+.calc-header-actions { display: flex; gap: 8px; }
+table.plain td.nowrap { white-space: nowrap; } .account-foot .btn-ghost:first-child { padding-left: 0; }
