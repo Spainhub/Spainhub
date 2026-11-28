@@ -1,12 +1,12 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { CalcDef, CalcFieldInfo } from "../../api/types";
-import { me, mockFetch, ORG, report } from "../../test/fixtures";
+import { display, me, mockFetch, ORG } from "../../test/fixtures";
 import { renderApp } from "../../test/render";
 
 const A = "/api/v1/admin/calculations";
-const def = (over: Partial<CalcDef> = {}): CalcDef => ({ id: "d1", report: "wildberries", code: "sales", name: "Продажи", expression: "[quantity]", output_type: "number", position: 10, is_active: true, version: 1, updated_at: "2026-07-01T00:00:00Z", ...over });
+const def = (over: Partial<CalcDef> = {}): CalcDef => ({ id: "d1", report: "wildberries", code: "sales", name: "Продажи", expression: "[quantity]", position: 10, is_active: true, version: 1, updated_at: "2026-07-01T00:00:00Z", ...display(), ...over });
 const FIELDS: CalcFieldInfo[] = [
   { key: "retailPriceWithDisc", label: "retailPriceWithDisc", type: "number", in_data: true, sample: "100" },
   { key: "quantity", label: "quantity", type: "number", in_data: true, sample: "2" },
@@ -62,7 +62,7 @@ describe("вкладка «Расчёты»", () => {
     await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
     expect(await screen.findByText("Поле «Выручка» сохранено")).toBeInTheDocument();
     const post = calls.find((c) => c.method === "POST" && c.url.pathname.endsWith("/definitions"))!;
-    expect(JSON.parse(String(post.init?.body))).toEqual({ code: "revenue", name: "Выручка", expression: "[retailPriceWithDisc] * [quantity]", output_type: "number", is_active: true });
+    expect(JSON.parse(String(post.init?.body))).toMatchObject({ code: "revenue", name: "Выручка", expression: "[retailPriceWithDisc] * [quantity]", output_type: "number", is_active: true, row_style: "normal", level: 0, on_dashboard: false, in_chart: false });
   });
 
   it("ошибка формулы показывается с понятным текстом и блокирует сохранение", async () => {
@@ -99,40 +99,58 @@ describe("вкладка «Расчёты»", () => {
     renderApp("/admin");
     expect(screen.queryByRole("tab", { name: "Расчёты" })).toBeNull();
   });
-});
 
-describe("значения расчётов в отчётах", () => {
-  const CALC = { periods: ["2026-07"], fields: [
-    { code: "revenue", name: "Выручка (формула)", output_type: "currency", error: null, values: { "2026-07": "1234.50", total: "1234.50" } },
-    { code: "ratio", name: "Доля возвратов", output_type: "percent", error: null, values: { "2026-07": null, total: null } },
-    { code: "broken", name: "Сломано", output_type: "number", error: "Поля «ghost» нет в данных этого отчёта.", values: {} },
-  ] };
-
-  it("P&L показывает расчётные показатели выбранного маркетплейса; нет данных и ошибки видны явно", async () => {
+  it("параметры отображения уходят на сервер; заголовок раздела — без формулы; предпросмотр формата", async () => {
     const { calls } = mockFetch({
-      "GET /api/v1/auth/me": me(),
-      [`GET /api/v1/orgs/${ORG}/seller-accounts`]: [{ id: "a1", marketplace: "wildberries", name: "М", token_hint: "abcd", status: "active", last_validated_at: null, last_sync_at: null, created_at: "2026-07-01T00:00:00Z" }],
-      [`GET /api/v1/orgs/${ORG}/reports/pnl`]: report(),
-      [`GET /api/v1/orgs/${ORG}/reports/calculations`]: CALC,
+      ...routes(),
+      [`POST ${A}/wildberries/validate`]: { ok: true, mode: "row", mode_hint: "Построчно", fields: [], calcs: [] },
+      [`POST ${A}/wildberries/definitions`]: def({ code: "x" }),
     });
-    renderApp("/pnl");
-    const t = await screen.findByRole("table", { name: "Расчётные показатели" });
-    expect(within(t).getByText("Выручка (формула)")).toBeInTheDocument();
-    expect(within(t).getAllByText(/1 234,50/).length).toBeGreaterThan(0);
-    expect(within(t).getAllByText("нет данных").length).toBeGreaterThan(0);
-    expect(within(t).getByText(/Формула не вычислена/)).toBeInTheDocument();
-    expect(calls.find((c) => c.url.pathname.endsWith("/reports/calculations"))!.url.searchParams.get("marketplace")).toBe("wildberries");
+    await openTab();
+    await userEvent.click(await screen.findByRole("button", { name: "+ Новое поле" }));
+    await userEvent.type(screen.getByLabelText("Название"), "Выручка");
+    await userEvent.type(screen.getByLabelText(/^Код/), "revenue");
+    await userEvent.type(screen.getByLabelText("Формула"), "[[quantity]");           // «[[» — буквальная «[» для userEvent
+    await userEvent.selectOptions(screen.getByLabelText("Вид строки"), "subtotal");
+    await userEvent.selectOptions(screen.getByLabelText("Отступ"), "2");
+    await userEvent.selectOptions(screen.getByLabelText("Знаков после запятой"), "0");
+    await userEvent.type(screen.getByLabelText(/^Единица/), "шт.");
+    await userEvent.selectOptions(screen.getByLabelText("Отрицательные"), "parens");
+    await userEvent.type(screen.getByLabelText("Подсказка при наведении"), "Всего продано");
+    fireEvent.change(screen.getByLabelText("Цвет в диаграммах"), { target: { value: "#112233" } });
+    await userEvent.click(screen.getByLabelText("Ключевой показатель на дашборде"));
+    await userEvent.click(screen.getByLabelText("Сегмент диаграммы «по магазинам»"));
+    await userEvent.click(screen.getByLabelText("Колонка «Итого»"));
+    expect(screen.getByText(/Так будет выглядеть/)).toHaveTextContent("(1 235 шт.)");                      // −1234,5 → скобки, 0 знаков, единица
+    await waitFor(() => expect(screen.getByRole("button", { name: "Сохранить" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await screen.findByText("Поле «Выручка» сохранено");
+    const body = JSON.parse(String(calls.find((c) => c.method === "POST" && c.url.pathname.endsWith("/definitions"))!.init?.body));
+    expect(body).toMatchObject({ row_style: "subtotal", level: 2, decimals: 0, unit: "шт.", negative_style: "parens", description: "Всего продано", color: "#112233", on_dashboard: true, in_chart: true, show_total: false });
+
+    await userEvent.click(screen.getByRole("button", { name: "+ Новое поле" }));
+    await userEvent.selectOptions(await screen.findByLabelText("Вид строки"), "header");
+    expect(screen.queryByLabelText("Формула")).toBeNull();                                                      // у заголовка формулы нет
+    expect(screen.queryByLabelText("Ключевой показатель на дашборде")).toBeNull();
+    await userEvent.type(screen.getByLabelText("Название"), "Раздел");
+    await userEvent.type(screen.getByLabelText(/^Код/), "sec");
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST" && c.url.pathname.endsWith("/definitions")).length).toBe(2));
+    expect(JSON.parse(String(calls.filter((c) => c.method === "POST" && c.url.pathname.endsWith("/definitions"))[1].init?.body))).toMatchObject({ row_style: "header", expression: "" });
   });
 
-  it("если расчётов нет — блок не показывается", async () => {
-    mockFetch({
-      "GET /api/v1/auth/me": me(),
-      [`GET /api/v1/orgs/${ORG}/seller-accounts`]: [{ id: "a1", marketplace: "wildberries", name: "М", token_hint: "abcd", status: "active", last_validated_at: null, last_sync_at: null, created_at: "2026-07-01T00:00:00Z" }],
-      [`GET /api/v1/orgs/${ORG}/reports/pnl`]: report(),
-      [`GET /api/v1/orgs/${ORG}/reports/calculations`]: { periods: [], fields: [] },
-    });
-    renderApp("/pnl");
-    await screen.findByRole("region", { name: "Таблица P&L" });
-    expect(screen.queryByRole("table", { name: "Расчётные показатели" })).toBeNull();
+  it("порядок строк меняется стрелками, строку можно скопировать; расширенные функции доступны в панели", async () => {
+    const a = def({ id: "1", code: "a", name: "Первая", position: 10 }), b = def({ id: "2", code: "b", name: "Вторая", position: 20, on_dashboard: true });
+    const { calls } = mockFetch({ ...routes([a, b]), [`PUT ${A}/wildberries/order`]: undefined });
+    await openTab();
+    await userEvent.click(await screen.findByRole("button", { name: "Ниже: Первая" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PUT" && c.url.pathname.endsWith("/order"))).toBe(true));
+    expect(JSON.parse(String(calls.find((c) => c.method === "PUT")!.init?.body))).toEqual({ codes: ["b", "a"] });
+    expect(screen.getByText("дашборд")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Копировать: Вторая" }));
+    expect(await screen.findByLabelText("Название")).toHaveValue("Вторая (копия)");
+    expect(screen.getByLabelText(/^Код/)).toHaveValue("b_copy");
+    expect(screen.getByLabelText(/^Код/)).toBeEnabled();
+    for (const f of ["IF", "ABS", "ROUND", "MIN", "MAX", "COUNTIFS", "SUMIFS"]) expect(screen.getByRole("button", { name: f })).toBeInTheDocument();
   });
 });

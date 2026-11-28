@@ -70,3 +70,13 @@ export function periodLabel(key: string): string {
   }
   return formatDate(key).slice(0, 5);
 }
+
+/** Сокращённая подпись суммы над столбцом: 25 606 → «25,6 тыс.», 1 200 000 → «1,2 млн». */
+export function compact(v: number): string {
+  const a = Math.abs(v);
+  const sign = v < 0 ? MINUS : "";
+  const f = (x: number) => x.toLocaleString("ru-RU", { maximumFractionDigits: 1 });
+  if (a >= 1_000_000) return `${sign}${f(a / 1_000_000)} млн`;
+  if (a >= 10_000) return `${sign}${f(a / 1_000)} тыс.`;
+  return `${sign}${Math.round(a).toLocaleString("ru-RU")}`;
+}

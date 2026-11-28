@@ -1,10 +1,10 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { jsonError, me, mockFetch, ORG, overview, report } from "./test/fixtures";
+import { dashboard, jsonError, me, mockFetch, ORG } from "./test/fixtures";
 import { renderApp } from "./test/render";
 
-const dash = { [`GET /api/v1/orgs/${ORG}/reports/overview`]: overview() };
+const dash = { [`GET /api/v1/orgs/${ORG}/reports/dashboard`]: dashboard(), [`GET /api/v1/orgs/${ORG}/seller-accounts`]: [] };
 
 describe("вход и защита маршрутов", () => {
   it("неавторизованного отправляет на вход, защищённые данные не запрашиваются", async () => {
@@ -19,13 +19,12 @@ describe("вход и защита маршрутов", () => {
       "GET /api/v1/auth/me": () => jsonError(401, "Требуется вход"),
       "POST /api/v1/auth/login": me(),
       [`GET /api/v1/orgs/${ORG}/seller-accounts`]: [],
-      [`GET /api/v1/orgs/${ORG}/reports/pnl`]: report(),
     });
     renderApp("/pnl");
     await userEvent.type(await screen.findByLabelText("Email"), "owner@example.com");
     await userEvent.type(screen.getByLabelText("Пароль"), "correct-horse-battery");
     await userEvent.click(screen.getByRole("button", { name: "Войти" }));
-    expect(await screen.findByRole("heading", { name: "P&L отчёт" })).toBeInTheDocument();
+    expect(await screen.findByRole("tablist", { name: "Маркетплейс" })).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "Основная навигация" });
     for (const t of ["Дашборд", "P&L отчёт", "Подключения", "Расходы и корректировки", "Настройки"]) expect(nav).toHaveTextContent(t);
     expect(nav).not.toHaveTextContent("Администрирование");

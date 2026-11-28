@@ -10,26 +10,46 @@ from app.api.deps import OrgContext, client_ip, org_context, require_platform_ad
 from app.calc import catalog as cat
 from app.db.session import get_session
 from app.services import calculations as svc
+from app.services import dashboard as dash
 from app.services.auth import AuthContext
 
 admin_router = APIRouter(prefix="/admin/calculations", tags=["calculations"])
 org_router = APIRouter(prefix="/orgs/{org_id}", tags=["calculations"])
 
 
-class DefIn(BaseModel):
+class DisplayIn(BaseModel):
+    """Как строка выглядит в таблице и на дашборде; на расчёт не влияет."""
+    row_style: str = "normal"                  # normal | subtotal | header | memo
+    level: int = 0
+    decimals: int | None = None
+    unit: str | None = Field(default=None, max_length=16)
+    negative_style: str = "red"                # red | parens | plain
+    show_total: bool = True
+    description: str | None = Field(default=None, max_length=500)
+    color: str | None = None
+    on_dashboard: bool = False
+    in_chart: bool = False
+
+
+class DefIn(DisplayIn):
     code: str = Field(max_length=64)
     name: str = Field(min_length=1, max_length=200)
-    expression: str = Field(min_length=1, max_length=2000)
+    expression: str = Field(default="", max_length=2000)       # у заголовка раздела формулы нет
     output_type: str = "number"
     is_active: bool = True
 
 
 class DefUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    expression: str = Field(min_length=1, max_length=2000)
+    expression: str = Field(default="", max_length=2000)
     output_type: str = "number"
     is_active: bool = True
     position: int | None = None
+    display: DisplayIn | None = None
+
+
+class ReorderIn(BaseModel):
+    codes: list[str] = Field(max_length=200)
 
 
 class DefOut(BaseModel):
@@ -44,6 +64,16 @@ class DefOut(BaseModel):
     is_active: bool
     version: int
     updated_at: datetime
+    row_style: str
+    level: int
+    decimals: int | None
+    unit: str | None
+    negative_style: str
+    show_total: bool
+    description: str | None
+    color: str | None
+    on_dashboard: bool
+    in_chart: bool
 
 
 class VersionOut(BaseModel):
@@ -54,6 +84,7 @@ class VersionOut(BaseModel):
     expression: str
     output_type: str
     is_active: bool
+    display: dict | None = None
     changed_by: uuid.UUID | None
     changed_at: datetime
 
@@ -105,18 +136,26 @@ async def validate(report: str, body: ValidateIn, _: AuthContext = Depends(requi
 @admin_router.post("/{report}/definitions", response_model=DefOut, status_code=status.HTTP_201_CREATED)
 async def create(report: str, body: DefIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
     return await svc.create(db, report=report, code=body.code, name=body.name, expression=body.expression, output_type=body.output_type,
-                            is_active=body.is_active, user_id=ctx.user.id, ip=client_ip(request))
+                            is_active=body.is_active, user_id=ctx.user.id, ip=client_ip(request),
+                            display=body.model_dump(include=set(DisplayIn.model_fields)))
 
 
 @admin_router.put("/{report}/definitions/{code}", response_model=DefOut)
 async def update(report: str, code: str, body: DefUpdate, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
     return await svc.update(db, report=report, code=code, name=body.name, expression=body.expression, output_type=body.output_type,
-                            is_active=body.is_active, position=body.position, user_id=ctx.user.id, ip=client_ip(request))
+                            is_active=body.is_active, position=body.position, user_id=ctx.user.id, ip=client_ip(request),
+                            display=body.display.model_dump() if body.display else None)
 
 
 @admin_router.delete("/{report}/definitions/{code}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete(report: str, code: str, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
     await svc.delete(db, report=report, code=code, user_id=ctx.user.id, ip=client_ip(request))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@admin_router.put("/{report}/order", status_code=status.HTTP_204_NO_CONTENT)
+async def reorder(report: str, body: ReorderIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    await svc.reorder(db, report=report, codes=body.codes, user_id=ctx.user.id, ip=client_ip(request))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -136,3 +175,14 @@ async def calculated_values(
         raise HTTPException(422, "date_to раньше date_from")
     svc.check_report(marketplace)
     return await svc.evaluate(db, org_id=oc.org_id, report=marketplace, d1=date_from, d2=date_to, granularity=granularity, account_id=account_id)
+
+
+@org_router.get("/reports/dashboard")
+async def dashboard(
+    date_from: date, date_to: date, granularity: str = Query("month", pattern="^(total|month|day)$"),
+    oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session),
+):
+    """Дашборд: ключевые показатели, значения по магазинам и динамика — только по формулам администратора."""
+    if date_to < date_from:
+        raise HTTPException(422, "date_to раньше date_from")
+    return await dash.build_dashboard(db, org_id=oc.org_id, d1=date_from, d2=date_to, granularity=granularity)

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from app.calc.expr import (
-    Bin, Call, Calc, CalcError, FieldInfo, Field, Neg, Num, Str, analyze, parse_criterion, NUMERIC,
+    Bin, Call, Calc, CalcError, Cmp, FieldInfo, Field, Neg, Num, Str, SCALAR_FUNCS, analyze, parse_criterion, NUMERIC,
 )
 
 MAX_CALC_DEPTH = 10
@@ -41,6 +41,22 @@ def _num(ctx: Ctx, key: str) -> str:
     return f"(CASE WHEN {t} ~ {_NUM_RE} THEN CAST(replace({t}, ',', '.') AS numeric) END)"
 
 
+_SQL_CMP = {"=": "=", "<>": "<>", ">": ">", "<": "<", ">=": ">=", "<=": "<="}
+
+
+def scalar_sql(ctx: Ctx, node: Call, rec) -> str:
+    """ABS / ROUND / MIN / MAX / IF поверх построчного (row_sql) или итогового (agg_sql) обхода аргументов."""
+    n, a = node.name, node.args
+    if n == "ABS":
+        return f"abs({rec(a[0])})"
+    if n == "ROUND":
+        return f"round({rec(a[0])}, CAST({ctx.p(int(a[1].value))} AS integer))"
+    if n in ("MIN", "MAX"):
+        return f"{'LEAST' if n == 'MIN' else 'GREATEST'}({', '.join(rec(x) for x in a)})"
+    c = a[0]
+    return f"(CASE WHEN ({rec(c.l)} {_SQL_CMP[c.op]} {rec(c.r)}) THEN {rec(a[1])} ELSE {rec(a[2])} END)"
+
+
 def row_sql(ctx: Ctx, node) -> str:
     if isinstance(node, Num):
         return f"CAST({ctx.p(node.value)} AS numeric)"
@@ -51,6 +67,8 @@ def row_sql(ctx: Ctx, node) -> str:
     if isinstance(node, Bin):
         a, b = row_sql(ctx, node.l), row_sql(ctx, node.r)
         return f"({a} / NULLIF({b}, 0))" if node.op == "/" else f"({a} {node.op} {b})"
+    if isinstance(node, Call) and node.name in SCALAR_FUNCS:
+        return scalar_sql(ctx, node, lambda x: row_sql(ctx, x))
     raise CalcError("Недопустимое построчное выражение")
 
 
@@ -86,6 +104,13 @@ def agg_sql(ctx: Ctx, node, depth: int = 0) -> str:
             raise CalcError(f"Расчётного поля {{{node.code}}} нет или оно отключено")
         ast, mode = ctx.defs[node.code]
         return top_sql(ctx, ast, mode, depth + 1)
+    if isinstance(node, Call) and node.name in SCALAR_FUNCS:
+        return scalar_sql(ctx, node, lambda x: agg_sql(ctx, x, depth))
+    if isinstance(node, Call) and node.name.startswith("COUNT"):
+        if node.name == "COUNT":
+            return f"CAST(COUNT({_text(ctx, node.args[0].name) if node.args else '*'}) AS numeric)"
+        conds = [_criterion_sql(ctx, f.name, c.value) for f, c in zip(node.args[0::2], node.args[1::2])]
+        return f"CAST(COUNT(*) FILTER (WHERE {' AND '.join(conds)}) AS numeric)"
     if isinstance(node, Call):
         target = row_sql(ctx, node.args[0])
         conds = [_criterion_sql(ctx, f.name, c.value) for f, c in zip(node.args[1::2], node.args[2::2])]
