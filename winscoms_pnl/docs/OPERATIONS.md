@@ -26,6 +26,15 @@ docker compose ps                                       # все сервисы 
 curl -s http://127.0.0.1:8091/api/v1/health/ready      # {"status":"ok","database":"up"}
 ```
 
+## Автоматический деплой из GitHub
+Любое изменение в ветке `winscoms/main` (пуш или слияние PR) запускает workflow **Deploy to VPS** (`.github/workflows/deploy.yml`): он заходит на сервер по SSH,
+обновляет код (`git reset --hard origin/winscoms/main`) и запускает `deploy/scripts/deploy.sh` (бэкап БД → миграции → пересборка → перезапуск → проверка → откат при сбое).
+Результат виден во вкладке **Actions** репозитория; при неудаче шаг красный, предыдущая версия продолжает работать. Запустить вручную: Actions → Deploy to VPS → Run workflow.
+
+Что должно быть настроено один раз (Settings → Secrets and variables → Actions, окружение `production`): `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`.
+На сервере `/root/projects/winscoms_pnl` — git-репозиторий с доступом на чтение, `.env` лежит в `winscoms_pnl/` (в git его нет).
+Сервис `winscoms-autodeploy` (слежение за файлами) можно оставить: параллельный запуск блокируется. Если не нужен — `sudo systemctl disable --now winscoms-autodeploy`.
+
 ## Как доставить новую версию на сервер
 Сервер берёт код из ветки `winscoms/main` (GitHub Actions делает `git reset --hard origin/winscoms/main`, затем автодеплой пересобирает приложение).
 Изменения из ветки `claude/charming-volta-xbewiy` попадут на сервер после слияния в `winscoms/main`. Вручную:
