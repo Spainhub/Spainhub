@@ -28,11 +28,16 @@ class ManualEntryIn(BaseModel):
     currency: Currency = "RUB"
     description: str | None = Field(default=None, max_length=1000)
     seller_account_id: uuid.UUID | None = None
+    granularity: Literal["day", "month"] = "day"      # расход за дату или за месяц (тогда дата = 1-е число месяца)
+    vat_included: bool | None = None                  # сумма введена с НДС (True) или без (False); применяется при ОСНО
 
 
 class ManualEntryOut(ManualEntryIn):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    vat_rate: Decimal | None = None
+    amount_net: Decimal | None = None
+    amount_vat: Decimal | None = None
     marketplace: str | None
     created_by: uuid.UUID | None
     created_at: datetime

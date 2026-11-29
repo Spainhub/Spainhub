@@ -191,7 +191,7 @@ async def test_account_api_for_ozon_requires_client_id_and_hides_secrets(world, 
 async def test_ozon_sync_window_is_three_full_months_to_yesterday(world):
     c, h = world["adm"]
     acc = (await c.post(u(world, "/seller-accounts"), headers=h, json={"marketplace": "ozon", "name": "OZ", "token": "k" * 30, "client_id": "1"})).json()
-    job = (await c.post(u(world, f"/seller-accounts/{acc['id']}/sync"), headers=h, json={"months": 3})).json()
+    job = (await c.get(u(world, f"/seller-accounts/{acc['id']}/sync-jobs"))).json()[0]           # создано автоимпортом при добавлении ключа
     d1, d2 = date.fromisoformat(job["period_from"]), date.fromisoformat(job["period_to"])
     today = datetime.now(timezone(timedelta(hours=3))).date()
     assert d1.day == 1 and d2 == today - timedelta(days=1)                                  # months игнорируется, сегодня не берём
@@ -351,7 +351,7 @@ async def test_daily_scheduler_creates_one_job_per_account_per_day(maker, world)
     oz, oz_job = await add_account(maker, org, "ozon", period=(J1, J3), client_id="1")
     async with maker() as db:                                  # заканчиваем стартовые задания
         await set_rls_context(db, platform_admin=True)
-        await db.execute(text("UPDATE sync_jobs SET status='succeeded' WHERE id = ANY(:ids)"), {"ids": [wb_job, oz_job]})
+        await db.execute(text("UPDATE sync_jobs SET status='succeeded', kind='initial' WHERE id = ANY(:ids)"), {"ids": [wb_job, oz_job]})
         await db.commit()
     msk = timezone(timedelta(hours=3))
     early = datetime(2026, 10, 20, 3, 0, tzinfo=msk)           # раньше 06:00 МСК

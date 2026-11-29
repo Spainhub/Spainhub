@@ -44,7 +44,7 @@ async def seed(maker, org, marketplace, rows, day=date(2026, 7, 5), name="s"):
         await db.flush()
         for i, p in enumerate(rows):
             r = RawRecord(organization_id=org, seller_account_id=acc.id, source_endpoint="wb:sales-reports/detailed" if marketplace == "wildberries" else "ozon:realization/by-day",
-                          source_id=int(uuid.uuid4().int % 10**12), payload=p)
+                          source_id=int(uuid.uuid4().int % 10**12), payload={k: v for k, v in p.items() if k != "_d"})
             db.add(r)
             await db.flush()
             db.add(FinancialTransaction(organization_id=org, seller_account_id=acc.id, raw_record_id=r.id, marketplace=marketplace, source_id=r.source_id,
@@ -310,3 +310,99 @@ async def test_dashboard_is_built_only_from_formulas(world, maker):
     assert sorted(v["revenue"] for s, v in by.items() if s[0] == "wildberries") == ["10.00", "250.00"]
     assert [v["revenue"] for s, v in by.items() if s[0] == "ozon"] == ["900.00"]
     assert all("comm" in v for s, v in by.items() if s[0] == "wildberries")                # сегмент задан у WB; у Ozon такого поля нет
+
+
+# ------------------------------- v3: фильтры, недели/кварталы, диаграммы, магазин -------------------------------
+def PS(price, qty, nm, subject="Обувь", doc="Продажа", d=None):
+    return {"retailPriceWithDisc": price, "quantity": qty, "docTypeName": doc, "forPay": "0", "nmId": nm, "subjectName": subject, **({"_d": d} if d else {})}
+
+
+async def test_filters_restrict_rows_inherit_into_references_and_are_validated(world, maker):
+    org = world["a"]["id"]
+    await seed(maker, org, "wildberries", [PS(100, 2, 111, "Обувь"), PS(50, 1, 222, "Одежда"), PS(10, 3, 111, "Обувь"), PS(40, 1, 333, "Одежда", doc="Возврат")])
+    ac, ah, _ = world["admin"]
+    rev = "[retailPriceWithDisc] * [quantity]"
+    assert (await define2(world, "all", rev)).status_code == 201
+    assert (await define2(world, "shoes", rev, filters=[{"field": "subjectName", "op": "=", "value": "Обувь"}])).status_code == 201
+    assert (await define2(world, "sku", rev, filters=[{"field": "nmId", "op": "in", "value": "111; 222"}])).status_code == 201
+    assert (await define2(world, "big", rev, filters=[{"field": "retailPriceWithDisc", "op": ">=", "value": "50"}, {"field": "docTypeName", "op": "<>", "value": "Возврат"}])).status_code == 201
+    assert (await define2(world, "shoe_share", "{shoes} / {all} * 100", output_type="percent")).status_code == 201
+    assert (await define2(world, "shoes_sales", 'SUMIF([retailPriceWithDisc] * [quantity], [docTypeName], "Продажа")', filters=[{"field": "subjectName", "op": "=", "value": "Обувь"}])).status_code == 201
+    assert (await define2(world, "inherit", "{all} + 0", filters=[{"field": "subjectName", "op": "=", "value": "Одежда"}])).status_code == 201
+    f, _ = await values(world, world["a"])
+    t = lambda c: f[c]["values"]["total"]
+    assert t("all") == "320.00" and t("shoes") == "230.00"                    # 100*2 + 10*3 против всех строк: 200+50+30+40
+    assert t("sku") == "280.00"                                               # nmId из списка (111, 222): 230 + 50
+    assert t("big") == "250.00"                                               # цена ≥ 50 и не «Возврат»: 200 + 50
+    assert t("shoe_share") == "71.88"                                         # {shoes}/{all}: каждая ссылка со своим фильтром
+    assert t("shoes_sales") == "230.00"
+    assert t("inherit") == "90.00"                                            # фильтр внешнего поля действует и во вложенном {all}: 50 + 40
+    # проверка: неизвестное поле, оператор, пустое значение, нечисловое сравнение
+    for bad in ({"field": "ghost", "op": "=", "value": "x"}, {"field": "nmId", "op": "like", "value": "x"}, {"field": "nmId", "op": "=", "value": ""},
+                {"field": "subjectName", "op": ">", "value": "1"}, {"field": "nmId", "op": ">", "value": "abc"}):
+        r = await define2(world, "bad", rev, filters=[bad])
+        assert r.status_code == 422 and "Фильтр 1" in r.text, bad
+    v = (await ac.post(f"{A}/wildberries/validate", headers=ah, json={"expression": rev, "filters": [{"field": "ghost", "op": "=", "value": "x"}]})).json()
+    assert v["ok"] is False and "Фильтр 1" in v["error"]["message"]
+    # фильтры хранятся и попадают в журнал версий
+    d = {x["code"]: x for x in (await ac.get(f"{A}/wildberries/definitions")).json()}
+    assert d["shoes"]["filters"] == [{"field": "subjectName", "op": "=", "value": "Обувь"}]
+    up = await ac.put(f"{A}/wildberries/definitions/shoes", headers=ah, json={"name": "shoes", "expression": rev, "filters": []})
+    assert up.status_code == 200 and up.json()["filters"] == []
+    hist = (await ac.get(f"{A}/wildberries/definitions/shoes/versions")).json()
+    assert hist[1]["display"]["filters"] and hist[0]["display"]["filters"] == []
+    # подсказки значений для фильтров
+    sv = (await ac.get(f"{A}/wildberries/values", params={"field": "subjectName"})).json()
+    assert sv[0] == "Обувь" and set(sv) == {"Обувь", "Одежда"}
+    assert (await ac.get(f"{A}/wildberries/values", params={"field": "subjectName", "q": "одеж"})).json() == ["Одежда"]
+    assert (await ac.get(f"{A}/wildberries/values", params={"field": "nope"})).status_code == 404
+
+
+async def test_week_and_quarter_granularity(world, maker):
+    org = world["a"]["id"]
+    for day in (date(2026, 7, 6), date(2026, 7, 8), date(2026, 7, 14), date(2026, 10, 2)):
+        await seed(maker, org, "wildberries", [{**P(100, 1), "_d": day}])
+    await define(world, "rev", "[retailPriceWithDisc] * [quantity]")
+    c, _ = world["ua"]
+    url = f"/api/v1/orgs/{org}/reports/calculations"
+    base = {"marketplace": "wildberries", "date_from": "2026-07-01", "date_to": "2026-10-31"}
+    w = (await c.get(url, params={**base, "granularity": "week"})).json()
+    assert w["periods"][0] == "2026-W27" and "2026-W28" in w["periods"] and "2026-W41" in w["periods"]
+    vals = w["fields"][0]["values"]
+    assert vals["2026-W28"] == "200.00" and vals["2026-W29"] == "100.00" and vals["2026-W27"] is None and vals["total"] == "400.00"   # 6 и 8 июля — одна неделя
+    q = (await c.get(url, params={**base, "granularity": "quarter"})).json()
+    assert q["periods"] == ["2026-Q3", "2026-Q4"] and q["fields"][0]["values"]["2026-Q3"] == "300.00" and q["fields"][0]["values"]["2026-Q4"] == "100.00"
+    assert (await c.get(url, params={**base, "granularity": "decade"})).status_code == 422
+
+
+async def test_dashboard_store_filter_combo_and_pie(world, maker):
+    org = world["a"]["id"]
+    c, h = world["ua"]
+    q = {"date_from": "2026-07-01", "date_to": "2026-07-31", "granularity": "month"}
+    url = f"/api/v1/orgs/{org}/reports/dashboard"
+    s1 = await seed(maker, org, "wildberries", [P(100, 2, pay="150"), P(50, 1, pay="40")], name="WB-1")
+    s2 = await seed(maker, org, "wildberries", [P(10, 1, pay="5")], name="WB-2")
+    await define2(world, "revenue", "[retailPriceWithDisc] * [quantity]", name="Выручка", on_dashboard=True, in_chart=True, in_combo=True, in_pie=True, color="#336699")
+    await define2(world, "payout", "SUM([forPay])", name="К выплате", in_combo=True, in_pie=True)
+    await define2(world, "margin", "SUM([forPay]) / ([retailPriceWithDisc] * [quantity]) * 100", name="Маржа", output_type="percent", in_combo=True)
+    await define2(world, "neg", "0 - SUM([forPay])", name="Минус", in_pie=True)
+    d = (await c.get(url, params=q)).json()
+    assert d["account_id"] is None and len(d["stores"]) == 2                                   # по умолчанию — все магазины
+    assert {x["code"]: x["total"] for x in d["kpis"]} == {"revenue": "260.00"}
+    combo = {f["code"]: f for f in d["combo"]["fields"]}
+    assert set(combo) == {"revenue", "payout", "margin"} and combo["revenue"]["series"]["2026-07"] == "260.00"
+    assert combo["margin"]["series"]["2026-07"] is not None                                      # процент — один маркетплейс, ряд есть
+    assert {s["code"]: s["value"] for s in d["pie"]["slices"]} == {"revenue": "260.00", "payout": "195.00"}   # отрицательное в круговую не попадает
+    # один магазин
+    d1 = (await c.get(url, params={**q, "account_id": str(s2)})).json()
+    assert d1["account_id"] == str(s2) and [s["name"] for s in d1["stores"]] == ["WB-2"]
+    assert d1["kpis"][0]["total"] == "10.00" and {s["code"]: s["value"] for s in d1["pie"]["slices"]} == {"revenue": "10.00", "payout": "5.00"}
+    assert (await c.get(url, params={**q, "account_id": str(uuid.uuid4())})).status_code == 404
+    # другая организация не видит чужой магазин
+    other = await seed(maker, world["b"]["id"], "wildberries", [P(1, 1)])
+    assert (await c.get(url, params={**q, "account_id": str(other)})).status_code == 404
+    # диаграммы без значений не отдаются
+    d0 = (await c.get(url, params={"date_from": "2026-01-01", "date_to": "2026-01-31", "granularity": "month"})).json()
+    assert d0["combo"] is None and d0["pie"] is None
+    dt = (await c.get(url, params={**q, "granularity": "total"})).json()
+    assert dt["combo"] is None                                                                   # при «Итого» динамики нет — комбо не строится

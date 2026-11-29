@@ -11,7 +11,7 @@ export const me = (role: "admin" | "member" | "viewer" = "admin", platform = fal
 
 export const display = (over: Partial<CalcDisplay> = {}): CalcDisplay => ({
   output_type: "number", row_style: "normal", level: 0, decimals: null, unit: null, negative_style: "red", show_total: true,
-  description: null, color: null, on_dashboard: false, in_chart: false, ...over,
+  description: null, color: null, on_dashboard: false, in_chart: false, in_combo: false, in_pie: false, ...over,
 });
 
 export const row = (code: string, name: string, values: Record<string, string | null>, over: Partial<CalcDisplay> & { error?: string | null } = {}): CalcRow => {
@@ -28,7 +28,7 @@ export const kpi = (over: Partial<DashKpi> & { code: string; name: string }): Da
 
 export const dashboard = (over: Partial<Dashboard> = {}): Dashboard => ({
   date_from: "2026-07-01", date_to: "2026-07-31", previous_from: "2026-05-31", previous_to: "2026-06-30", granularity: "month", periods: ["2026-06", "2026-07"],
-  has_formulas: true, has_data: true,
+  has_formulas: true, has_data: true, combo: null, pie: null,
   kpis: [
     kpi({ code: "revenue", name: "Выручка", total: "123600.00", previous: "100000.00", description: "Продажи без возвратов",
       by_marketplace: [{ marketplace: "wildberries", title: "Wildberries", value: "120000.00", previous: "95000.00" }, { marketplace: "ozon", title: "Ozon", value: "3600.00", previous: "5000.00" }],

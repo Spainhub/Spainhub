@@ -175,4 +175,19 @@ describe("подключения", () => {
     expect(await screen.findByText(/Ozon не принял Client-Id/)).toBeInTheDocument();
     expect(screen.queryByText("Магазин 1", { selector: "h2" })).toBeNull();
   });
+
+  it("инструкция по токену Wildberries и пояснение про автоимпорт при первом подключении", async () => {
+    mockFetch({ ...routes(), [`GET ${B}`]: [] });
+    renderApp("/connections");
+    expect(await screen.findByText("Как создать токен в Wildberries")).toBeInTheDocument();
+    const help = screen.getByText("Как создать токен в Wildberries").closest("div")!;
+    expect(help).toHaveTextContent("Настройки → Доступ к API (API-интеграции) → Создать токен");
+    expect(help).toHaveTextContent("«Для ручной интеграции»");
+    expect(help).toHaveTextContent("«Персональный токен»");
+    expect(help).toHaveTextContent("Статистика, Финансы, Аналитика, Цены и скидки, Поставки, Контент");
+    expect(help).toHaveTextContent("«Только чтение»");
+    expect(help).toHaveTextContent("без риска случайных изменений");
+    expect(screen.getByText("Дополнительно: отзывы и реклама")).toBeInTheDocument();
+    expect(screen.getByText(/данные за последние 3 месяца загрузятся автоматически, дальше обновление идёт каждый день/)).toBeInTheDocument();
+  });
 });

@@ -17,9 +17,13 @@ _NUM_RE = "'^ *-?[0-9]+([.,][0-9]+)?([eE][-+]?[0-9]+)? *$'"
 @dataclass
 class Ctx:
     catalog: dict[str, FieldInfo]
-    defs: dict[str, tuple[object, str]]            # код → (AST, режим) всех активных расчётных полей отчёта
+    defs: dict[str, tuple]                         # код → (AST, режим, фильтры) всех активных расчётных полей отчёта
     params: dict[str, object] = field(default_factory=dict)
     n: int = 0
+    stack: list[list[str]] = field(default_factory=list)     # условия отбора строк: свои фильтры поля + унаследованные от внешних
+
+    def conds(self, own: list[str] | None = None) -> list[str]:
+        return [c for layer in self.stack for c in layer] + (own or [])
 
     def p(self, value: object) -> str:
         name = f"c{self.n}"
@@ -87,11 +91,41 @@ def _criterion_sql(ctx: Ctx, key: str, text_: str) -> str:
     return f"({col} {op} {ctx.p(val)})"                      # даты: ISO-текст сравнивается по порядку
 
 
+FILTER_OPS = ("=", "<>", ">", "<", ">=", "<=", "in")
+
+
+def filter_criteria(f: dict) -> list[str]:
+    """Фильтр поля {field, op, value} → критерии в синтаксисе формул. «in» — список значений через «;» (любое из них)."""
+    if f["op"] == "in":
+        return ["=" + v.strip() for v in str(f["value"]).split(";") if v.strip()]
+    return [f"{f['op']}{f['value']}"]
+
+
+def filter_sql(ctx: Ctx, f: dict) -> str:
+    key = f["field"]
+    if key not in ctx.catalog:
+        raise CalcError(f"Фильтр: поля «{key}» нет в данных этого отчёта")
+    parts = [_criterion_sql(ctx, key, c) for c in filter_criteria(f)]
+    if not parts:
+        raise CalcError("Фильтр: укажите значение")
+    return parts[0] if len(parts) == 1 else "(" + " OR ".join(parts) + ")"
+
+
+def _sum(ctx: Ctx, expr: str, own: list[str] | None = None) -> str:
+    cs = ctx.conds(own)
+    return f"COALESCE(SUM({expr}){' FILTER (WHERE ' + ' AND '.join(cs) + ')' if cs else ''}, 0)"
+
+
+def _count(ctx: Ctx, arg: str, own: list[str] | None = None) -> str:
+    cs = ctx.conds(own)
+    return f"CAST(COUNT({arg}){' FILTER (WHERE ' + ' AND '.join(cs) + ')' if cs else ''} AS numeric)"
+
+
 def agg_sql(ctx: Ctx, node, depth: int = 0) -> str:
     if isinstance(node, Num):
         return f"CAST({ctx.p(node.value)} AS numeric)"
     if isinstance(node, Field):                                # голый столбец = сумма столбца
-        return f"COALESCE(SUM({_num(ctx, node.name)}), 0)"
+        return _sum(ctx, _num(ctx, node.name))
     if isinstance(node, Neg):
         return f"(-{agg_sql(ctx, node.x, depth)})"
     if isinstance(node, Bin):
@@ -102,25 +136,27 @@ def agg_sql(ctx: Ctx, node, depth: int = 0) -> str:
             raise CalcError(f"Слишком глубокая цепочка расчётных полей (максимум {MAX_CALC_DEPTH})")
         if node.code not in ctx.defs:
             raise CalcError(f"Расчётного поля {{{node.code}}} нет или оно отключено")
-        ast, mode = ctx.defs[node.code]
-        return top_sql(ctx, ast, mode, depth + 1)
+        ast, mode, flt = ctx.defs[node.code]
+        return top_sql(ctx, ast, mode, depth + 1, flt)
     if isinstance(node, Call) and node.name in SCALAR_FUNCS:
         return scalar_sql(ctx, node, lambda x: agg_sql(ctx, x, depth))
     if isinstance(node, Call) and node.name.startswith("COUNT"):
         if node.name == "COUNT":
-            return f"CAST(COUNT({_text(ctx, node.args[0].name) if node.args else '*'}) AS numeric)"
-        conds = [_criterion_sql(ctx, f.name, c.value) for f, c in zip(node.args[0::2], node.args[1::2])]
-        return f"CAST(COUNT(*) FILTER (WHERE {' AND '.join(conds)}) AS numeric)"
+            return _count(ctx, _text(ctx, node.args[0].name) if node.args else "*")
+        return _count(ctx, "*", [_criterion_sql(ctx, f.name, c.value) for f, c in zip(node.args[0::2], node.args[1::2])])
     if isinstance(node, Call):
-        target = row_sql(ctx, node.args[0])
-        conds = [_criterion_sql(ctx, f.name, c.value) for f, c in zip(node.args[1::2], node.args[2::2])]
-        flt = f" FILTER (WHERE {' AND '.join(conds)})" if conds else ""
-        return f"COALESCE(SUM({target}){flt}, 0)"
+        own = [_criterion_sql(ctx, f.name, c.value) for f, c in zip(node.args[1::2], node.args[2::2])]
+        return _sum(ctx, row_sql(ctx, node.args[0]), own)
     raise CalcError("Неподдерживаемая конструкция")
 
 
-def top_sql(ctx: Ctx, ast, mode: str, depth: int = 0) -> str:
-    return f"COALESCE(SUM({row_sql(ctx, ast)}), 0)" if mode == "row" else agg_sql(ctx, ast, depth)
+def top_sql(ctx: Ctx, ast, mode: str, depth: int = 0, filters: list | tuple = ()) -> str:
+    """Выражение поля. Его фильтры действуют на все агрегации внутри (и во вложенных {ссылках})."""
+    ctx.stack.append([filter_sql(ctx, f) for f in filters or ()])
+    try:
+        return _sum(ctx, row_sql(ctx, ast)) if mode == "row" else agg_sql(ctx, ast, depth)
+    finally:
+        ctx.stack.pop()
 
 
 def detect_cycle(code: str, ast_deps: dict[str, set[str]]) -> list[str] | None:
@@ -141,10 +177,11 @@ def detect_cycle(code: str, ast_deps: dict[str, set[str]]) -> list[str] | None:
     return dfs(code)
 
 
-def build_query(ctx: Ctx, items: list[tuple[str, object, str]], *, granularity: str, with_account: bool) -> str:
-    """SELECT bucket, v0, v1… — одна выборка на все поля отчёта. items: (код, AST, режим)."""
-    bucket = {"day": "to_char(ft.entry_date, 'YYYY-MM-DD')", "month": "to_char(ft.entry_date, 'YYYY-MM')", "total": "'total'"}[granularity]
-    cols = ", ".join(f"{top_sql(ctx, ast, mode)} AS v{i}" for i, (_, ast, mode) in enumerate(items))
+def build_query(ctx: Ctx, items: list[tuple], *, granularity: str, with_account: bool) -> str:
+    """SELECT bucket, v0, v1… — одна выборка на все поля отчёта. items: (код, AST, режим, фильтры)."""
+    bucket = {"day": "to_char(ft.entry_date, 'YYYY-MM-DD')", "week": "to_char(ft.entry_date, 'IYYY-\"W\"IW')",
+              "month": "to_char(ft.entry_date, 'YYYY-MM')", "quarter": "to_char(ft.entry_date, 'YYYY-\"Q\"Q')", "total": "'total'"}[granularity]
+    cols = ", ".join(f"{top_sql(ctx, ast, mode, 0, flt)} AS v{i}" for i, (_, ast, mode, flt) in enumerate(items))
     acc = " AND ft.seller_account_id = :acc" if with_account else ""
     return (f"SELECT {bucket} AS b, {cols} FROM raw_records r JOIN financial_transactions ft ON ft.raw_record_id = r.id "
             f"WHERE ft.organization_id = :org AND ft.marketplace = :mp AND ft.entry_date BETWEEN :d1 AND :d2{acc} GROUP BY 1 ORDER BY 1")

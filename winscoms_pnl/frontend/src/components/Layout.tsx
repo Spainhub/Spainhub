@@ -61,7 +61,7 @@ export default function Layout() {
       </nav>
       <PeriodProvider>
         <main className="content">
-          {(pathname === "/" || pathname === "/pnl") && <PeriodBar />}
+          {(pathname === "/" || pathname === "/pnl") && <PeriodBar stores={pathname === "/"} />}
           <Outlet />
         </main>
       </PeriodProvider>

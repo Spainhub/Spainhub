@@ -84,6 +84,19 @@ async def start_sync(db: AsyncSession, acc: SellerAccount, *, kind: str, months:
     return job
 
 
+async def ensure_initial(db: AsyncSession, acc: SellerAccount, *, user_id, ip, today: date | None = None) -> SyncJob | None:
+    """Автоимпорт: если по магазину ещё не было успешной первичной загрузки и сейчас ничего не загружается —
+    ставит в очередь загрузку за 3 месяца (WB) / 3 полных месяца + дни (Ozon). Дальше работает ежедневное обновление."""
+    if acc.status != "active" or acc.encrypted_token is None:
+        return None
+    done = (await db.execute(select(SyncJob.id).where(
+        SyncJob.seller_account_id == acc.id, SyncJob.kind == "initial", SyncJob.status.in_(("succeeded", "partial"))).limit(1))).first()
+    active = (await db.execute(select(SyncJob.id).where(SyncJob.seller_account_id == acc.id, SyncJob.status.in_(ACTIVE_JOB)).limit(1))).first()
+    if done or active:
+        return None
+    return await start_sync(db, acc, kind="initial", months=None, user_id=user_id, ip=ip, today=today)
+
+
 async def retry_job(db: AsyncSession, acc: SellerAccount, job: SyncJob, *, user_id, ip) -> SyncJob:
     if job.status not in ("failed", "partial"):
         raise HTTPException(status.HTTP_409_CONFLICT, "Повторить можно только неудавшееся задание")

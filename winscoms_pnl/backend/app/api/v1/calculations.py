@@ -27,8 +27,17 @@ class DisplayIn(BaseModel):
     show_total: bool = True
     description: str | None = Field(default=None, max_length=500)
     color: str | None = None
-    on_dashboard: bool = False
-    in_chart: bool = False
+    on_dashboard: bool = False                 # значение в виджете дашборда
+    in_chart: bool = False                     # сегмент диаграммы «по магазинам»
+    in_combo: bool = False                     # комбинированная диаграмма (столбцы + линия)
+    in_pie: bool = False                       # круговая диаграмма
+
+
+class FilterIn(BaseModel):
+    """Условие отбора строк данных для расчёта: поле, оператор (= <> > < >= <= in), значение («in» — список через «;»)."""
+    field: str = Field(max_length=80)
+    op: str = Field(default="=", max_length=4)
+    value: str = Field(max_length=500)
 
 
 class DefIn(DisplayIn):
@@ -37,6 +46,7 @@ class DefIn(DisplayIn):
     expression: str = Field(default="", max_length=2000)       # у заголовка раздела формулы нет
     output_type: str = "number"
     is_active: bool = True
+    filters: list[FilterIn] = Field(default_factory=list, max_length=10)
 
 
 class DefUpdate(BaseModel):
@@ -46,6 +56,7 @@ class DefUpdate(BaseModel):
     is_active: bool = True
     position: int | None = None
     display: DisplayIn | None = None
+    filters: list[FilterIn] | None = Field(default=None, max_length=10)
 
 
 class ReorderIn(BaseModel):
@@ -74,6 +85,9 @@ class DefOut(BaseModel):
     color: str | None
     on_dashboard: bool
     in_chart: bool
+    in_combo: bool
+    in_pie: bool
+    filters: list
 
 
 class VersionOut(BaseModel):
@@ -97,6 +111,7 @@ class ValidateIn(BaseModel):
     org_id: uuid.UUID | None = None
     date_from: date | None = None
     date_to: date | None = None
+    filters: list[FilterIn] = Field(default_factory=list, max_length=10)
 
 
 @admin_router.get("/reports")
@@ -120,14 +135,21 @@ async def definitions(report: str, _: AuthContext = Depends(require_platform_adm
     return await svc.list_defs(db, report)
 
 
+@admin_router.get("/{report}/values")
+async def values(report: str, field: str, q: str = "", _: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    """Подсказки значений поля для фильтров расчёта (например, артикулы или категории из загруженных данных)."""
+    return await svc.field_values(db, report, field, q)
+
+
 @admin_router.post("/{report}/validate")
 async def validate(report: str, body: ValidateIn, _: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
-    v = await svc.validate(db, report, body.expression, code=body.code)
+    flt = [f.model_dump() for f in body.filters]
+    v = await svc.validate(db, report, body.expression, code=body.code, filters=flt)
     if v["ok"] and body.org_id and body.date_from and body.date_to:
         if body.date_to < body.date_from:
             raise HTTPException(422, "date_to раньше date_from")
         r = await svc.evaluate(db, org_id=body.org_id, report=report, d1=body.date_from, d2=body.date_to, granularity="total",
-                               extra=(body.code or "_preview", body.expression, body.output_type))
+                               extra=(body.code or "_preview", body.expression, body.output_type), extra_filters=flt)
         f = next((x for x in r["fields"] if x["code"] == (body.code or "_preview")), None)
         v["preview"] = {"value": f["values"].get("total") if f else None, "error": f["error"] if f else None}
     return v
@@ -137,14 +159,15 @@ async def validate(report: str, body: ValidateIn, _: AuthContext = Depends(requi
 async def create(report: str, body: DefIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
     return await svc.create(db, report=report, code=body.code, name=body.name, expression=body.expression, output_type=body.output_type,
                             is_active=body.is_active, user_id=ctx.user.id, ip=client_ip(request),
-                            display=body.model_dump(include=set(DisplayIn.model_fields)))
+                            display=body.model_dump(include=set(DisplayIn.model_fields)), filters=[f.model_dump() for f in body.filters])
 
 
 @admin_router.put("/{report}/definitions/{code}", response_model=DefOut)
 async def update(report: str, code: str, body: DefUpdate, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
     return await svc.update(db, report=report, code=code, name=body.name, expression=body.expression, output_type=body.output_type,
                             is_active=body.is_active, position=body.position, user_id=ctx.user.id, ip=client_ip(request),
-                            display=body.display.model_dump() if body.display else None)
+                            display=body.display.model_dump() if body.display else None,
+                            filters=None if body.filters is None else [f.model_dump() for f in body.filters])
 
 
 @admin_router.delete("/{report}/definitions/{code}", status_code=status.HTTP_204_NO_CONTENT)
@@ -167,7 +190,7 @@ async def versions(report: str, code: str, _: AuthContext = Depends(require_plat
 
 @org_router.get("/reports/calculations")
 async def calculated_values(
-    marketplace: str, date_from: date, date_to: date, granularity: str = Query("month", pattern="^(total|month|day)$"),
+    marketplace: str, date_from: date, date_to: date, granularity: str = Query("month", pattern="^(total|day|week|month|quarter)$"),
     account_id: uuid.UUID | None = None, oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session),
 ):
     """Значения расчётных полей выбранного отчёта (маркетплейса) для организации — читается в P&L и на дашборде."""
@@ -179,10 +202,10 @@ async def calculated_values(
 
 @org_router.get("/reports/dashboard")
 async def dashboard(
-    date_from: date, date_to: date, granularity: str = Query("month", pattern="^(total|month|day)$"),
-    oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session),
+    date_from: date, date_to: date, granularity: str = Query("month", pattern="^(total|day|week|month|quarter)$"),
+    account_id: uuid.UUID | None = None, oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session),
 ):
     """Дашборд: ключевые показатели, значения по магазинам и динамика — только по формулам администратора."""
     if date_to < date_from:
         raise HTTPException(422, "date_to раньше date_from")
-    return await dash.build_dashboard(db, org_id=oc.org_id, d1=date_from, d2=date_to, granularity=granularity)
+    return await dash.build_dashboard(db, org_id=oc.org_id, d1=date_from, d2=date_to, granularity=granularity, account_id=account_id)

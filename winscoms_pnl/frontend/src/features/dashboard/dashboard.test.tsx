@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { dashboard, jsonError, kpi, me, mockFetch, ORG } from "../../test/fixtures";
@@ -98,8 +98,71 @@ describe("дашборд: ключевые показатели и диагра�
   });
 });
 
+const open_ = async () => userEvent.click(screen.getByRole("button", { name: /^Период:/ }));
+const day = (iso: string) => document.querySelector(`[data-date="${iso}"]`) as HTMLElement;
+
 describe("общий фильтр периода", () => {
-  it("один период для дашборда и P&L: меняется сверху, запоминается и применяется ко всем отчётам", async () => {
+  it("без подписей «С», «По», «Детализация», «Период»; быстрые периоды — выпадающий список из трёх пунктов", async () => {
+    mockFetch(base({ [DASH]: dashboard() }));
+    renderApp("/");
+    await screen.findByTestId("kpi-revenue");
+    const bar = screen.getByRole("group", { name: "Фильтры отчётов" });
+    for (const t of ["С", "По", "Детализация", "Период"]) expect(within(bar).queryByText(t)).toBeNull();       // видимых подписей нет
+    const preset = screen.getByLabelText("Период") as HTMLSelectElement;
+    expect(within(preset).getAllByRole("option").map((o) => o.textContent)).toEqual(["Текущий месяц", "Прошлый месяц", "С начала года"]);
+    expect(screen.queryByRole("option", { name: "30 дней" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "3 месяца" })).toBeNull();
+  });
+
+  it("детализация: по дням, неделям, месяцам, кварталам и итого — уходит на сервер", async () => {
+    const calls: URL[] = [];
+    mockFetch(base({ [DASH]: (u: URL) => { calls.push(u); return dashboard(); } }));
+    renderApp("/");
+    await screen.findByTestId("kpi-revenue");
+    const g = screen.getByLabelText("Детализация");
+    expect(within(g).getAllByRole("option").map((o) => o.textContent)).toEqual(["По дням", "По неделям", "По месяцам", "По кварталам", "Итого"]);
+    for (const v of ["week", "quarter"]) {
+      await userEvent.selectOptions(g, v);
+      await waitFor(() => expect(calls.at(-1)!.searchParams.get("granularity")).toBe(v));
+    }
+  });
+
+  it("один календарь вместо двух полей: диапазон — двумя кликами, начало и конец упорядочиваются", async () => {
+    const calls: URL[] = [];
+    mockFetch(base({ [DASH]: (u: URL) => { calls.push(u); return dashboard(); } }));
+    renderApp("/");
+    await screen.findByTestId("kpi-revenue");
+    expect(document.querySelectorAll('input[type="date"]')).toHaveLength(0);
+    await open_();
+    const first = document.querySelector("[data-date]")!.getAttribute("data-date")!;           // 1-е число левого месяца
+    const ym = first.slice(0, 7);
+    await userEvent.click(day(`${ym}-20`));                                                      // начало
+    expect(screen.getByText(/Начало 20\.\d\d\.\d{4} — выберите конец/)).toBeInTheDocument();
+    await userEvent.click(day(`${ym}-05`));                                                      // конец раньше начала → порядок меняется
+    await waitFor(() => expect(calls.at(-1)!.searchParams.get("date_from")).toBe(`${ym}-05`));
+    expect(calls.at(-1)!.searchParams.get("date_to")).toBe(`${ym}-20`);
+    expect(screen.queryByRole("dialog", { name: "Выбор периода" })).toBeNull();                 // после выбора закрывается
+    expect(screen.getByLabelText("Период")).toHaveValue("custom");                              // быстрый период помечен как «свой»
+  });
+
+  it("диапазон можно протянуть мышью от начальной даты к конечной; Esc закрывает без изменений", async () => {
+    const calls: URL[] = [];
+    mockFetch(base({ [DASH]: (u: URL) => { calls.push(u); return dashboard(); } }));
+    renderApp("/");
+    await screen.findByTestId("kpi-revenue");
+    await open_();
+    const ym = document.querySelector("[data-date]")!.getAttribute("data-date")!.slice(0, 7);
+    fireEvent.mouseDown(day(`${ym}-03`)); fireEvent.mouseEnter(day(`${ym}-09`)); fireEvent.mouseUp(day(`${ym}-09`));
+    await waitFor(() => expect(calls.at(-1)!.searchParams.get("date_from")).toBe(`${ym}-03`));
+    expect(calls.at(-1)!.searchParams.get("date_to")).toBe(`${ym}-09`);
+    const n = calls.length;
+    await open_();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Выбор периода" })).toBeNull();
+    expect(calls.length).toBe(n);
+  });
+
+  it("быстрый период и детализация — общие для дашборда и P&L; запоминаются", async () => {
     const calls: URL[] = [];
     const { calls: c } = mockFetch(base({
       [DASH]: (u: URL) => { calls.push(u); return dashboard(); },
@@ -107,29 +170,76 @@ describe("общий фильтр периода", () => {
     }));
     const first = renderApp("/");
     await screen.findByTestId("kpi-revenue");
-    await userEvent.click(screen.getByRole("button", { name: "Прошлый месяц" }));
-    await userEvent.selectOptions(screen.getByLabelText("Детализация"), "total");
-    await waitFor(() => expect(calls.at(-1)!.searchParams.get("granularity")).toBe("total"));
+    await userEvent.selectOptions(screen.getByLabelText("Период"), "last");
+    await userEvent.selectOptions(screen.getByLabelText("Детализация"), "quarter");
+    await waitFor(() => expect(calls.at(-1)!.searchParams.get("granularity")).toBe("quarter"));
     const lastMonthFrom = calls.at(-1)!.searchParams.get("date_from");
     first.unmount();
-    renderApp("/pnl");                                                                              // тот же период в другом отчёте
+    renderApp("/pnl");
     await screen.findByRole("tablist", { name: "Маркетплейс" });
     await waitFor(() => {
       const p = c.filter((x) => x.url.pathname.endsWith("/reports/calculations")).at(-1)!.url.searchParams;
       expect(p.get("date_from")).toBe(lastMonthFrom);
-      expect(p.get("granularity")).toBe("total");
+      expect(p.get("granularity")).toBe("quarter");
     });
-    expect(screen.getByRole("button", { name: "Прошлый месяц" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Период")).toHaveValue("last");
+    expect(screen.queryByLabelText("Магазин")).toBeNull();                                      // фильтр магазина — только на дашборде
   });
+});
 
-  it("неверный диапазон не отправляется на сервер и показывает причину; панель периода только в отчётах", async () => {
-    const { calls } = mockFetch(base({ [DASH]: dashboard(), [`GET /api/v1/orgs/${ORG}/seller-accounts`]: [acc()] }));
+describe("дашборд: магазин, комбинированная и круговая диаграммы", () => {
+  const ACCS_2 = [acc({ id: "s1", name: "WB основной" }), acc({ id: "s3", marketplace: "ozon", name: "Ozon магазин" })];
+
+  it("фильтр «Магазин»: по умолчанию все; выбор магазина запрашивает данные только по нему", async () => {
+    const calls: URL[] = [];
+    mockFetch(base({ [ACCS]: ACCS_2, [DASH]: (u: URL) => { calls.push(u); return dashboard(); } }));
     renderApp("/");
     await screen.findByTestId("kpi-revenue");
-    const n = calls.filter((x) => x.url.pathname.endsWith("/reports/dashboard")).length;
-    const from = screen.getByLabelText("С");
-    await userEvent.clear(from); await userEvent.type(from, "2099-12-31");
-    expect(await screen.findByText("Дата «По» раньше даты «С»")).toBeInTheDocument();
-    expect(calls.filter((x) => x.url.pathname.endsWith("/reports/dashboard")).length).toBe(n);
+    const sel = screen.getByLabelText("Магазин") as HTMLSelectElement;
+    expect(sel.value).toBe("");
+    expect(within(sel).getAllByRole("option").map((o) => o.textContent)).toEqual(["Все магазины", "WB основной", "Ozon магазин"]);
+    expect(calls[0].searchParams.get("account_id")).toBeNull();
+    await userEvent.selectOptions(sel, "s3");
+    await waitFor(() => expect(calls.at(-1)!.searchParams.get("account_id")).toBe("s3"));
+  });
+
+  const COMBO = { periods: ["2026-06", "2026-07"], fields: [
+    { code: "revenue", name: "Выручка", color: "#336699", unit: null, output_type: "currency" as const, decimals: 0, series: { "2026-06": "100000", "2026-07": "150000" } },
+    { code: "margin", name: "Маржа", color: null, unit: null, output_type: "percent" as const, decimals: 1, series: { "2026-06": "20", "2026-07": "25.5" } },
+  ] };
+  const PIE = { slices: [{ code: "profit", name: "Прибыль", color: "#23a26d", unit: null, output_type: "currency" as const, decimals: 0, value: "75000" }, { code: "costs", name: "Расходы", color: null, unit: null, output_type: "currency" as const, decimals: 0, value: "25000" }] };
+
+  it("комбинированная диаграмма (столбцы с градиентом + линия) и круговая показываются, когда есть значения", async () => {
+    mockFetch(base({ [DASH]: dashboard({ combo: COMBO, pie: PIE }) }));
+    renderApp("/");
+    const combo = await screen.findByRole("img", { name: "Сравнение показателей по периодам" });
+    expect(combo.querySelectorAll("linearGradient").length).toBeGreaterThanOrEqual(2);          // градиент столбцов и линии
+    expect(combo.querySelectorAll("rect[fill^='url(#']").length).toBe(2);                       // столбцы выручки за два периода
+    expect(combo.querySelector("path[stroke^='url(#']")).not.toBeNull();                        // линия с градиентной обводкой
+    await userEvent.hover(combo.querySelectorAll("rect[tabindex='0']")[1]);
+    await waitFor(() => expect(document.querySelector(".chart-tip")).not.toBeNull());
+    expect(document.querySelector(".chart-tip")).toHaveTextContent("Выручка: 150 000");
+    expect(document.querySelector(".chart-tip")).toHaveTextContent("Маржа: 25,5 %");
+    const pie = screen.getByRole("img", { name: "Структура показателей" });
+    expect(pie.querySelectorAll("path.seg")).toHaveLength(2);
+    expect(screen.getByText("75,0%")).toBeInTheDocument();                                      // доля сектора
+  });
+
+  it("если значений нет — диаграммы не отображаются", async () => {
+    mockFetch(base({ [DASH]: dashboard({ combo: null, pie: null }) }));
+    renderApp("/");
+    await screen.findByTestId("kpi-revenue");
+    expect(screen.queryByRole("img", { name: "Сравнение показателей по периодам" })).toBeNull();
+    expect(screen.queryByRole("img", { name: "Структура показателей" })).toBeNull();
+    expect(screen.queryByText("Сравнение по периодам")).toBeNull();
+    expect(screen.queryByText("Структура")).toBeNull();
+  });
+
+  it("недельные и квартальные периоды подписаны понятно", async () => {
+    mockFetch(base({ [DASH]: dashboard({ granularity: "week", periods: ["2026-W47", "2026-W48"], combo: { ...COMBO, periods: ["2026-W47", "2026-W48"], fields: [{ ...COMBO.fields[0], series: { "2026-W47": "1", "2026-W48": "2" } }] } }) }));
+    renderApp("/");
+    const combo = await screen.findByRole("img", { name: "Сравнение показателей по периодам" });
+    expect(combo).toHaveTextContent("нед. 47, 2026");
+    expect(combo).toHaveTextContent("нед. 48, 2026");
   });
 });

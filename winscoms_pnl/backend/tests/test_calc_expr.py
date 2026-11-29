@@ -67,7 +67,7 @@ def test_compiled_sql_binds_everything_user_supplied():
     evil = 'x\'); DROP TABLE users; --'
     a = analyze(f'SUMIF([forPay], [docTypeName], "{evil}")', WB)
     ctx = Ctx(WB, {})
-    sql = build_query(ctx, [("f", a.ast, a.mode)], granularity="month", with_account=False)
+    sql = build_query(ctx, [("f", a.ast, a.mode, [])], granularity="month", with_account=False)
     assert "DROP" not in sql and evil in ctx.params.values()
 
 
@@ -82,7 +82,7 @@ def test_extended_functions_parse_and_compile():
                'COUNTIFS([docTypeName], "Продажа", [quantity], ">0")', 'COUNTIF([docTypeName], "Продажа")', "COUNT()", "COUNT([nmId])",
                "IF(SUM([forPay]) >= 1000, SUM([forPay]) * 0.1, 0)", "SUMIFS(ABS([forPay]), [docTypeName], \"Продажа\")"):
         a = analyze(ok, WB, known_calcs={"a"})
-        build_query(Ctx(WB, {"a": (analyze("[quantity]", WB).ast, "row")}), [("x", a.ast, a.mode)], granularity="total", with_account=False)
+        build_query(Ctx(WB, {"a": (analyze("[quantity]", WB).ast, "row", [])}), [("x", a.ast, a.mode, [])], granularity="total", with_account=False)
     assert analyze("IF([quantity] > 0, [forPay], 0)", WB).mode == "row"            # скалярные функции не делают формулу «по итогам»
     assert analyze("ROUND(SUM([forPay]) / COUNT(), 2)", WB).mode == "aggregate"
 

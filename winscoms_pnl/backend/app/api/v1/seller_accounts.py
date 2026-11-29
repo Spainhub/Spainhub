@@ -72,6 +72,7 @@ async def create_account(body: SellerAccountCreate, request: Request, oc: OrgCon
         token=body.token.get_secret_value(), ip=client_ip(request), client_id=body.client_id,
     )
     acc.last_validated_at = datetime.now(timezone.utc)
+    await svc.ensure_initial(db, acc, user_id=oc.auth.user.id, ip=client_ip(request))       # автоимпорт за 3 месяца при первом подключении
     return (await _out(db, oc.org_id, [acc]))[0]
 
 
@@ -86,6 +87,7 @@ async def replace_token(account_id: uuid.UUID, body: TokenUpdate, request: Reque
     acc.last_validated_at = datetime.now(timezone.utc)
     acc.ozon_mode = acc.ozon_mode_checked_at = None                       # новый ключ — другая подписка: режим определится заново
     audit.record(db, "seller_account.token_replaced", actor=oc.auth.user.id, org=oc.org_id, ip=client_ip(request), account_id=str(acc.id))
+    await svc.ensure_initial(db, acc, user_id=oc.auth.user.id, ip=client_ip(request))       # если первичной загрузки ещё не было — запустить
     return (await _out(db, oc.org_id, [acc]))[0]
 
 

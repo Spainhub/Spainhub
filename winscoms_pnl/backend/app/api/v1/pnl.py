@@ -83,6 +83,21 @@ async def _check_account(db: AsyncSession, oc: OrgContext, account_id: uuid.UUID
     return acc
 
 
+async def _entry_fields(db: AsyncSession, org_id: uuid.UUID, body: ManualEntryIn) -> dict:
+    """Дата периода и разбивка на НДС по учётной политике: при ОСНО — с НДС / без НДС (по умолчанию без), при УСН НДС нет."""
+    d = body.entry_date.replace(day=1) if body.granularity == "month" else body.entry_date
+    out: dict = {"entry_date": d, "vat_included": None, "vat_rate": None, "amount_net": None, "amount_vat": None}
+    st = await db.get(OrgSettings, org_id)
+    if st is not None and st.tax_regime == "osno":
+        rate, amount = st.vat_services_rate, body.amount
+        inc = bool(body.vat_included)
+        net = amount / (1 + rate / 100) if inc else amount
+        vat = amount - net if inc else amount * rate / 100
+        q = Decimal("0.000001")
+        out.update(vat_included=inc, vat_rate=rate, amount_net=net.quantize(q), amount_vat=vat.quantize(q))
+    return out
+
+
 @router.get("/manual-categories")
 async def manual_categories(oc: OrgContext = Depends(org_context)):
     return [{"category": c, "name": n} for c, n in {**MANUAL_CATEGORIES, "vat_input_purchases": "НДС по закупкам к вычету (ОСНО)"}.items()]
@@ -106,7 +121,8 @@ async def list_manual(date_from: date | None = None, date_to: date | None = None
 async def create_manual(body: ManualEntryIn, request: Request, oc: OrgContext = Depends(_writer), db: AsyncSession = Depends(get_session)):
     _check_category(body.category)
     acc = await _check_account(db, oc, body.seller_account_id)
-    row = ManualEntry(organization_id=oc.org_id, created_by=oc.auth.user.id, marketplace=acc.marketplace if acc else None, **body.model_dump())
+    row = ManualEntry(organization_id=oc.org_id, created_by=oc.auth.user.id, marketplace=acc.marketplace if acc else None,
+                      **{**body.model_dump(), **await _entry_fields(db, oc.org_id, body)})
     db.add(row)
     await db.flush()
     audit.record(db, "manual_entry.created", actor=oc.auth.user.id, org=oc.org_id, ip=client_ip(request), entry_id=row.id, category=body.category)
@@ -125,7 +141,7 @@ async def update_manual(entry_id: int, body: ManualEntryIn, request: Request, oc
     _check_category(body.category)
     row = await _get_manual(db, oc, entry_id)
     acc = await _check_account(db, oc, body.seller_account_id)
-    for k, v in body.model_dump().items():
+    for k, v in {**body.model_dump(), **await _entry_fields(db, oc.org_id, body)}.items():
         setattr(row, k, v)
     row.marketplace = acc.marketplace if acc else None
     row.updated_at = datetime.now(timezone.utc)
