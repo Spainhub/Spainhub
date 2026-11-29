@@ -1,7 +1,7 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,6 +12,8 @@ from app.models import Membership, Organization, SyncJob, User
 from app.schemas.marketplace import SyncJobOut
 from app.schemas.auth import (
     MemberAdd,
+    MemberRoleUpdate,
+    UserAdminOut,
     OrganizationCreate,
     OrganizationOut,
     UserCreate,
@@ -58,7 +60,7 @@ async def admin_create_user(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Организация не найдена")
     user = await create_user(
         db, email=body.email, password=body.password, full_name=body.full_name,
-        actor=ctx.user.id, ip=client_ip(request),
+        is_platform_admin=body.is_platform_admin, actor=ctx.user.id, ip=client_ip(request),
     )
     if body.organization_id:
         db.add(Membership(organization_id=body.organization_id, user_id=user.id, role=body.role))
@@ -67,11 +69,18 @@ async def admin_create_user(
     return user
 
 
-@router.get("/users", response_model=list[UserOut])
+@router.get("/users", response_model=list[UserAdminOut])
 async def list_users(
     _: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)
-) -> list[User]:
-    return list((await db.execute(select(User).order_by(User.email))).scalars())
+) -> list[UserAdminOut]:
+    """Пользователи с организациями и ролями — для управления доступом."""
+    users = list((await db.execute(select(User).order_by(User.email))).scalars())
+    rows = (await db.execute(select(Membership.user_id, Membership.organization_id, Organization.name, Membership.role)
+                             .join(Organization, Organization.id == Membership.organization_id).order_by(Organization.name))).all()
+    by_user: dict[uuid.UUID, list[dict]] = {}
+    for uid, oid, name, role in rows:
+        by_user.setdefault(uid, []).append({"organization_id": oid, "organization_name": name, "role": role})
+    return [UserAdminOut(**UserOut.model_validate(u).model_dump(), memberships=by_user.get(u.id, [])) for u in users]
 
 
 @router.patch("/users/{user_id}", response_model=UserOut)
@@ -85,6 +94,22 @@ async def update_user(
     user = await db.get(User, user_id)
     if user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Пользователь не найден")
+    if body.email is not None and body.email.lower() != user.email:
+        other = await get_user_by_email(db, body.email)
+        if other is not None and other.id != user.id:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Этот email уже используется")
+        audit.record(db, "user.email_changed", actor=ctx.user.id, ip=client_ip(request), user_id=str(user.id))
+        user.email = body.email.lower()
+        await revoke_all_user_sessions(db, user.id)                 # логин изменился — прежние сессии недействительны
+    if body.full_name is not None:
+        user.full_name = body.full_name.strip() or None
+    if body.is_platform_admin is not None and body.is_platform_admin != user.is_platform_admin:
+        if user.id == ctx.user.id:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Нельзя менять собственную роль администратора платформы")
+        user.is_platform_admin = body.is_platform_admin
+        audit.record(db, "user.platform_admin_changed", actor=ctx.user.id, ip=client_ip(request), user_id=str(user.id), is_platform_admin=body.is_platform_admin)
+        if not body.is_platform_admin:
+            await revoke_all_user_sessions(db, user.id)             # права понижены — войдёт заново уже без них
     if body.is_active is not None:
         if user.id == ctx.user.id and not body.is_active:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Нельзя отключить самого себя")
@@ -117,6 +142,42 @@ async def add_member(
     audit.record(db, "membership.added", actor=ctx.user.id, org=org_id, ip=client_ip(request),
                  user_id=str(body.user_id), role=body.role)
     return {"status": "ok"}
+
+
+async def _org_admin_count(db: AsyncSession, org_id: uuid.UUID, *, excluding: uuid.UUID) -> int:
+    return (await db.execute(select(func.count()).select_from(Membership).where(
+        Membership.organization_id == org_id, Membership.role == "admin", Membership.user_id != excluding))).scalar_one()
+
+
+@router.patch("/organizations/{org_id}/members/{user_id}")
+async def change_member_role(
+    org_id: uuid.UUID, user_id: uuid.UUID, body: MemberRoleUpdate, request: Request,
+    ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    """Права пользователя в организации: admin (управляет магазинами и участниками) · member (вносит данные) · viewer (только чтение)."""
+    m = (await db.execute(select(Membership).where(Membership.organization_id == org_id, Membership.user_id == user_id))).scalar_one_or_none()
+    if m is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Участник не найден")
+    if m.role == "admin" and body.role != "admin" and await _org_admin_count(db, org_id, excluding=user_id) == 0:
+        raise HTTPException(status.HTTP_409_CONFLICT, "В организации должен остаться хотя бы один администратор")
+    m.role = body.role
+    audit.record(db, "membership.role_changed", actor=ctx.user.id, org=org_id, ip=client_ip(request), user_id=str(user_id), role=body.role)
+    return {"status": "ok"}
+
+
+@router.delete("/organizations/{org_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_member(
+    org_id: uuid.UUID, user_id: uuid.UUID, request: Request,
+    ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session),
+) -> Response:
+    m = (await db.execute(select(Membership).where(Membership.organization_id == org_id, Membership.user_id == user_id))).scalar_one_or_none()
+    if m is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Участник не найден")
+    if m.role == "admin" and await _org_admin_count(db, org_id, excluding=user_id) == 0:
+        raise HTTPException(status.HTTP_409_CONFLICT, "В организации должен остаться хотя бы один администратор")
+    await db.delete(m)
+    audit.record(db, "membership.removed", actor=ctx.user.id, org=org_id, ip=client_ip(request), user_id=str(user_id))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/sync-jobs", response_model=list[SyncJobOut])

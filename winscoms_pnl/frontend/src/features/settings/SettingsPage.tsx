@@ -1,15 +1,60 @@
 import { FormEvent, useEffect, useState } from "react";
 import { api, ApiError } from "../../api/client";
-import type { OrgSettings } from "../../api/types";
+import type { OrgMember, OrgSettings, Role } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { PageHeader } from "../../components/PageHeader";
-import { Button, Card, ErrorState, Field, Notice, Spinner } from "../../components/ui";
+import { Badge, Button, Card, ErrorState, Field, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
+import { ROLE_HINT, ROLE_LABEL } from "../../utils/roles";
 
 const DEFAULTS: OrgSettings = { tax_regime: "usn_income", usn_rate: "6", profit_tax_rate: "20", vat_sales_rate: "22", vat_services_rate: "22" };
 
+/** Участники организации. Владелец (администратор организации) сам добавляет коллег в свой аккаунт: логин, пароль и права —
+ *  «Участник» (вносит расходы и себестоимость) или «Только просмотр». Администратора организации назначает администратор платформы. */
+function Members({ org, selfId }: { org: string; selfId: string }) {
+  const list = useAsync(() => api.get<OrgMember[]>(`/orgs/${org}/members`), [org]);
+  const [f, setF] = useState({ email: "", password: "", full_name: "", role: "viewer" as Role });
+  const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<unknown>, ok?: string) => { setMsg(null); try { await fn(); if (ok) setMsg({ kind: "ok", text: ok }); list.reload(); } catch (x) { setMsg({ kind: "error", text: x instanceof ApiError ? x.message : "Не удалось выполнить" }); } };
+  async function add(e: FormEvent) {
+    e.preventDefault(); setBusy(true);
+    await run(async () => { await api.post(`/orgs/${org}/members`, { ...f, full_name: f.full_name || null }); setF({ email: "", password: "", full_name: "", role: f.role }); }, "Коллега добавлен. Передайте ему логин и пароль — войти можно сразу.");
+    setBusy(false);
+  }
+  return (
+    <Card title="Участники организации">
+      <p className="muted small">Добавьте коллег в свой аккаунт и выберите права: «Участник» вносит расходы и себестоимость, «Только просмотр» видит отчёты, но ничего не меняет. Раздел «Администрирование» им недоступен.</p>
+      {list.loading && !list.data && <Spinner />}{list.error && <ErrorState message={list.error} onRetry={list.reload} />}
+      <div className="members">
+        {list.data?.map((m) => (
+          <div className="member-row" key={m.user_id}>
+            <div><b>{m.email}</b>{m.user_id === selfId && <> <Badge tone="accent">это вы</Badge></>}{m.full_name && <div className="muted small">{m.full_name}</div>}</div>
+            {m.role === "admin" ? <span className="muted small">{ROLE_LABEL.admin}</span> : (
+              <select aria-label={`Права ${m.email}`} value={m.role} onChange={(e) => run(() => api.patch(`/orgs/${org}/members/${m.user_id}`, { role: e.target.value }))}>
+                <option value="member">{ROLE_LABEL.member}</option><option value="viewer">{ROLE_LABEL.viewer}</option>
+              </select>
+            )}
+            {m.role === "admin" ? <span /> : <Button variant="ghost" className="sm danger-text" aria-label={`Удалить ${m.email}`} onClick={() => { if (window.confirm(`Убрать ${m.email} из организации? Доступ будет закрыт.`)) run(() => api.del(`/orgs/${org}/members/${m.user_id}`)); }}>Убрать</Button>}
+          </div>
+        ))}
+      </div>
+      <h3>Добавить коллегу</h3>
+      <form className="form-grid cols" onSubmit={add} aria-label="Новый участник">
+        <Field label="Логин (email)"><input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required /></Field>
+        <Field label="Пароль (от 12 символов)"><input type="password" autoComplete="new-password" minLength={12} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required /></Field>
+        <Field label="Имя"><input value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} maxLength={200} /></Field>
+        <Field label="Права"><select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value as Role })}><option value="viewer">{ROLE_LABEL.viewer}</option><option value="member">{ROLE_LABEL.member}</option></select></Field>
+        <Button type="submit" variant="primary" disabled={busy}>Добавить</Button>
+      </form>
+      <p className="muted small role-hint">{ROLE_HINT[f.role]}</p>
+      {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
+    </Card>
+  );
+}
+
 export default function SettingsPage() {
-  const { orgId, isOrgAdmin, membership } = useAuth();
+  const { orgId, isOrgAdmin, membership, me } = useAuth();
   const org = orgId!;
   const q = useAsync(() => api.get<OrgSettings | null>(`/orgs/${org}/settings`), [org]);
   const [form, setForm] = useState<OrgSettings>(DEFAULTS);
@@ -54,6 +99,7 @@ export default function SettingsPage() {
           </form>
         </Card>
       )}
+      {isOrgAdmin && me && <Members org={org} selfId={me.user.id} />}
     </>
   );
 }

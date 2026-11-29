@@ -2,6 +2,7 @@ import { Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
 import { RequireAuth, RequireOrg, RequirePlatformAdmin } from "./components/RequireAuth";
 import AdminPage from "./features/admin/AdminPage";
+import LogsPage from "./features/admin/LogsPage";
 import ConnectionsPage from "./features/connections/ConnectionsPage";
 import Dashboard from "./features/dashboard/Dashboard";
 import ExpensesPage from "./features/expenses/ExpensesPage";
@@ -21,6 +22,7 @@ export function App() {
         <Route path="expenses" element={<RequireOrg><ExpensesPage /></RequireOrg>} />
         <Route path="settings" element={<RequireOrg><SettingsPage /></RequireOrg>} />
         <Route path="admin" element={<RequirePlatformAdmin><AdminPage /></RequirePlatformAdmin>} />
+        <Route path="logs" element={<RequirePlatformAdmin><LogsPage /></RequirePlatformAdmin>} />
         <Route path="*" element={<EmptyState title="Страница не найдена" />} />
       </Route>
     </Routes>

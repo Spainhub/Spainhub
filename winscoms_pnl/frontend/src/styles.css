@@ -418,3 +418,12 @@ table.rep thead th.num, table.plain th.num { text-align: left; }
 .rf-chip { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 6px; font-size: 13px; font-weight: 500; border: 1px solid; }
 .rf-ozon { color: #1d6bff; border-color: #1d6bff; background: #f4f8ff; } .rf-wildberries { color: #8a25cc; border-color: #a23ee6; background: #faf5ff; }
 .rf-form { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+
+/* ---- логи и доступ ---- */
+.log-summary { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; } .sum-chip { height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; background: #fff; font: inherit; font-size: 13px; cursor: pointer; color: var(--muted); } .sum-chip b { color: var(--text); margin-right: 2px; } .sum-chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.log-filters { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin-bottom: 12px; } .log-filters select { width: auto; min-width: 200px; }
+.pager { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 12px; }
+.member-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(150px, 1fr) auto; gap: 8px 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); } .member-row:first-child { border-top: 0; } .member-row .muted { overflow-wrap: anywhere; }
+.role-hint { margin: 4px 0 0; }
+@media (max-width: 720px) { .member-row { grid-template-columns: 1fr; } }
+.badge { white-space: nowrap; }

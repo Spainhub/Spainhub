@@ -52,11 +52,36 @@ class UserCreate(BaseModel):
     full_name: str | None = Field(default=None, max_length=200)
     organization_id: uuid.UUID | None = None
     role: RoleName = "member"
+    is_platform_admin: bool = False            # создать администратора платформы (доступ к «Администрированию», «Расчётам» и «Логам»)
 
 
 class UserUpdate(BaseModel):
     is_active: bool | None = None
     password: Password | None = None
+    email: EmailStr | None = None              # смена логина
+    full_name: str | None = Field(default=None, max_length=200)
+    is_platform_admin: bool | None = None
+
+
+class UserAdminOut(UserOut):
+    """Пользователь в списке администратора: с составом организаций и ролями."""
+    memberships: list[MembershipOut] = []
+
+
+class MemberRoleUpdate(BaseModel):
+    role: RoleName
+
+
+class ColleagueCreate(BaseModel):
+    """Владелец организации добавляет коллегу в свой аккаунт: логин, пароль и права (внесение расходов или только просмотр)."""
+    email: EmailStr
+    password: Password
+    full_name: str | None = Field(default=None, max_length=200)
+    role: Annotated[str, StringConstraints(pattern="^(member|viewer)$")] = "viewer"
+
+
+class ColleagueUpdate(BaseModel):
+    role: Annotated[str, StringConstraints(pattern="^(member|viewer)$")]
 
 
 class MemberAdd(BaseModel):
