@@ -9,8 +9,8 @@ import { ROLE_HINT, ROLE_LABEL } from "../../utils/roles";
 
 const DEFAULTS: OrgSettings = { tax_regime: "usn_income", usn_rate: "6", profit_tax_rate: "20", vat_sales_rate: "22", vat_services_rate: "22" };
 
-/** Участники организации. Владелец (администратор организации) сам добавляет коллег в свой аккаунт: логин, пароль и права —
- *  «Участник» (вносит расходы и себестоимость) или «Только просмотр». Администратора организации назначает администратор платформы. */
+/** Участники организации. Владелец (администратор личного кабинета) сам добавляет коллег в свой аккаунт: логин, пароль и права —
+ *  «Участник» (вносит расходы и себестоимость) или «Только просмотр». Администратора личного кабинета назначает суперадминистратор. */
 function Members({ org, selfId }: { org: string; selfId: string }) {
   const list = useAsync(() => api.get<OrgMember[]>(`/orgs/${org}/members`), [org]);
   const [f, setF] = useState({ email: "", password: "", full_name: "", role: "viewer" as Role });
@@ -23,7 +23,7 @@ function Members({ org, selfId }: { org: string; selfId: string }) {
     setBusy(false);
   }
   return (
-    <Card title="Участники организации">
+    <Card title="Участники личного кабинета">
       <p className="muted small">Добавьте коллег в свой аккаунт и выберите права: «Участник» вносит расходы и себестоимость, «Только просмотр» видит отчёты, но ничего не меняет. Раздел «Администрирование» им недоступен.</p>
       {list.loading && !list.data && <Spinner />}{list.error && <ErrorState message={list.error} onRetry={list.reload} />}
       <div className="members">
@@ -53,6 +53,28 @@ function Members({ org, selfId }: { org: string; selfId: string }) {
   );
 }
 
+/** Название личного кабинета — оно показано в шапке слева от логина. */
+function OrgName({ org, current }: { org: string; current: string }) {
+  const { refresh } = useAuth();
+  const [name, setName] = useState(current);
+  const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  useEffect(() => setName(current), [current]);
+  async function save(e: FormEvent) {
+    e.preventDefault(); setMsg(null);
+    try { await api.patch(`/orgs/${org}`, { name: name.trim() }); await refresh(); setMsg({ kind: "ok", text: "Название сохранено" }); }
+    catch (x) { setMsg({ kind: "error", text: x instanceof ApiError ? x.message : "Не удалось сохранить" }); }
+  }
+  return (
+    <Card title="Название личного кабинета">
+      <form className="form-grid cols" onSubmit={save} aria-label="Название личного кабинета">
+        <Field label="Название" hint="Показывается в шапке слева от вашего логина"><input value={name} onChange={(e) => setName(e.target.value)} required maxLength={200} /></Field>
+        <Button type="submit" variant="primary" disabled={!name.trim() || name.trim() === current}>Сохранить название</Button>
+      </form>
+      {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
+    </Card>
+  );
+}
+
 export default function SettingsPage() {
   const { orgId, isOrgAdmin, membership, me } = useAuth();
   const org = orgId!;
@@ -73,7 +95,8 @@ export default function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="Настройки" subtitle={`Организация: ${membership?.organization_name}`} />
+      <PageHeader title="Настройки" subtitle={`Личный кабинет: ${membership?.organization_name}`} />
+      {isOrgAdmin && <OrgName org={org} current={membership?.organization_name ?? ""} />}
       {q.loading && <Spinner />}
       {q.error && <ErrorState message={q.error} onRetry={q.reload} />}
       {!q.loading && !q.error && (
@@ -95,7 +118,7 @@ export default function SettingsPage() {
             </fieldset>
             {osno && <p className="muted small">При ОСНО суммы услуг маркетплейса и ручные расходы считаются без НДС, себестоимость единицы вводите без НДС. Допущение: все услуги маркетплейса облагаются НДС по одной ставке.</p>}
             {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
-            {isOrgAdmin ? <div className="form-actions"><Button type="submit" variant="primary" disabled={busy}>Сохранить</Button></div> : <p className="muted small">Менять учётную политику может администратор организации.</p>}
+            {isOrgAdmin ? <div className="form-actions"><Button type="submit" variant="primary" disabled={busy}>Сохранить</Button></div> : <p className="muted small">Менять учётную политику может администратор личного кабинета.</p>}
           </form>
         </Card>
       )}

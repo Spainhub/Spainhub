@@ -21,6 +21,6 @@ export function RequireOrg({ children }: { children: ReactNode }) {
 
 export function RequirePlatformAdmin({ children }: { children: ReactNode }) {
   const { me } = useAuth();
-  if (!me?.user.is_platform_admin) return <EmptyState title="Нет доступа" hint="Раздел доступен только администратору платформы." />;
+  if (!me?.user.is_platform_admin) return <EmptyState title="Нет доступа" hint="Раздел доступен только суперадминистратору приложения." />;
   return <>{children}</>;
 }

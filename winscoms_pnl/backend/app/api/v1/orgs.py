@@ -6,15 +6,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import OrgContext, client_ip, org_context, require_org_role
 from app.db.session import get_session
-from app.models import Membership, Role, User
+from app.models import Membership, Organization, Role, User
 from app.repositories import memberships as members_repo
-from app.schemas.auth import ColleagueCreate, ColleagueUpdate, MemberOut
+from app.schemas.auth import ColleagueCreate, ColleagueUpdate, MemberOut, OrganizationOut, OrganizationRename
 from app.services import audit
 from app.services.auth import create_user, get_user_by_email
 
 router = APIRouter(prefix="/orgs/{org_id}", tags=["organizations"])
 _owner = require_org_role(Role.admin)
 MAX_MEMBERS = 50
+
+
+@router.patch("", response_model=OrganizationOut)
+async def rename_org(body: OrganizationRename, request: Request, oc: OrgContext = Depends(_owner), db: AsyncSession = Depends(get_session)) -> Organization:
+    """Название личного кабинета (показывается в шапке). Меняет администратор кабинета."""
+    org = await db.get(Organization, oc.org_id)
+    org.name = body.name.strip()
+    audit.record(db, "organization.renamed", actor=oc.auth.user.id, org=oc.org_id, ip=client_ip(request))
+    return org
 
 
 @router.get("/members", response_model=list[MemberOut])

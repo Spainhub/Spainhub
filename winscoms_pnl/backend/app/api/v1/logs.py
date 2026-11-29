@@ -52,7 +52,7 @@ async def uploads(
 async def users(_: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
     """Активность пользователей: статус (в сети / сегодня / давно / не входил / отключён), последний вход и активность, число активных сессий."""
     now = datetime.now(timezone.utc)
-    us = list((await db.execute(select(User).order_by(User.email))).scalars())
+    us = list((await db.execute(select(User).where(User.is_platform_admin.is_(False)).order_by(User.email))).scalars())
     seen = {uid: (last, total) for uid, last, total in (await db.execute(
         select(AuthSession.user_id, func.max(AuthSession.last_seen_at), func.count()).group_by(AuthSession.user_id))).all()}
     live = dict((await db.execute(select(AuthSession.user_id, func.count()).where(
