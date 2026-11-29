@@ -94,6 +94,18 @@ function TokenHelp({ marketplace = "wildberries" }: { marketplace?: Marketplace 
   );
 }
 
+const plural = (n: number, one: string, few: string, many: string) => { const m = n % 100, d = n % 10; return m >= 11 && m <= 14 ? many : d === 1 ? one : d >= 2 && d <= 4 ? few : many; };
+
+/** Уведомление о загрузке: сколько строк не распознано. Строки сохранены и участвуют в формулах как есть. */
+function AttentionNote({ n }: { n: number }) {
+  return (
+    <p className="attention-note" role="status">
+      <span aria-hidden>⚠</span>
+      {n} {plural(n, "строка", "строки", "строк")} {plural(n, "требует", "требуют", "требуют")} внимания: неизвестный тип операции или неподтверждённая запись. Формулы учитывают такие строки как есть, поэтому проверьте расчёты.
+    </p>
+  );
+}
+
 function Account({ orgId, acc, canManage, reload }: { orgId: string; acc: SellerAccount; canManage: boolean; reload: () => void }) {
   const base = `/orgs/${orgId}/seller-accounts/${acc.id}`;
   const jobs = useAsync(() => api.get<SyncJob[]>(`${base}/sync-jobs`), [base]);
@@ -130,7 +142,7 @@ function Account({ orgId, acc, canManage, reload }: { orgId: string; acc: Seller
         <Notice kind={jobs.data[0].status === "failed" ? "error" : "warn"}>Последняя загрузка: {jobs.data[0].error_message}</Notice>
       )}
       {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
-      {summary.data && summary.data.needs_attention > 0 && <Notice kind="warn">{summary.data.needs_attention} строк требуют внимания (неизвестный тип или неподтверждённый учёт) — они не входят в P&L.</Notice>}
+      {summary.data && summary.data.needs_attention > 0 && <AttentionNote n={summary.data.needs_attention} />}
       {canManage && (
         <>
           <div className="actions">

@@ -1,6 +1,6 @@
 import { screen, waitFor, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CalcDef, CalcFieldInfo } from "../../api/types";
 import { display, me, mockFetch, ORG } from "../../test/fixtures";
 import { renderApp } from "../../test/render";
@@ -16,6 +16,7 @@ const FIELDS: CalcFieldInfo[] = [
 const routes = (defs: CalcDef[] = []) => ({
   "GET /api/v1/auth/me": me("admin", true),
   [`GET ${A}/wildberries/definitions`]: defs, [`GET ${A}/ozon/definitions`]: [],
+  [`GET ${A}/wildberries/filters`]: [], [`GET ${A}/ozon/filters`]: [],
   [`GET ${A}/wildberries/fields`]: FIELDS, [`GET ${A}/ozon/fields`]: [{ key: "delivery_commission.amount", label: "Доставка: Сумма", type: "number", in_data: false, sample: null }],
   "GET /api/v1/admin/organizations": [{ id: ORG, name: "ООО", is_active: true }],
 });
@@ -193,5 +194,32 @@ describe("вкладка «Расчёты»", () => {
     expect(await screen.findByLabelText("Значение фильтра 1")).toHaveValue("Продажа; Возврат");
     await userEvent.click(screen.getByRole("button", { name: "Убрать фильтр 1" }));
     expect(screen.queryByLabelText("Значение фильтра 1")).toBeNull();
+  });
+
+  it("фильтры отчёта: создаются в настройках расчётов, у каждого маркетплейса свои; можно изменить и удалить", async () => {
+    let list: unknown[] = [];
+    const { calls } = mockFetch({
+      ...routes(),
+      [`GET ${A}/wildberries/filters`]: () => list,
+      [`POST ${A}/wildberries/filters`]: (_u: URL, init?: RequestInit) => { const b = JSON.parse(String(init?.body)); list = [{ id: "f1", report: "wildberries", position: 10, ...b }]; return list[0]; },
+      [`PUT ${A}/wildberries/filters/f1`]: (_u: URL, init?: RequestInit) => { const b = JSON.parse(String(init?.body)); list = [{ id: "f1", report: "wildberries", position: 10, ...b }]; return list[0]; },
+      [`DELETE ${A}/wildberries/filters/f1`]: () => { list = []; return undefined; },
+    });
+    await openTab();
+    await userEvent.click(await screen.findByRole("button", { name: "+ Фильтр в панель" }));
+    await userEvent.type(screen.getByLabelText("Название в панели"), "Категория");
+    await userEvent.selectOptions(screen.getByLabelText("Поле данных"), "docTypeName");
+    await userEvent.click(within(screen.getByRole("form", { name: "Фильтр отчёта" })).getByRole("button", { name: "Сохранить" }));
+    expect(await screen.findByText("Категория")).toHaveClass("rf-wildberries");                    // фиолетовый — Wildberries
+    expect(JSON.parse(String(calls.find((c) => c.method === "POST" && c.url.pathname.endsWith("/filters"))!.init?.body))).toEqual({ name: "Категория", field: "docTypeName", is_active: true });
+    await userEvent.click(screen.getByRole("button", { name: "Изменить фильтр Категория" }));
+    await userEvent.clear(screen.getByLabelText("Название в панели")); await userEvent.type(screen.getByLabelText("Название в панели"), "Тип документа");
+    await userEvent.click(within(screen.getByRole("form", { name: "Фильтр отчёта" })).getByRole("button", { name: "Сохранить" }));
+    expect(await screen.findByText("Тип документа")).toBeInTheDocument();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await userEvent.click(screen.getByRole("button", { name: "Удалить фильтр Тип документа" }));
+    await waitFor(() => expect(screen.queryByText("Тип документа")).toBeNull());
+    await userEvent.click(screen.getByRole("tab", { name: "Ozon" }));
+    expect(await screen.findByText("Фильтров пока нет.")).toBeInTheDocument();                       // у Ozon свой список
   });
 });

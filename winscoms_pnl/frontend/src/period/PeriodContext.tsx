@@ -1,4 +1,5 @@
 import { createContext, ReactNode, useCallback, useContext, useMemo, useState } from "react";
+import type { Marketplace } from "../api/types";
 import { addDays, daysBetween, isoDate } from "../utils/format";
 
 export type Gran = "total" | "day" | "week" | "month" | "quarter";
@@ -43,8 +44,13 @@ interface Ctx {
   setPreset: (id: string) => void;
   setRange: (from: string, to: string) => void;
   setGran: (g: Gran) => void;
-  store: string;                      // выбранный магазин дашборда ("" — все)
+  store: string;                      // выбранный магазин ("" — все) — общий для дашборда и P&L
   setStore: (id: string) => void;
+  marketplace: Marketplace;           // вкладка P&L: фильтры показываются только своего маркетплейса
+  setMarketplace: (m: Marketplace) => void;
+  filterValues: Record<string, string>;   // значения фильтров, созданных администратором (id → значение)
+  setFilterValue: (id: string, value: string) => void;
+  filtersJson: string | undefined;    // то, что уходит на сервер в параметре filters
 }
 const PeriodCtx = createContext<Ctx | null>(null);
 
@@ -52,6 +58,8 @@ const PeriodCtx = createContext<Ctx | null>(null);
 export function PeriodProvider({ children }: { children: ReactNode }) {
   const [period, setPeriod] = useState<Period>(load);
   const [store, setStore] = useState("");
+  const [marketplace, setMarketplace] = useState<Marketplace>("wildberries");
+  const [filterValues, setFilterValues] = useState<Record<string, string>>({});
   const save = useCallback((p: Period) => {
     setPeriod(p);
     try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* только на время сессии */ }
@@ -67,9 +75,11 @@ export function PeriodProvider({ children }: { children: ReactNode }) {
       setPreset: (id) => { const p = presets().find((x) => x.id === id); if (p) save({ ...period, from: p.from, to: p.to, preset: id }); },
       setRange: (from, to) => save({ ...period, from, to, preset: "custom" }),
       setGran: (gran) => save({ ...period, gran }),
-      store, setStore,
+      store, setStore, marketplace, setMarketplace, filterValues,
+      setFilterValue: (id, v) => setFilterValues((m) => ({ ...m, [id]: v })),
+      filtersJson: (() => { const l = Object.entries(filterValues).filter(([, v]) => v !== "").map(([id, value]) => ({ id, value })); return l.length ? JSON.stringify(l) : undefined; })(),
     };
-  }, [period, save, store]);
+  }, [period, save, store, marketplace, filterValues]);
   return <PeriodCtx.Provider value={value}>{children}</PeriodCtx.Provider>;
 }
 

@@ -32,7 +32,7 @@ def _look(f: dict, **extra) -> dict:
     return {"code": f["code"], "name": f["name"], "color": f["color"], "unit": f["unit"], "output_type": f["output_type"], "decimals": f["decimals"], **extra}
 
 
-async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: date, granularity: str, account_id: uuid.UUID | None = None) -> dict:
+async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: date, granularity: str, account_id: uuid.UUID | None = None, row_filters: list | None = None) -> dict:
     accounts = list((await db.execute(select(SellerAccount).where(
         SellerAccount.organization_id == org_id, SellerAccount.status != "disconnected").order_by(SellerAccount.created_at))).scalars())
     if not accounts:
@@ -61,8 +61,8 @@ async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: 
         has_formulas = True
         by_code = {d.code: d for d in defs}
         codes = tuple(by_code)
-        cur = await calc.evaluate(db, org_id=org_id, report=mp, d1=d1, d2=d2, granularity=granularity, account_id=account_id, codes=codes)
-        before = await calc.evaluate(db, org_id=org_id, report=mp, d1=p1, d2=p2, granularity="total", account_id=account_id, codes=codes)
+        cur = await calc.evaluate(db, org_id=org_id, report=mp, d1=d1, d2=d2, granularity=granularity, account_id=account_id, codes=codes, row_filters=row_filters)
+        before = await calc.evaluate(db, org_id=org_id, report=mp, d1=p1, d2=p2, granularity="total", account_id=account_id, codes=codes, row_filters=row_filters)
         periods = cur["periods"] or periods
         prev_by = {f["code"]: f for f in before["fields"]}
         for f in cur["fields"]:
@@ -83,7 +83,7 @@ async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: 
                 pc = pie.setdefault(f["code"], {**_look(f), "position": d.position, "values": []})
                 pc["values"].append(f["values"].get("total"))
         for a in mp_accounts:                                     # значения по каждому магазину отдельно
-            per = await calc.evaluate(db, org_id=org_id, report=mp, d1=d1, d2=d2, granularity="total", account_id=a.id, codes=codes)
+            per = await calc.evaluate(db, org_id=org_id, report=mp, d1=d1, d2=d2, granularity="total", account_id=a.id, codes=codes, row_filters=row_filters)
             stores.append({"id": str(a.id), "name": a.name, "marketplace": mp, "title": REPORTS[mp],
                            "values": {f["code"]: f["values"].get("total") for f in per["fields"]}})
 

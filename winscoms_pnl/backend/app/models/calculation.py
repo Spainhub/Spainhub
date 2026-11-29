@@ -70,3 +70,22 @@ class CalculationFieldVersion(Base):
     changed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     __table_args__ = (Index("ix_calc_versions_field", "field_id", "version"),)
+
+
+class ReportFilter(Base):
+    """Фильтр отчёта, созданный администратором: в панели фильтров показывается список значений поля данных
+    (артикул, категория, бренд…); выбранное значение ограничивает строки данных во ВСЕХ расчётных значениях
+    дашборда и P&L маркетплейса, к которому относится фильтр."""
+
+    __tablename__ = "report_filters"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    report: Mapped[str] = mapped_column(String(32))                       # wildberries | ozon
+    name: Mapped[str] = mapped_column(String(80))                         # подпись в панели фильтров
+    field: Mapped[str] = mapped_column(String(80))                        # ключ поля данных (из каталога полей отчёта)
+    position: Mapped[int] = mapped_column(Integer, server_default="0")
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (UniqueConstraint("report", "name", name="uq_report_filters_report_name"),)

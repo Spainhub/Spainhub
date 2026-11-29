@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import type { DashKpi, Dashboard as Dash } from "../../api/types";
@@ -25,7 +25,7 @@ export function Kpi({ k, prevLabel }: { k: DashKpi; prevLabel: string }) {
     <div className="kpi has-tip" tabIndex={0} data-testid={`kpi-${k.code}`}>
       <div className="kpi-title">{k.name}</div>
       <div className={`kpi-value ${shown.negative ? "neg" : ""} ${k.total === null ? "muted" : ""}`}>{shown.text}</div>
-      {k.total === null && <div className="kpi-note">{k.by_marketplace.map((m) => `${m.title}: ${formatCell(m.value, k).text}`).join(" · ") || "Нет данных за период"}</div>}
+      {k.total === null && k.by_marketplace.some((m) => m.value !== null) && <div className="kpi-note">{k.by_marketplace.filter((m) => m.value !== null).map((m) => `${m.title}: ${formatCell(m.value, k).text}`).join(" · ")}</div>}
       {pc !== null && !/^-?0\.0+$/.test(pc) && <div className="kpi-delta">{isNegative(pc) ? "▼" : "▲"} {formatPercent(pc.replace("-", ""))}</div>}
       <div className="tip" role="tooltip">
         {k.description && <p>{k.description}</p>}
@@ -42,14 +42,12 @@ export function Kpi({ k, prevLabel }: { k: DashKpi; prevLabel: string }) {
 export default function Dashboard() {
   const { orgId, me } = useAuth();
   const org = orgId!;
-  const { period, valid, store } = usePeriod();
-  const q = useAsync(() => api.get<Dash>(`/orgs/${org}/reports/dashboard`, { date_from: period.from, date_to: period.to, granularity: period.gran, account_id: store || undefined }),
-    [org, period.from, period.to, period.gran, store], valid);
+  const { period, valid, store, filtersJson } = usePeriod();
+  const q = useAsync(() => api.get<Dash>(`/orgs/${org}/reports/dashboard`, { date_from: period.from, date_to: period.to, granularity: period.gran, account_id: store || undefined, filters: filtersJson }),
+    [org, period.from, period.to, period.gran, store, filtersJson], valid);
   const d = valid ? q.data : null;
   const noAccounts = q.errorStatus === 409;
-  const [kpiCode, setKpiCode] = useState<string>("");
   const dynKpis = useMemo(() => (d?.kpis ?? []).filter((k) => k.output_type !== "percent"), [d]);
-  useEffect(() => { if (dynKpis.length && !dynKpis.some((k) => k.code === kpiCode)) setKpiCode(dynKpis[0].code); }, [dynKpis, kpiCode]);
 
   const storeBars: BarItem[] = useMemo(() => {
     if (!d) return [];
@@ -59,7 +57,7 @@ export default function Dashboard() {
     }));
   }, [d]);
 
-  const kpi = dynKpis.find((k) => k.code === kpiCode);
+  const kpi = dynKpis[0];                                         // динамика — по первому виджету (без переключателей)
   const dynBars: BarItem[] = useMemo(() => {
     if (!d || !kpi) return [];
     return d.periods.map((p) => ({
@@ -89,10 +87,7 @@ export default function Dashboard() {
               <StackedBars bars={storeBars} label="Показатели по магазинам" />
             </Card>
             {d.periods.length > 1 && dynKpis.length > 0 && (
-              <Card title="Динамика" className="chart-card" actions={
-                <div className="chips" role="group" aria-label="Показатель динамики">
-                  {dynKpis.map((k) => <button key={k.code} type="button" className={`chip ${k.code === kpiCode ? "chip-on" : ""}`} aria-pressed={k.code === kpiCode} onClick={() => setKpiCode(k.code)}>{k.name}</button>)}
-                </div>}>
+              <Card title={`Динамика: ${kpi.name}`} className="chart-card">
                 <StackedBars bars={dynBars} label={`Динамика: ${kpi?.name ?? ""}`} />
               </Card>
             )}

@@ -1,13 +1,14 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { DashPie } from "../api/types";
 import { formatCell } from "../utils/calcFormat";
-import { PALETTE } from "./StackedBars";
+import { PALETTE, gradientCss } from "./StackedBars";
 
 type S = DashPie["slices"][number];
 const R = 96, C = 110;
 
 /** Круговая диаграмма: сектор = итог поля за период по выбранным магазинам. Только положительные значения; нет значений — не рисуется. */
 export default function PieChart({ data, label }: { data: DashPie; label: string }) {
+  const uid = useId().replace(/:/g, "");
   const box = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ s: S; x: number; y: number } | null>(null);
   const slices = data.slices.filter((s) => Number(s.value) > 0);
@@ -27,13 +28,18 @@ export default function PieChart({ data, label }: { data: DashPie; label: string
   return (
     <div className="pie" ref={box} onMouseLeave={() => setTip(null)}>
       <svg viewBox={`0 0 ${C * 2} ${C * 2}`} className="pie-svg" role="img" aria-label={label}>
+        <defs>
+          {slices.map((s, i) => (
+            <linearGradient key={s.code} id={`${uid}p${i}`} x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor={color(s, i)} stopOpacity="0.55" /><stop offset="100%" stopColor={color(s, i)} stopOpacity="1" /></linearGradient>
+          ))}
+        </defs>
         {slices.length === 1
-          ? <circle cx={C} cy={C} r={R} fill={color(slices[0], 0)} className="seg" tabIndex={0} aria-label={`${slices[0].name}: 100%`} onMouseMove={(e) => show(e, slices[0])} />
-          : arcs.map(({ s, i, d }) => <path key={s.code} d={d} fill={color(s, i)} stroke="#fff" strokeWidth="2" className="seg" tabIndex={0} aria-label={`${s.name}: ${formatCell(s.value, { ...s, negative_style: "plain" }).text}, ${share(s)}`}
+          ? <circle cx={C} cy={C} r={R} fill={`url(#${uid}p0)`} className="seg" tabIndex={0} aria-label={`${slices[0].name}: 100%`} onMouseMove={(e) => show(e, slices[0])} />
+          : arcs.map(({ s, i, d }) => <path key={s.code} d={d} fill={`url(#${uid}p${i})`} stroke="#fff" strokeWidth="2" className="seg" tabIndex={0} aria-label={`${s.name}: ${formatCell(s.value, { ...s, negative_style: "plain" }).text}, ${share(s)}`}
             onMouseEnter={(e) => show(e, s)} onMouseMove={(e) => show(e, s)} onFocus={(e) => { const r = (e.target as SVGPathElement).getBoundingClientRect(); show({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }, s); }} onBlur={() => setTip(null)} />)}
       </svg>
       <ul className="pie-legend">
-        {slices.map((s, i) => <li key={s.code}><i className="sw" style={{ background: color(s, i) }} /><span className="pie-name">{s.name}</span><span className="pie-val">{formatCell(s.value, { ...s, negative_style: "plain" }).text}</span><span className="muted small pie-share">{share(s)}</span></li>)}
+        {slices.map((s, i) => <li key={s.code}><i className="sw" style={{ background: gradientCss(color(s, i)) }} /><span className="pie-name">{s.name}</span><span className="pie-val">{formatCell(s.value, { ...s, negative_style: "plain" }).text}</span><span className="muted small pie-share">{share(s)}</span></li>)}
       </ul>
       {tip && (
         <div className="chart-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, (box.current?.clientWidth ?? 400) - 230), top: Math.max(0, tip.y - 12) }}>
