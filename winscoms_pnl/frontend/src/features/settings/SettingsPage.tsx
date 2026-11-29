@@ -112,7 +112,7 @@ export default function SettingsPage() {
                 {osno && <>
                   <Field label="Налог на прибыль, %"><input inputMode="decimal" value={form.profit_tax_rate} onChange={set("profit_tax_rate")} /></Field>
                   <Field label="НДС в цене продажи, %"><input inputMode="decimal" value={form.vat_sales_rate} onChange={set("vat_sales_rate")} /></Field>
-                  <Field label="НДС в услугах маркетплейса, %" hint="По отчётам WB 2026 — 22%"><input inputMode="decimal" value={form.vat_services_rate} onChange={set("vat_services_rate")} /></Field>
+                  <Field label="НДС в услугах маркетплейса, %"><input inputMode="decimal" value={form.vat_services_rate} onChange={set("vat_services_rate")} /></Field>
                 </>}
               </div>
             </fieldset>

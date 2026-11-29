@@ -61,6 +61,20 @@ async def rename_organization(
     return org
 
 
+@router.delete("/organizations/{org_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_organization(
+    org_id: uuid.UUID, request: Request,
+    ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session),
+) -> Response:
+    """Удалить личный кабинет вместе с магазинами, данными и составом участников. Сами пользователи остаются (без кабинета)."""
+    org = await db.get(Organization, org_id)
+    if org is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Организация не найдена")
+    audit.record(db, "organization.deleted", actor=ctx.user.id, ip=client_ip(request), name=org.name)
+    await db.delete(org)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/organizations/{org_id}/view", status_code=status.HTTP_204_NO_CONTENT)
 async def open_organization_view(
     org_id: uuid.UUID, request: Request,

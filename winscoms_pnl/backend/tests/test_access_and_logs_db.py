@@ -201,3 +201,15 @@ async def test_logs_uploads_users_and_events(world, maker):
     assert "x" * 30 not in str(ev)                                                              # ключи в журнал не попадают
     page = (await ac.get("/api/v1/admin/logs/events", params={"limit": 2, "offset": 0})).json()
     assert len(page["items"]) == 2 and page["total"] > 2
+
+
+async def test_super_admin_deletes_organization_with_data(world):
+    ac, ah, _ = world["admin"]
+    org = world["a"]["id"]
+    oc, oh = world["owner"]
+    assert (await oc.delete(f"/api/v1/admin/organizations/{org}", headers=oh)).status_code == 403
+    assert (await ac.delete(f"/api/v1/admin/organizations/{org}", headers=ah)).status_code == 204
+    assert (await ac.delete(f"/api/v1/admin/organizations/{org}", headers=ah)).status_code == 404
+    assert org not in {o["id"] for o in (await ac.get("/api/v1/admin/organizations", headers=ah)).json()}
+    assert (await ac.get(f"/api/v1/orgs/{org}/members")).status_code == 404
+    assert f"own-{world['tag']}@example.com" in await users_of(world)          # пользователи остаются

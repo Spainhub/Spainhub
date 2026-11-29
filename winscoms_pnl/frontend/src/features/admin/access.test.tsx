@@ -22,9 +22,10 @@ describe("видимость разделов", () => {
     expect(nav).not.toHaveTextContent("Расчёты");
     a.unmount();
     for (const path of ["/admin", "/logs"]) {
-      mockFetch({ "GET /api/v1/auth/me": me("member", false) });
+      mockFetch({ "GET /api/v1/auth/me": me("member", false), [`GET /api/v1/orgs/${ORG}/seller-accounts`]: [] });
       const r = renderApp(path);
-      expect(await screen.findByText("Нет доступа")).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { name: "Подключения" })).toBeInTheDocument();
+      expect(screen.queryByText(/Нет доступа/)).toBeNull();
       r.unmount();
     }
   });
@@ -91,6 +92,14 @@ describe("удаление пользователей и кабинеты", () =
     await userEvent.click(await screen.findByRole("button", { name: "Удалить seller@example.com" }));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url.pathname === "/api/v1/admin/users/u2")).toBe(true));
     expect(await screen.findByText(/seller@example.com удалён/)).toBeInTheDocument();
+  });
+
+  it("удаление кабинета с подтверждением", async () => {
+    const { calls } = mockFetch(adm({ [`DELETE /api/v1/admin/organizations/${ORG}`]: null }));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderApp("/admin");
+    await userEvent.click(await screen.findByRole("button", { name: "Удалить кабинет ООО Ромашка" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url.pathname === `/api/v1/admin/organizations/${ORG}`)).toBe(true));
   });
 
   it("переименование кабинета и открытие в режиме просмотра", async () => {

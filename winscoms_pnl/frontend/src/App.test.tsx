@@ -14,7 +14,7 @@ describe("вход и защита маршрутов", () => {
     expect(calls.some((c) => c.url.pathname.includes("/reports/"))).toBe(false);
   });
 
-  it("успешный вход ведёт на запрошенную страницу и показывает меню", async () => {
+  it("успешный вход ведёт на страницу подключений и показывает меню", async () => {
     mockFetch({
       "GET /api/v1/auth/me": () => jsonError(401, "Требуется вход"),
       "POST /api/v1/auth/login": me(),
@@ -24,7 +24,7 @@ describe("вход и защита маршрутов", () => {
     await userEvent.type(await screen.findByLabelText("Email"), "owner@example.com");
     await userEvent.type(screen.getByLabelText("Пароль"), "correct-horse-battery");
     await userEvent.click(screen.getByRole("button", { name: "Войти" }));
-    expect(await screen.findByRole("tablist", { name: "Маркетплейс" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Подключения" })).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "Основная навигация" });
     for (const t of ["Дашборд", "P&L отчёт", "Подключения", "Расходы и корректировки", "Настройки"]) expect(nav).toHaveTextContent(t);
     expect(nav).not.toHaveTextContent("Администрирование");
@@ -46,10 +46,11 @@ describe("вход и защита маршрутов", () => {
     expect(await screen.findByRole("link", { name: "Администрирование" })).toBeInTheDocument();
   });
 
-  it("обычный пользователь не видит админку даже по прямой ссылке", async () => {
-    mockFetch({ "GET /api/v1/auth/me": me("admin", false) });
+  it("обычный пользователь по ссылке на админку попадает на «Подключения», без текста об отказе", async () => {
+    mockFetch({ "GET /api/v1/auth/me": me("admin", false), [`GET /api/v1/orgs/${ORG}/seller-accounts`]: [] });
     renderApp("/admin");
-    expect(await screen.findByText("Нет доступа")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Подключения" })).toBeInTheDocument();
+    expect(screen.queryByText(/Нет доступа/)).toBeNull();
   });
 
   it("выход возвращает на экран входа", async () => {

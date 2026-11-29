@@ -432,3 +432,7 @@ table.rep thead th.num, table.plain th.num { text-align: left; }
 .view-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 14px; margin: 0 0 14px; border: 1px solid #f0d9a8; border-radius: 8px; background: #fff8e8; font-size: 13px; }
 .org-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .org-row .inline-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex: 1; } .org-row .inline-form input { flex: 1; min-width: 180px; }
+
+/* P&L: заголовки строк слева, небольшой отступ от края таблицы */
+table.rep tbody th, table.rep tbody th.sticky-col { text-align: left; padding-left: calc(20px + var(--lvl, 0) * 16px); }
+table.rep thead th.sticky-col { text-align: left; padding-left: 20px; }
