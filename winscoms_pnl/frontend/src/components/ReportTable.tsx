@@ -30,7 +30,7 @@ export default function ReportTable({ data, label }: { data: CalcValues; label: 
                   : cols.map((c) => {
                     if (c === "total" && !f.show_total) return <td key={c} className="num muted">—</td>;
                     const v = f.values[c];
-                    if (v === null || v === undefined) return <td key={c} className="num"><span className="cell-missing">нет данных</span></td>;
+                    if (v === null || v === undefined) return <td key={c} className="num muted">—</td>;
                     const { text, negative } = formatCell(v, f);
                     return <td key={c} className={`num ${negative ? "neg" : ""}`}>{text}</td>;
                   })}

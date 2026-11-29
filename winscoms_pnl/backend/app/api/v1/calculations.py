@@ -11,6 +11,7 @@ from app.calc import catalog as cat
 from app.db.session import get_session
 from app.services import calculations as svc
 from app.services import dashboard as dash
+from app.services import report_filters as rfs
 from app.services.auth import AuthContext
 
 admin_router = APIRouter(prefix="/admin/calculations", tags=["calculations"])
@@ -57,6 +58,24 @@ class DefUpdate(BaseModel):
     position: int | None = None
     display: DisplayIn | None = None
     filters: list[FilterIn] | None = Field(default=None, max_length=10)
+
+
+class FilterDefIn(BaseModel):
+    """Фильтр отчёта: подпись в панели фильтров + поле данных, по значениям которого фильтруются все расчёты."""
+    name: str = Field(min_length=1, max_length=80)
+    field: str = Field(min_length=1, max_length=80)
+    is_active: bool = True
+    position: int | None = None
+
+
+class FilterDefOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    report: str
+    name: str
+    field: str
+    position: int
+    is_active: bool
 
 
 class ReorderIn(BaseModel):
@@ -176,6 +195,29 @@ async def delete(report: str, code: str, request: Request, ctx: AuthContext = De
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@admin_router.get("/{report}/filters", response_model=list[FilterDefOut])
+async def list_report_filters(report: str, _: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    svc.check_report(report)
+    return await rfs.list_filters(db, report)
+
+
+@admin_router.post("/{report}/filters", response_model=FilterDefOut, status_code=status.HTTP_201_CREATED)
+async def create_report_filter(report: str, body: FilterDefIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    return await rfs.create(db, report=report, name=body.name, field=body.field, is_active=body.is_active, user_id=ctx.user.id, ip=client_ip(request))
+
+
+@admin_router.put("/{report}/filters/{filter_id}", response_model=FilterDefOut)
+async def update_report_filter(report: str, filter_id: uuid.UUID, body: FilterDefIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    return await rfs.update(db, report=report, filter_id=filter_id, name=body.name, field=body.field, is_active=body.is_active, position=body.position,
+                            user_id=ctx.user.id, ip=client_ip(request))
+
+
+@admin_router.delete("/{report}/filters/{filter_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_report_filter(report: str, filter_id: uuid.UUID, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    await rfs.delete(db, report=report, filter_id=filter_id, user_id=ctx.user.id, ip=client_ip(request))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @admin_router.put("/{report}/order", status_code=status.HTTP_204_NO_CONTENT)
 async def reorder(report: str, body: ReorderIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
     await svc.reorder(db, report=report, codes=body.codes, user_id=ctx.user.id, ip=client_ip(request))
@@ -191,21 +233,38 @@ async def versions(report: str, code: str, _: AuthContext = Depends(require_plat
 @org_router.get("/reports/calculations")
 async def calculated_values(
     marketplace: str, date_from: date, date_to: date, granularity: str = Query("month", pattern="^(total|day|week|month|quarter)$"),
-    account_id: uuid.UUID | None = None, oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session),
+    account_id: uuid.UUID | None = None, filters: str | None = Query(None, max_length=4000),
+    oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session),
 ):
     """Значения расчётных полей выбранного отчёта (маркетплейса) для организации — читается в P&L и на дашборде."""
     if date_to < date_from:
         raise HTTPException(422, "date_to раньше date_from")
     svc.check_report(marketplace)
-    return await svc.evaluate(db, org_id=oc.org_id, report=marketplace, d1=date_from, d2=date_to, granularity=granularity, account_id=account_id)
+    return await svc.evaluate(db, org_id=oc.org_id, report=marketplace, d1=date_from, d2=date_to, granularity=granularity, account_id=account_id,
+                              row_filters=await rfs.selected(db, filters))
 
 
 @org_router.get("/reports/dashboard")
 async def dashboard(
     date_from: date, date_to: date, granularity: str = Query("month", pattern="^(total|day|week|month|quarter)$"),
-    account_id: uuid.UUID | None = None, oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session),
+    account_id: uuid.UUID | None = None, filters: str | None = Query(None, max_length=4000),
+    oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session),
 ):
     """Дашборд: ключевые показатели, значения по магазинам и динамика — только по формулам администратора."""
     if date_to < date_from:
         raise HTTPException(422, "date_to раньше date_from")
-    return await dash.build_dashboard(db, org_id=oc.org_id, d1=date_from, d2=date_to, granularity=granularity, account_id=account_id)
+    return await dash.build_dashboard(db, org_id=oc.org_id, d1=date_from, d2=date_to, granularity=granularity, account_id=account_id,
+                                      row_filters=await rfs.selected(db, filters))
+
+
+@org_router.get("/report-filters")
+async def report_filters(oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session)):
+    """Фильтры для панели отчётов (создаёт администратор): порядок — по отчёту и позиции; report показывает, к какому маркетплейсу относится."""
+    return [{"id": str(f.id), "report": f.report, "report_title": rfs.titles().get(f.report, f.report), "name": f.name, "field": f.field, "position": f.position}
+            for f in await rfs.list_filters(db, only_active=True)]
+
+
+@org_router.get("/report-filters/{filter_id}/values")
+async def report_filter_values(filter_id: uuid.UUID, q: str = "", oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session)):
+    """Значения поля фильтра из данных организации — список выбора в панели фильтров."""
+    return await rfs.values(db, oc.org_id, filter_id, q)

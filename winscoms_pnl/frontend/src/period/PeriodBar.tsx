@@ -1,32 +1,49 @@
 import { api } from "../api/client";
-import type { SellerAccount } from "../api/types";
+import type { ReportFilterDef, SellerAccount } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import DateRangePicker from "../components/DateRangePicker";
 import { useAsync } from "../hooks";
 import { GRANS, presets, usePeriod, type Gran } from "./PeriodContext";
 
-/** Общий фильтр отчётов: быстрый период (список), календарь диапазона, детализация; на дашборде — ещё и магазин.
- *  Подписей над полями нет — назначение видно по содержимому, для скринридеров заданы aria-label. */
-export default function PeriodBar({ stores = false }: { stores?: boolean }) {
-  const { period, problem, setPreset, setRange, setGran, store, setStore } = usePeriod();
+/** Фильтр, созданный администратором в настройках расчётов: список значений поля данных. Цвет показывает маркетплейс:
+ *  Wildberries — фиолетовый, Ozon — синий. Выбранное значение действует на все значения отчёта этого маркетплейса. */
+function AdminFilter({ org, f }: { org: string; f: ReportFilterDef }) {
+  const { filterValues, setFilterValue } = usePeriod();
+  const values = useAsync(() => api.get<string[]>(`/orgs/${org}/report-filters/${f.id}/values`), [org, f.id]);
+  const cur = filterValues[f.id] ?? "";
+  const opts = values.data ?? [];
+  return (
+    <select className={`flt flt-${f.report}`} aria-label={`${f.name} (${f.report_title})`} title={`${f.name} · ${f.report_title}`} value={cur} onChange={(e) => setFilterValue(f.id, e.target.value)}>
+      <option value="">{f.name}: все</option>
+      {cur && !opts.includes(cur) && <option value={cur}>{f.name}: {cur}</option>}
+      {opts.map((v) => <option key={v} value={v}>{f.name}: {v}</option>)}
+    </select>
+  );
+}
+
+/** Единая панель фильтров над линией. Порядок: календарь, быстрый период, детализация, магазин, затем фильтры администратора.
+ *  Не помещаются в одну строку — переносятся на следующую. Подписей над полями нет, назначение задано в aria-label. */
+export default function PeriodBar({ mode = "dashboard" }: { mode?: "dashboard" | "pnl" }) {
+  const { period, problem, setPreset, setRange, setGran, store, setStore, marketplace } = usePeriod();
   const { orgId } = useAuth();
-  const accounts = useAsync(() => api.get<SellerAccount[]>(`/orgs/${orgId}/seller-accounts`), [orgId], stores && !!orgId);
+  const accounts = useAsync(() => api.get<SellerAccount[]>(`/orgs/${orgId}/seller-accounts`), [orgId], !!orgId);
+  const filters = useAsync(() => api.get<ReportFilterDef[]>(`/orgs/${orgId}/report-filters`), [orgId], !!orgId);
+  const shown = (filters.data ?? []).filter((f) => mode === "dashboard" || f.report === marketplace);       // на P&L — фильтры выбранного маркетплейса
   return (
     <div className="period-bar" role="group" aria-label="Фильтры отчётов">
-      <select aria-label="Период" value={period.preset} onChange={(e) => setPreset(e.target.value)}>
-        {presets().map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-        {period.preset === "custom" && <option value="custom" disabled>Свой период</option>}
-      </select>
       <DateRangePicker from={period.from} to={period.to} onChange={setRange} />
+      <select aria-label="Период" value={period.preset === "custom" ? "" : period.preset} onChange={(e) => setPreset(e.target.value)}>
+        {period.preset === "custom" && <option value="" hidden>Период</option>}
+        {presets().map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+      </select>
       <select aria-label="Детализация" value={period.gran} onChange={(e) => setGran(e.target.value as Gran)}>
         {GRANS.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
       </select>
-      {stores && (
-        <select aria-label="Магазин" value={store} onChange={(e) => setStore(e.target.value)}>
-          <option value="">Все магазины</option>
-          {(accounts.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-        </select>
-      )}
+      <select aria-label="Магазин" value={store} onChange={(e) => setStore(e.target.value)}>
+        <option value="">Все магазины</option>
+        {(accounts.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+      </select>
+      {orgId && shown.map((f) => <AdminFilter key={f.id} org={orgId} f={f} />)}
       {problem && <span className="period-problem" role="alert">{problem}</span>}
     </div>
   );

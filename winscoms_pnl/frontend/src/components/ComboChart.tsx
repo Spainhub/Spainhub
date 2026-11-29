@@ -2,7 +2,7 @@ import { useId, useRef, useState } from "react";
 import type { DashCombo } from "../api/types";
 import { formatCell } from "../utils/calcFormat";
 import { compact, periodLabel } from "../utils/format";
-import { PALETTE } from "./StackedBars";
+import { PALETTE, gradientCss } from "./StackedBars";
 
 type F = DashCombo["fields"][number];
 const H = 280, PAD = { l: 68, r: 56, t: 24, b: 40 };
@@ -84,13 +84,13 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
         ))}
       </svg>
       <ul className="legend-list">
-        {bars.map((f) => <li key={f.code}><i className="sw" style={{ background: color(f) }} />{f.name}</li>)}
+        {bars.map((f) => <li key={f.code}><i className="sw" style={{ background: gradientCss(color(f)) }} />{f.name}</li>)}
         {lines.map((l, i) => <li key={l.f.code}><i className="sw line" style={{ background: `linear-gradient(90deg, ${PALETTE[(i + 1) % PALETTE.length]}, ${PALETTE[(i + 2) % PALETTE.length]})` }} />{pcts.length ? `${l.f.name} (правая шкала)` : `Тренд: ${l.f.name}`}</li>)}
       </ul>
       {tip && (
         <div className="chart-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, (box.current?.clientWidth ?? 600) - 240), top: Math.max(0, tip.y - 12) }}>
           <b>{periodLabel(periods[tip.i])}</b>
-          <ul>{data.fields.map((f) => <li key={f.code}><i className="sw" style={{ background: color(f) }} />{f.name}: <b>{f.series[periods[tip.i]] == null ? "нет данных" : formatCell(f.series[periods[tip.i]], { ...f, negative_style: "plain" }).text}</b></li>)}</ul>
+          <ul>{data.fields.filter((f) => f.series[periods[tip.i]] != null).map((f) => <li key={f.code}><i className="sw" style={{ background: gradientCss(color(f)) }} />{f.name}: <b>{formatCell(f.series[periods[tip.i]], { ...f, negative_style: "plain" }).text}</b></li>)}</ul>
         </div>
       )}
     </div>

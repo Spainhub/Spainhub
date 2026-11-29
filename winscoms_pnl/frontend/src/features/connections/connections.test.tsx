@@ -25,7 +25,7 @@ describe("подключения", () => {
     expect(screen.getByText("Подключён")).toBeInTheDocument();
     expect(screen.getByText("•••• ab12")).toBeInTheDocument();
     expect(await screen.findByText("Готово")).toBeInTheDocument();
-    expect(screen.getByText(/2 строк требуют внимания/)).toBeInTheDocument();
+    expect(screen.getByText(/2 строки требуют внимания/)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/eyJ|SECRET/);
   });
 
@@ -189,5 +189,18 @@ describe("подключения", () => {
     expect(help).toHaveTextContent("без риска случайных изменений");
     expect(screen.getByText("Дополнительно: отзывы и реклама")).toBeInTheDocument();
     expect(screen.getByText(/данные за последние 3 месяца загрузятся автоматически, дальше обновление идёт каждый день/)).toBeInTheDocument();
+  });
+
+  it("уведомление о строках, требующих внимания: правильное склонение и честная формулировка", async () => {
+    for (const [n, text] of [[1, "1 строка требует внимания"], [3, "3 строки требуют внимания"], [5, "5 строк требуют внимания"], [11, "11 строк требуют внимания"], [21, "21 строка требует внимания"]] as const) {
+      mockFetch({ ...routes(), [`GET ${B}/a1/normalization`]: { ...summary, needs_attention: n } });
+      const r = renderApp("/connections");
+      const note = await screen.findByRole("status", {}, { timeout: 2000 }).catch(() => null);
+      expect(await screen.findByText(new RegExp(text))).toBeInTheDocument();
+      expect(document.body.textContent).toContain("Формулы учитывают такие строки как есть");
+      expect(document.body.textContent).not.toContain("не входят в P&L");
+      void note;
+      r.unmount();
+    }
   });
 });

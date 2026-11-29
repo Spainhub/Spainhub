@@ -53,3 +53,6 @@ export interface Dashboard {
   has_formulas: boolean; has_data: boolean; account_id?: string | null; kpis: DashKpi[]; chart_fields: DashChartField[]; stores: DashStore[];
   combo: DashCombo | null; pie: DashPie | null;
 }
+
+export interface ReportFilterDef { id: string; report: Marketplace; report_title: string; name: string; field: string; position: number }
+export interface ReportFilterAdmin { id: string; report: Marketplace; name: string; field: string; position: number; is_active: boolean }

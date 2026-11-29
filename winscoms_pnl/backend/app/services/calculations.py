@@ -289,8 +289,11 @@ def _fmt(v: Decimal | None, output_type: str, decimals: int | None = None) -> st
     return str(v.quantize(Decimal(1).scaleb(-n), rounding=ROUND_HALF_UP))
 
 
-async def _run(db: AsyncSession, report: str, items, defs, params: dict, granularity: str, with_account: bool):
+async def _run(db: AsyncSession, report: str, items, defs, params: dict, granularity: str, with_account: bool, row_filters: list | None = None):
     ctx = Ctx(await catalog_for(db, report), defs)
+    if row_filters:                                               # выбранные в панели фильтры: действуют на все агрегации всех полей
+        from app.calc.compile import filter_sql
+        ctx.stack.append([filter_sql(ctx, f) for f in row_filters])
     sql = build_query(ctx, items, granularity=granularity, with_account=with_account)
     async with db.begin_nested():                                 # ошибка SQL не должна ломать остальную транзакцию
         return (await db.execute(text(sql), {**ctx.params, **params})).all()
@@ -298,7 +301,7 @@ async def _run(db: AsyncSession, report: str, items, defs, params: dict, granula
 
 async def evaluate(db: AsyncSession, *, org_id: uuid.UUID, report: str, d1: date, d2: date, granularity: str,
                    account_id: uuid.UUID | None = None, codes: tuple[str, ...] | None = None,
-                   extra: tuple[str, str, str] | None = None, extra_filters: list | None = None) -> dict:
+                   extra: tuple[str, str, str] | None = None, extra_filters: list | None = None, row_filters: list | None = None) -> dict:
     """Значения активных расчётных полей отчёта по периодам. extra=(код, формула, тип) — несохранённое поле для предпросмотра.
 
     Нет строк данных в периоде → None («нет данных»), а не 0. Ошибка одного поля не мешает остальным."""
@@ -328,18 +331,19 @@ async def evaluate(db: AsyncSession, *, org_id: uuid.UUID, report: str, d1: date
     items = [(c, *compiled[c]) for c in want]
     params = {"org": org_id, "mp": report, "d1": d1, "d2": d2, "acc": account_id}
     with_acc = account_id is not None
+    rf = [f for f in (row_filters or []) if f.get("report") in (None, report)]      # фильтр WB не действует на Ozon и наоборот
 
     async def compute(gran: str) -> dict[str, dict]:
         if not want:
             return {}
         try:
-            rows = await _run(db, report, [(c, *compiled[c]) for c in want], compiled, params, gran, with_acc)
+            rows = await _run(db, report, [(c, *compiled[c]) for c in want], compiled, params, gran, with_acc, rf)
             return {c: {row[0]: row[1 + i] for row in rows} for i, c in enumerate(want)}
         except SQLAlchemyError:
             per: dict[str, dict] = {}
             for c in want:                                        # один сбойный расчёт не должен прятать остальные
                 try:
-                    r = await _run(db, report, [(c, *compiled[c])], compiled, params, gran, with_acc)
+                    r = await _run(db, report, [(c, *compiled[c])], compiled, params, gran, with_acc, rf)
                     per[c] = {row[0]: row[1] for row in r}
                 except SQLAlchemyError:
                     errors[c] = "Не удалось вычислить: проверьте формулу и данные"

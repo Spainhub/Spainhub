@@ -45,7 +45,11 @@ describe("дашборд: ключевые показатели и диагра�
     expect(bars.map((b) => b.getAttribute("data-bar"))).toEqual(["s1", "s2", "s3"]);                 // каждый магазин — отдельный столбец
     expect(bars[0].querySelectorAll("rect.seg")).toHaveLength(2);                                      // выручка + расходы
     expect(bars[2].querySelectorAll("rect.seg")).toHaveLength(1);                                      // у Ozon нет значения «расходы» — нулевой сегмент не рисуем
-    expect(bars[0].querySelector("rect.seg")).toHaveAttribute("fill", "#336699");                      // цвет из настроек поля
+    const fill = bars[0].querySelector("rect.seg")!.getAttribute("fill")!;
+    expect(fill).toMatch(/^url\(#/);                                                                  // сегменты — с градиентом
+    const grad = chart.querySelector(fill.slice(4, -1))!;
+    expect(grad.tagName.toLowerCase()).toBe("lineargradient");
+    expect(grad.querySelector("stop")).toHaveAttribute("stop-color", "#336699");                       // цвет из настроек поля
     await userEvent.hover(bars[0].querySelector("rect.seg")!);
     await waitFor(() => expect(document.querySelector(".chart-tip")).not.toBeNull());
     const t = document.querySelector(".chart-tip") as HTMLElement;
@@ -55,14 +59,25 @@ describe("дашборд: ключевые показатели и диагра�
     expect(t).toHaveTextContent("77%");                                                               // доля сегмента в столбце
   });
 
-  it("динамика: переключение показателя; проценты в динамику не попадают", async () => {
-    mockFetch(base({ [DASH]: dashboard({ kpis: [...dashboard().kpis, kpi({ code: "costs", name: "Расходы", total: "35000.00", by_marketplace: [{ marketplace: "wildberries", title: "Wildberries", value: "35000.00", previous: null }], series: { "2026-06": "1", "2026-07": "2" }, series_by_marketplace: { wildberries: { "2026-06": "10000.00", "2026-07": "35000.00" } } })] }) }));
+  it("динамика без фильтров и переключателей: по первому показателю; проценты в динамику не попадают", async () => {
+    mockFetch(base({ [DASH]: dashboard({ kpis: [dashboard().kpis[1], dashboard().kpis[0]] }) }));      // первым идёт процентный «Маржа»
     renderApp("/");
-    const group = await screen.findByRole("group", { name: "Показатель динамики" });
-    expect(within(group).queryByRole("button", { name: "Маржа" })).toBeNull();
     expect(await screen.findByRole("img", { name: "Динамика: Выручка" })).toBeInTheDocument();
-    await userEvent.click(within(group).getByRole("button", { name: "Расходы" }));
-    expect(await screen.findByRole("img", { name: "Динамика: Расходы" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Показатель динамики" })).toBeNull();
+    const card = screen.getByText("Динамика: Выручка").closest("section")!;
+    expect(within(card).queryByRole("button")).toBeNull();                                           // переключателей нет
+    expect(within(card).queryByRole("combobox")).toBeNull();
+  });
+
+  it("в диаграммах нет «н/д» и «нет данных»: у пустых элементов — ничего, строки без значения не попадают в подсказку", async () => {
+    mockFetch(base({ [DASH]: dashboard() }));
+    renderApp("/");
+    const chart = await screen.findByRole("img", { name: "Показатели по магазинам" });
+    await userEvent.hover(chart.querySelectorAll("[data-bar='s3'] rect.seg")[0]);                    // у Ozon нет значения «расходы»
+    await waitFor(() => expect(document.querySelector(".chart-tip")).not.toBeNull());
+    expect(document.querySelector(".chart-tip")).not.toHaveTextContent("нет данных");
+    expect(document.querySelector(".chart-tip")).not.toHaveTextContent("Расходы");
+    expect(document.body.textContent).not.toMatch(/н\/д|N\/A|n\/d/i);
   });
 
   it("«Начало работы» — компактно и внизу страницы, после диаграмм", async () => {
@@ -142,7 +157,8 @@ describe("общий фильтр периода", () => {
     await waitFor(() => expect(calls.at(-1)!.searchParams.get("date_from")).toBe(`${ym}-05`));
     expect(calls.at(-1)!.searchParams.get("date_to")).toBe(`${ym}-20`);
     expect(screen.queryByRole("dialog", { name: "Выбор периода" })).toBeNull();                 // после выбора закрывается
-    expect(screen.getByLabelText("Период")).toHaveValue("custom");                              // быстрый период помечен как «свой»
+    expect(screen.getByLabelText("Период")).toHaveValue("");                                    // «своего периода» в списке нет: поле просто пустое
+    expect(screen.queryByRole("option", { name: "Свой период" })).toBeNull();
   });
 
   it("диапазон можно протянуть мышью от начальной даты к конечной; Esc закрывает без изменений", async () => {
@@ -183,7 +199,7 @@ describe("общий фильтр периода", () => {
       expect(p.get("granularity")).toBe("quarter");
     });
     expect(screen.getByLabelText("Период")).toHaveValue("last");
-    expect(screen.queryByLabelText("Магазин")).toBeNull();                                      // фильтр магазина — только на дашборде
+    expect(screen.getByLabelText("Магазин")).toBeInTheDocument();                              // магазин — в той же общей панели и на P&L
   });
 });
 
