@@ -105,6 +105,11 @@ def filter_sql(ctx: Ctx, f: dict) -> str:
     key = f["field"]
     if key not in ctx.catalog:
         raise CalcError(f"Фильтр: поля «{key}» нет в данных этого отчёта")
+    if f["op"] == "contains":                                  # поиск по вхождению без учёта регистра; % и _ из ввода — обычные символы
+        needle = str(f["value"]).strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        if not needle:
+            raise CalcError("Фильтр: укажите значение")
+        return f"({_text(ctx, key)} ILIKE {ctx.p('%' + needle + '%')} ESCAPE '\\')"
     parts = [_criterion_sql(ctx, key, c) for c in filter_criteria(f)]
     if not parts:
         raise CalcError("Фильтр: укажите значение")

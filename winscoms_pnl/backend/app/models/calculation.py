@@ -83,6 +83,7 @@ class ReportFilter(Base):
     report: Mapped[str] = mapped_column(String(32))                       # wildberries | ozon
     name: Mapped[str] = mapped_column(String(80))                         # подпись в панели фильтров
     field: Mapped[str] = mapped_column(String(80))                        # ключ поля данных (из каталога полей отчёта)
+    kind: Mapped[str] = mapped_column(String(16), server_default="select")   # select — список значений · text — поле ввода (поиск «содержит»)
     position: Mapped[int] = mapped_column(Integer, server_default="0")
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))

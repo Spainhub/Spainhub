@@ -64,6 +64,7 @@ class FilterDefIn(BaseModel):
     """Фильтр отчёта: подпись в панели фильтров + поле данных, по значениям которого фильтруются все расчёты."""
     name: str = Field(min_length=1, max_length=80)
     field: str = Field(min_length=1, max_length=80)
+    kind: str = "select"                      # select — список значений · text — поле ввода для поиска
     is_active: bool = True
     position: int | None = None
 
@@ -74,6 +75,7 @@ class FilterDefOut(BaseModel):
     report: str
     name: str
     field: str
+    kind: str
     position: int
     is_active: bool
 
@@ -203,12 +205,12 @@ async def list_report_filters(report: str, _: AuthContext = Depends(require_plat
 
 @admin_router.post("/{report}/filters", response_model=FilterDefOut, status_code=status.HTTP_201_CREATED)
 async def create_report_filter(report: str, body: FilterDefIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
-    return await rfs.create(db, report=report, name=body.name, field=body.field, is_active=body.is_active, user_id=ctx.user.id, ip=client_ip(request))
+    return await rfs.create(db, report=report, name=body.name, field=body.field, kind=body.kind, is_active=body.is_active, user_id=ctx.user.id, ip=client_ip(request))
 
 
 @admin_router.put("/{report}/filters/{filter_id}", response_model=FilterDefOut)
 async def update_report_filter(report: str, filter_id: uuid.UUID, body: FilterDefIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
-    return await rfs.update(db, report=report, filter_id=filter_id, name=body.name, field=body.field, is_active=body.is_active, position=body.position,
+    return await rfs.update(db, report=report, filter_id=filter_id, name=body.name, field=body.field, kind=body.kind, is_active=body.is_active, position=body.position,
                             user_id=ctx.user.id, ip=client_ip(request))
 
 
@@ -260,7 +262,7 @@ async def dashboard(
 @org_router.get("/report-filters")
 async def report_filters(oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session)):
     """Фильтры для панели отчётов (создаёт администратор): порядок — по отчёту и позиции; report показывает, к какому маркетплейсу относится."""
-    return [{"id": str(f.id), "report": f.report, "report_title": rfs.titles().get(f.report, f.report), "name": f.name, "field": f.field, "position": f.position}
+    return [{"id": str(f.id), "report": f.report, "report_title": rfs.titles().get(f.report, f.report), "name": f.name, "field": f.field, "kind": f.kind, "position": f.position}
             for f in await rfs.list_filters(db, only_active=True)]
 
 

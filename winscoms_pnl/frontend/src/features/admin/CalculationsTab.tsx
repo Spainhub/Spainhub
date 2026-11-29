@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../../api/client";
-import type { ReportFilterAdmin, CalcDef, CalcDisplay, CalcFieldInfo, CalcFilter, CalcOutput, CalcValidation, CalcVersion, FilterOp, NegativeStyle, Organization, RowStyle } from "../../api/types";
+import type { ReportFilterKind, ReportFilterAdmin, CalcDef, CalcDisplay, CalcFieldInfo, CalcFilter, CalcOutput, CalcValidation, CalcVersion, FilterOp, NegativeStyle, Organization, RowStyle } from "../../api/types";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Modal, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
 import { formatCell } from "../../utils/calcFormat";
@@ -339,7 +339,7 @@ function ValueInput({ base, index, filter, onChange }: { base: string; index: nu
  *  Выбранное значение ограничивает строки данных во всех расчётных значениях этого маркетплейса. */
 function ReportFilters({ report, base, fields }: { report: string; base: string; fields: CalcFieldInfo[] }) {
   const list = useAsync(() => api.get<ReportFilterAdmin[]>(`${base}/filters`), [base]);
-  const [form, setForm] = useState<{ id?: string; name: string; field: string; is_active: boolean } | null>(null);
+  const [form, setForm] = useState<{ id?: string; name: string; field: string; kind: ReportFilterKind; is_active: boolean } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { setForm(null); setErr(null); }, [report]);
@@ -348,7 +348,7 @@ function ReportFilters({ report, base, fields }: { report: string; base: string;
     if (!form) return;
     setBusy(true); setErr(null);
     try {
-      const body = { name: form.name.trim(), field: form.field, is_active: form.is_active };
+      const body = { name: form.name.trim(), field: form.field, kind: form.kind, is_active: form.is_active };
       if (form.id) await api.put(`${base}/filters/${form.id}`, body); else await api.post(`${base}/filters`, body);
       setForm(null); list.reload();
     } catch (x) { setErr(x instanceof ApiError ? x.message : "Не удалось сохранить"); } finally { setBusy(false); }
@@ -360,7 +360,7 @@ function ReportFilters({ report, base, fields }: { report: string; base: string;
   const label = (key: string) => { const f = fields.find((x) => x.key === key); return f && f.label !== f.key ? `${f.label} (${key})` : key; };
 
   return (
-    <Card title="Фильтры отчёта" className="calc-filters-card" actions={<Button className="sm" onClick={() => { setErr(null); setForm({ name: "", field: "", is_active: true }); }}>+ Фильтр в панель</Button>}>
+    <Card title="Фильтры отчёта" className="calc-filters-card" actions={<Button className="sm" onClick={() => { setErr(null); setForm({ name: "", field: "", kind: "select", is_active: true }); }}>+ Фильтр в панель</Button>}>
       <p className="muted small">Появляются в панели фильтров над линией и действуют на все значения дашборда и P&L этого маркетплейса.</p>
       {list.loading && !list.data && <Spinner />}
       {list.error && <ErrorState message={list.error} onRetry={list.reload} />}
@@ -369,10 +369,10 @@ function ReportFilters({ report, base, fields }: { report: string; base: string;
         {list.data?.map((f) => (
           <li key={f.id} className="rf-row">
             <span className={`rf-chip rf-${f.report}`}>{f.name}</span>
-            <span className="muted small rf-field">{label(f.field)}</span>
+            <span className="muted small rf-field">{label(f.field)} · {f.kind === "text" ? "поле ввода" : "список"}</span>
             {!f.is_active && <Badge>выключен</Badge>}
             <span className="calc-move">
-              <button type="button" className="icon-btn" aria-label={`Изменить фильтр ${f.name}`} title="Изменить" onClick={() => { setErr(null); setForm({ id: f.id, name: f.name, field: f.field, is_active: f.is_active }); }}>✎</button>
+              <button type="button" className="icon-btn" aria-label={`Изменить фильтр ${f.name}`} title="Изменить" onClick={() => { setErr(null); setForm({ id: f.id, name: f.name, field: f.field, kind: f.kind ?? "select", is_active: f.is_active }); }}>✎</button>
               <button type="button" className="icon-btn" aria-label={`Удалить фильтр ${f.name}`} title="Удалить" onClick={() => remove(f)}>×</button>
             </span>
           </li>
@@ -385,6 +385,11 @@ function ReportFilters({ report, base, fields }: { report: string; base: string;
             <select value={form.field} onChange={(e) => setForm({ ...form, field: e.target.value })} required>
               <option value="">Выберите поле…</option>
               {fields.map((x) => <option key={x.key} value={x.key}>{x.label}{x.label !== x.key ? ` (${x.key})` : ""}</option>)}
+            </select>
+          </Field>
+          <Field label="Тип фильтра" hint={form.kind === "text" ? "Пользователь вводит текст — отбираются строки, где значение поля содержит его (без учёта регистра)" : "Пользователь выбирает одно значение из списка"}>
+            <select aria-label="Тип фильтра" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as ReportFilterKind })}>
+              <option value="select">Список значений</option><option value="text">Поле ввода (поиск)</option>
             </select>
           </Field>
           <label className="check"><input type="checkbox" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} /> Показывать в панели фильтров</label>

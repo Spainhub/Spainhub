@@ -125,3 +125,25 @@ async def test_numeric_field_filter_and_composition_with_own_filters(world, make
     r2 = await c.get(f"/api/v1/orgs/{org}/reports/calculations", params={"marketplace": "wildberries", "date_from": "2026-07-01", "date_to": "2026-07-31", "granularity": "total",
                                                                         "filters": json.dumps([{"id": f["id"], "value": "222"}])})
     assert {x["code"]: x["values"]["total"] for x in r2.json()["fields"]} == {"all": "50.00", "shoes": "0.00"}   # строка 222 — «Одежда», собственный фильтр её отсекает
+
+
+async def test_text_filter_searches_by_substring_case_insensitive(world, maker):
+    org = world["a"]["id"]
+    await seed(maker, org, "wildberries", [PS(100, 1, 111, "Обувь летняя"), PS(50, 1, 222, "Одежда"), PS(10, 1, 333, "50%_off")])
+    await define2(world, "rev", "[retailPriceWithDisc] * [quantity]", name="Выручка", on_dashboard=True)
+    r = await mk(world, "wildberries", "Поиск по категории", "subjectName", kind="text")
+    assert r.status_code == 201 and r.json()["kind"] == "text"
+    assert (await mk(world, "wildberries", "Плохой", "subjectName", kind="slider")).status_code == 422
+    fid = r.json()["id"]
+    c, _ = world["ua"]
+    assert [x["kind"] for x in (await c.get(f"/api/v1/orgs/{org}/report-filters")).json()] == ["text"]
+    q = {"date_from": "2026-07-01", "date_to": "2026-07-31", "granularity": "month"}
+    async def total(text_):
+        d = (await c.get(f"/api/v1/orgs/{org}/reports/dashboard", params={**q, "filters": json.dumps([{"id": fid, "value": text_}], ensure_ascii=False)})).json()
+        return {k["code"]: k["total"] for k in d["kpis"]}["rev"]
+    assert await total("ОБУВ") == "100.00"                  # часть слова, без учёта регистра
+    assert await total("одежд") == "50.00"
+    assert await total("%") == "10.00"                      # % и _ — обычные символы, не шаблон
+    assert await total("_") == "10.00"
+    assert await total("нет такого") == "0.00"
+    assert await total("") == "160.00"                      # пустой ввод = без фильтра
