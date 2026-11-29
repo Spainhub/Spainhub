@@ -27,7 +27,7 @@ _cache: dict[str, tuple[float, dict[str, FieldInfo]]] = {}
 
 
 DISPLAY_DEFAULTS = {"row_style": "normal", "level": 0, "decimals": None, "unit": None, "negative_style": "red", "show_total": True,
-                    "description": None, "color": None, "on_dashboard": False, "in_chart": False}
+                    "description": None, "color": None, "on_dashboard": False, "in_chart": False, "in_combo": False, "in_pie": False}
 ROW_STYLES = ("normal", "subtotal", "header", "memo")
 NEGATIVE_STYLES = ("red", "parens", "plain")
 
@@ -47,15 +47,47 @@ def clean_display(raw: dict | None) -> dict:
     d["description"] = (d["description"] or "").strip()[:500] or None
     if d["color"] is not None and not re.fullmatch(r"#[0-9a-fA-F]{6}", d["color"] or ""):
         raise HTTPException(422, "Цвет — в формате #rrggbb")
-    for k in ("show_total", "on_dashboard", "in_chart"):
+    for k in ("show_total", "on_dashboard", "in_chart", "in_combo", "in_pie"):
         d[k] = bool(d[k])
     if d["row_style"] == "header":                                  # заголовок раздела — без значений
-        d.update(on_dashboard=False, in_chart=False, show_total=False)
+        d.update(on_dashboard=False, in_chart=False, in_combo=False, in_pie=False, show_total=False)
     return d
 
 
 def display_of(f: CalculationField) -> dict:
     return {k: getattr(f, k) for k in DISPLAY_DEFAULTS}
+
+
+MAX_FILTERS = 10
+FILTER_OPS = ("=", "<>", ">", "<", ">=", "<=", "in")
+
+
+def clean_filters(raw: list | None, catalog: dict[str, FieldInfo]) -> list[dict]:
+    """Условия отбора строк данных для всей формулы: [{field, op, value}]. Проверяются поле, оператор и значение."""
+    from app.calc.compile import filter_criteria
+    from app.calc.expr import parse_criterion
+    out: list[dict] = []
+    for i, f in enumerate(raw or [], 1):
+        field_, op, value = str((f or {}).get("field", "")).strip(), str((f or {}).get("op", "=")).strip(), str((f or {}).get("value", "")).strip()
+        where = f"Фильтр {i}"
+        if field_ not in catalog:
+            raise HTTPException(422, f"{where}: поля «{field_}» нет в данных этого отчёта")
+        if op not in FILTER_OPS:
+            raise HTTPException(422, f"{where}: оператор — один из {', '.join(FILTER_OPS)}")
+        if not value or len(value) > 500:
+            raise HTTPException(422, f"{where}: укажите значение (до 500 символов)")
+        if op == "in" and len([v for v in value.split(";") if v.strip()]) > 100:
+            raise HTTPException(422, f"{where}: не более 100 значений в списке")
+        item = {"field": field_, "op": op, "value": value}
+        try:
+            for c in filter_criteria(item):
+                parse_criterion(c, catalog[field_])
+        except CalcError as e:
+            raise HTTPException(422, f"{where}: {e.message}")
+        out.append(item)
+    if len(out) > MAX_FILTERS:
+        raise HTTPException(422, f"Не более {MAX_FILTERS} фильтров в расчёте")
+    return out
 
 
 def check_report(report: str) -> str:
@@ -94,10 +126,14 @@ def analyze_for(expression: str, catalog: dict[str, FieldInfo], known: set[str],
     return analyze(expression, catalog, known_calcs=known - ({self_code} if self_code else set()), self_code=self_code)
 
 
-async def validate(db: AsyncSession, report: str, expression: str, *, code: str | None = None) -> dict:
+async def validate(db: AsyncSession, report: str, expression: str, *, code: str | None = None, filters: list | None = None) -> dict:
     """Проверка формулы без сохранения. Ошибки формулы возвращаются как данные (ok=false), а не как HTTP-ошибка."""
     check_report(report)
     catalog = await catalog_for(db, report, fresh=True)
+    try:
+        clean_filters(filters, catalog)
+    except HTTPException as e:
+        return {"ok": False, "error": {"message": str(e.detail), "pos": None}}
     defs = [d for d in await list_defs(db, report, only_active=True) if d.row_style != "header"]
     known = {d.code for d in defs}
     try:
@@ -117,7 +153,7 @@ async def validate(db: AsyncSession, report: str, expression: str, *, code: str 
 def _snapshot(db: AsyncSession, f: CalculationField, action: str, user_id) -> None:
     db.add(CalculationFieldVersion(
         field_id=f.id, report=f.report, code=f.code, version=f.version, action=action, name=f.name, expression=f.expression,
-        output_type=f.output_type, is_active=f.is_active, display=display_of(f), changed_by=user_id))
+        output_type=f.output_type, is_active=f.is_active, display={**display_of(f), "filters": f.filters or []}, changed_by=user_id))
 
 
 async def _validated(db, report, code, expression, is_active) -> None:
@@ -127,7 +163,7 @@ async def _validated(db, report, code, expression, is_active) -> None:
 
 
 async def create(db: AsyncSession, *, report: str, code: str, name: str, expression: str, output_type: str, is_active: bool,
-                 user_id, ip, display: dict | None = None) -> CalculationField:
+                 user_id, ip, display: dict | None = None, filters: list | None = None) -> CalculationField:
     check_report(report)
     _check_meta(code, name, output_type)
     existing = await list_defs(db, report)
@@ -136,6 +172,7 @@ async def create(db: AsyncSession, *, report: str, code: str, name: str, express
     if any(d.code == code for d in existing):
         raise HTTPException(409, f"Поле с кодом «{code}» уже есть в этом отчёте")
     disp = clean_display(display)
+    flt = clean_filters(filters, await catalog_for(db, report, fresh=True)) if disp["row_style"] != "header" else []
     if disp["row_style"] == "header":
         expression = ""
     else:
@@ -143,7 +180,7 @@ async def create(db: AsyncSession, *, report: str, code: str, name: str, express
             raise HTTPException(422, "Введите формулу")
         await _validated(db, report, code, expression, is_active)
     f = CalculationField(report=report, code=code, name=name.strip(), expression=expression.strip(), output_type=output_type,
-                         is_active=is_active, position=max([d.position for d in existing], default=0) + 10, created_by=user_id, updated_by=user_id, **disp)
+                         is_active=is_active, position=max([d.position for d in existing], default=0) + 10, created_by=user_id, updated_by=user_id, filters=flt, **disp)
     db.add(f)
     await db.flush()
     _snapshot(db, f, "create", user_id)
@@ -171,7 +208,7 @@ async def dependents(db: AsyncSession, report: str, code: str) -> list[str]:
 
 
 async def update(db: AsyncSession, *, report: str, code: str, name: str, expression: str, output_type: str, is_active: bool,
-                 position: int | None, user_id, ip, display: dict | None = None) -> CalculationField:
+                 position: int | None, user_id, ip, display: dict | None = None, filters: list | None = None) -> CalculationField:
     check_report(report)
     f = await get(db, report, code)
     _check_meta(None, name, output_type)
@@ -198,6 +235,10 @@ async def update(db: AsyncSession, *, report: str, code: str, name: str, express
     f.name, f.expression, f.output_type, f.is_active = name.strip(), expression.strip(), output_type, is_active
     for k, v in disp.items():
         setattr(f, k, v)
+    if disp["row_style"] == "header":
+        f.filters = []
+    elif filters is not None:
+        f.filters = clean_filters(filters, await catalog_for(db, report, fresh=True))
     if position is not None:
         f.position = position
     f.version += 1
@@ -257,7 +298,7 @@ async def _run(db: AsyncSession, report: str, items, defs, params: dict, granula
 
 async def evaluate(db: AsyncSession, *, org_id: uuid.UUID, report: str, d1: date, d2: date, granularity: str,
                    account_id: uuid.UUID | None = None, codes: tuple[str, ...] | None = None,
-                   extra: tuple[str, str, str] | None = None) -> dict:
+                   extra: tuple[str, str, str] | None = None, extra_filters: list | None = None) -> dict:
     """Значения активных расчётных полей отчёта по периодам. extra=(код, формула, тип) — несохранённое поле для предпросмотра.
 
     Нет строк данных в периоде → None («нет данных»), а не 0. Ошибка одного поля не мешает остальным."""
@@ -270,14 +311,14 @@ async def evaluate(db: AsyncSession, *, org_id: uuid.UUID, report: str, d1: date
     compiled: dict[str, tuple[object, str]] = {}
     meta: list[dict] = []
     errors: dict[str, str] = {}
-    sources = [(d.code, d.name, d.expression, d.output_type, display_of(d)) for d in all_defs]
+    sources = [(d.code, d.name, d.expression, d.output_type, display_of(d), d.filters or []) for d in all_defs]
     if extra:
-        sources.append((extra[0], extra[0], extra[1], extra[2], clean_display(None)))
-    for code, name, expr, otype, disp in sources:
+        sources.append((extra[0], extra[0], extra[1], extra[2], clean_display(None), extra_filters or []))
+    for code, name, expr, otype, disp, flt in sources:
         if disp["row_style"] != "header":
             try:
                 a = analyze_for(expr, catalog, known | ({extra[0]} if extra else set()), code)
-                compiled[code] = (a.ast, a.mode)
+                compiled[code] = (a.ast, a.mode, flt)
             except CalcError as e:
                 errors[code] = e.message
         meta.append({"code": code, "name": name, "output_type": otype, **disp})
@@ -317,3 +358,17 @@ async def evaluate(db: AsyncSession, *, org_id: uuid.UUID, report: str, d1: date
         cells = {k: _fmt(vals.get(k), m["output_type"], m["decimals"]) for k in [*periods, "total"]}
         out.append({**m, "error": errors.get(m["code"]), "values": cells})
     return {"periods": periods, "fields": out}
+
+
+async def field_values(db: AsyncSession, report: str, key: str, q: str = "", limit: int = 50) -> list[str]:
+    """Частые значения поля в сохранённых данных отчёта — подсказки для фильтров (SKU, категория, бренд…)."""
+    check_report(report)
+    catalog = await catalog_for(db, report)
+    if key not in catalog:
+        raise HTTPException(404, "Поля нет в данных этого отчёта")
+    rows = (await db.execute(text(
+        "SELECT v FROM (SELECT (r.payload #>> CAST(:path AS text[])) AS v, count(*) AS n FROM raw_records r "
+        "JOIN financial_transactions ft ON ft.raw_record_id = r.id WHERE ft.marketplace = :mp GROUP BY 1) t "
+        "WHERE v IS NOT NULL AND v <> '' AND (:q = '' OR v ILIKE '%' || :q || '%') ORDER BY n DESC, v LIMIT :lim"),
+        {"path": key.split("."), "mp": report, "q": q.strip()[:100], "lim": min(max(limit, 1), 200)})).scalars().all()
+    return [str(v) for v in rows]

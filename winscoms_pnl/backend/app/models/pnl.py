@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Index, Numeric, String, Text, func, text
+from sqlalchemy import Boolean, BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Index, Numeric, String, Text, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -60,10 +60,16 @@ class ManualEntry(Base):
     description: Mapped[str | None] = mapped_column(Text)
     marketplace: Mapped[str | None] = mapped_column(String(32))
     seller_account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("seller_accounts.id", ondelete="SET NULL"))
+    granularity: Mapped[str] = mapped_column(String(8), server_default="day")        # day — расход за дату; month — за месяц (entry_date = 1-е число)
+    vat_included: Mapped[bool | None] = mapped_column(Boolean)                        # сумма введена с НДС (True) или без (False); при УСН — None
+    vat_rate: Mapped[Decimal | None] = mapped_column(Numeric(7, 3))                   # ставка НДС из учётной политики на момент записи, %
+    amount_net: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))                # сумма без НДС
+    amount_vat: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))                # сумма НДС
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     __table_args__ = (
         CheckConstraint("amount >= 0", name="amount_nonnegative"),
+        CheckConstraint("granularity in ('day','month')", name="granularity_valid"),
         Index("ix_manual_entries_org_date_cat", "organization_id", "entry_date", "category"),
     )

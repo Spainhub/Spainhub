@@ -53,6 +53,7 @@ function AddAccount({ orgId, onDone, marketplace, setMarketplace }: { orgId: str
         <input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} required minLength={10} />
       </Field>
       {err && <Notice kind="error">{err}</Notice>}
+      <p className="muted small autoimport">После добавления ключа данные за последние 3 месяца загрузятся автоматически, дальше обновление идёт каждый день.</p>
       <div className="form-actions"><Button type="submit" variant="primary" disabled={busy}>{busy ? "Проверяем ключ…" : "Подключить магазин"}</Button></div>
     </form>
   );
@@ -73,12 +74,23 @@ function TokenHelp({ marketplace = "wildberries" }: { marketplace?: Marketplace 
     );
   }
   return (
-    <ol className="steps">
-      <li>В личном кабинете Wildberries откройте раздел доступа к API и создайте токен.</li>
-      <li>Выберите категорию <b>«Финансы»</b> (достаточно доступа на чтение).</li>
-      <li>Скопируйте токен и вставьте его в форму. Название пунктов в кабинете WB может отличаться.</li>
-      <li>После подключения нажмите «Проверить подключение» и «Загрузить за 3 месяца».</li>
-    </ol>
+    <>
+      <p className="help-lead"><b>Как создать токен в Wildberries</b></p>
+      <ol className="steps">
+        <li>Откройте <b>Настройки → Доступ к API (API-интеграции) → Создать токен</b>.</li>
+        <li>Выберите <b>«Для ручной интеграции»</b>.</li>
+        <li>Тип: <b>«Персональный токен»</b> (рекомендуется для WINSCOMS).</li>
+        <li>Название: например, <b>WINSCOMS</b>.</li>
+        <li>Категории: <b>Статистика, Финансы, Аналитика, Цены и скидки, Поставки, Контент</b> (и «Маркетплейс», если нужно).</li>
+        <li>Доступ: <b>«Только чтение»</b>.</li>
+        <li>Нажмите <b>«Создать»</b>, скопируйте ключ и вставьте его в поле слева.</li>
+      </ol>
+      <p className="small">Используйте персональный токен «Только чтение»: он даёт доступ ко всем данным (продажи, возвраты, логистика, реклама) без риска случайных изменений.</p>
+      <details className="help-more">
+        <summary>Дополнительно: отзывы и реклама</summary>
+        <p className="small muted">Для автоматических ответов на отзывы и автобиддера нужны отдельные токены с соответствующими категориями доступа — этот токен для них не используется.</p>
+      </details>
+    </>
   );
 }
 

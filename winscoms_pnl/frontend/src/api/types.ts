@@ -15,7 +15,7 @@ export interface SyncJob {
 }
 export interface NormalizationSummary { raw_records: number; normalized: number; by_status: Record<string, number>; by_category: Record<string, number>; needs_attention: number }
 
-export interface ManualEntry { id: number; entry_date: string; category: string; amount: string; currency: string; description: string | null; seller_account_id: string | null; marketplace: string | null; created_at: string }
+export interface ManualEntry { id: number; entry_date: string; category: string; amount: string; currency: string; description: string | null; seller_account_id: string | null; marketplace: string | null; created_at: string; granularity?: "day" | "month"; vat_included?: boolean | null; vat_rate?: string | null; amount_net?: string | null; amount_vat?: string | null }
 export interface Cost { id: number; marketplace: Marketplace; nm_id: number; vendor_code: string | null; cost_per_unit: string; currency: string; valid_from: string }
 export interface OrgSettings { tax_regime: "usn_income" | "osno"; usn_rate: string; profit_tax_rate: string; vat_sales_rate: string; vat_services_rate: string }
 export interface Organization { id: string; name: string; is_active: boolean }
@@ -27,10 +27,12 @@ export type NegativeStyle = "red" | "parens" | "plain";
 /** Как показывается строка (настраивает администратор); на сам расчёт не влияет. */
 export interface CalcDisplay {
   output_type: CalcOutput; row_style: RowStyle; level: number; decimals: number | null; unit: string | null; negative_style: NegativeStyle;
-  show_total: boolean; description: string | null; color: string | null; on_dashboard: boolean; in_chart: boolean;
+  show_total: boolean; description: string | null; color: string | null; on_dashboard: boolean; in_chart: boolean; in_combo: boolean; in_pie: boolean;
 }
-export interface CalcDef extends CalcDisplay { id: string; report: string; code: string; name: string; expression: string; position: number; is_active: boolean; version: number; updated_at: string }
-export interface CalcVersion { version: number; action: "create" | "update" | "delete"; name: string; expression: string; output_type: CalcOutput; is_active: boolean; display: Partial<CalcDisplay> | null; changed_by: string | null; changed_at: string }
+export type FilterOp = "=" | "<>" | ">" | ">=" | "<" | "<=" | "in";
+export interface CalcFilter { field: string; op: FilterOp; value: string }
+export interface CalcDef extends CalcDisplay { filters: CalcFilter[]; id: string; report: string; code: string; name: string; expression: string; position: number; is_active: boolean; version: number; updated_at: string }
+export interface CalcVersion { version: number; action: "create" | "update" | "delete"; name: string; expression: string; output_type: CalcOutput; is_active: boolean; display: (Partial<CalcDisplay> & { filters?: CalcFilter[] }) | null; changed_by: string | null; changed_at: string }
 export interface CalcFieldInfo { key: string; label: string; type: "number" | "string" | "date"; in_data: boolean; sample: string | null }
 export interface CalcValidation { ok: boolean; mode?: "row" | "aggregate"; mode_hint?: string; fields?: string[]; calcs?: string[]; error?: { message: string; pos: number | null }; preview?: { value: string | null; error: string | null } }
 export interface CalcRow extends CalcDisplay { code: string; name: string; error: string | null; values: Record<string, string | null> }
@@ -44,7 +46,10 @@ export interface DashKpi {
 }
 export interface DashChartField { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null }
 export interface DashStore { id: string; name: string; marketplace: Marketplace; title: string; values: Record<string, string | null> }
+export interface DashCombo { periods: string[]; fields: { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null; series: Record<string, string | null> }[] }
+export interface DashPie { slices: { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null; value: string }[] }
 export interface Dashboard {
-  date_from: string; date_to: string; previous_from: string; previous_to: string; granularity: "total" | "month" | "day"; periods: string[];
-  has_formulas: boolean; has_data: boolean; kpis: DashKpi[]; chart_fields: DashChartField[]; stores: DashStore[];
+  date_from: string; date_to: string; previous_from: string; previous_to: string; granularity: "total" | "day" | "week" | "month" | "quarter"; periods: string[];
+  has_formulas: boolean; has_data: boolean; account_id?: string | null; kpis: DashKpi[]; chart_fields: DashChartField[]; stores: DashStore[];
+  combo: DashCombo | null; pie: DashPie | null;
 }

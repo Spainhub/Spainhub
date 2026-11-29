@@ -18,6 +18,8 @@ from app.models import FinancialEntry, FinancialTransaction, ManualEntry, OrgSet
 
 MAX_DAYS_DAILY = 62
 MAX_MONTHS = 36
+MAX_WEEKS = 160
+MAX_QUARTERS = 40
 
 
 async def load_settings(db: AsyncSession, org_id: uuid.UUID) -> Settings:
@@ -37,6 +39,22 @@ def bucket_keys(d1: date, d2: date, granularity: str) -> list[str]:
             raise HTTPException(422, f"Для помесячной детализации по дням максимум {MAX_DAYS_DAILY} дней")
         while cur <= d2:
             keys.append(cur.isoformat()); cur += timedelta(days=1)
+    elif granularity == "week":                                   # ISO-недели: 2026-W48
+        while cur <= d2:
+            iso = cur.isocalendar()
+            k = f"{iso.year:04d}-W{iso.week:02d}"
+            if not keys or keys[-1] != k:
+                keys.append(k)
+            cur += timedelta(days=1)
+        if len(keys) > MAX_WEEKS:
+            raise HTTPException(422, f"Максимум {MAX_WEEKS} недель")
+    elif granularity == "quarter":                                # кварталы: 2026-Q4
+        y, q = d1.year, (d1.month - 1) // 3 + 1
+        while (y, q) <= (d2.year, (d2.month - 1) // 3 + 1):
+            keys.append(f"{y:04d}-Q{q}")
+            y, q = (y + 1, 1) if q == 4 else (y, q + 1)
+        if len(keys) > MAX_QUARTERS:
+            raise HTTPException(422, f"Максимум {MAX_QUARTERS} кварталов")
     else:
         y, m = d1.year, d1.month
         while (y, m) <= (d2.year, d2.month):
@@ -50,6 +68,10 @@ def bucket_keys(d1: date, d2: date, granularity: str) -> list[str]:
 def _bucket_sql(col: str, granularity: str) -> str:
     if granularity == "day":
         return f"to_char({col}, 'YYYY-MM-DD')"
+    if granularity == "week":
+        return f"to_char({col}, 'IYYY-\"W\"IW')"
+    if granularity == "quarter":
+        return f"to_char({col}, 'YYYY-\"Q\"Q')"
     if granularity == "month":
         return f"to_char({col}, 'YYYY-MM')"
     return "'total'"

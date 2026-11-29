@@ -1,32 +1,44 @@
-import { FormEvent, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, ApiError, download } from "../../api/client";
-import type { Cost, ManualEntry, SellerAccount } from "../../api/types";
+import type { Cost, ManualEntry, OrgSettings, SellerAccount } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { PageHeader } from "../../components/PageHeader";
 import { Button, Card, EmptyState, ErrorState, Field, Modal, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
-import { formatDate, formatMoney, isoDate } from "../../utils/format";
+import { formatDate, formatMoney, isoDate, periodLabel } from "../../utils/format";
 
 interface Category { category: string; name: string }
+
+type Form = { granularity: "day" | "month"; entry_date: string; entry_month: string; category: string; amount: string; description: string; seller_account_id: string; vat_included: boolean };
 
 function ManualTab({ org, canWrite, adding, setAdding }: { org: string; canWrite: boolean; adding: boolean; setAdding: (v: boolean) => void }) {
   const cats = useAsync(() => api.get<Category[]>(`/orgs/${org}/manual-categories`), [org]);
   const accounts = useAsync(() => api.get<SellerAccount[]>(`/orgs/${org}/seller-accounts`), [org]);
+  const settings = useAsync(() => api.get<OrgSettings | null>(`/orgs/${org}/settings`), [org]);
   const list = useAsync(() => api.get<ManualEntry[]>(`/orgs/${org}/manual-entries`, { limit: 200 }), [org]);
-  const empty = { entry_date: isoDate(new Date()), category: "opex_other", amount: "", description: "", seller_account_id: "" };
-  const [form, setForm] = useState(empty);
+  const osno = settings.data?.tax_regime === "osno";
+  const vatRate = settings.data ? String(Number(settings.data.vat_services_rate)) : "";
+  const blank = (): Form => ({ granularity: "day", entry_date: isoDate(new Date()), entry_month: isoDate(new Date()).slice(0, 7), category: "opex_other", amount: "", description: "", seller_account_id: accounts.data?.[0]?.id ?? "", vat_included: false });
+  const [form, setForm] = useState<Form>(blank);
   const [editId, setEditId] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const name = (c: string) => cats.data?.find((x) => x.category === c)?.name ?? c;
+  const store = (id: string | null) => (id ? accounts.data?.find((a) => a.id === id)?.name ?? "—" : "Вся организация");
   const open = adding || editId !== null;
-  const close = () => { setAdding(false); setEditId(null); setForm(empty); setErr(null); };
+  const close = () => { setAdding(false); setEditId(null); setForm(blank()); setErr(null); };
+  const set = (p: Partial<Form>) => setForm((f) => ({ ...f, ...p }));
+  useEffect(() => { if (adding && !editId) setForm(blank()); }, [adding, accounts.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true); setErr(null);
-    const body = { ...form, amount: form.amount.replace(",", "."), description: form.description || null, seller_account_id: form.seller_account_id || null };
+    const body = {
+      granularity: form.granularity, entry_date: form.granularity === "month" ? `${form.entry_month}-01` : form.entry_date, category: form.category,
+      amount: form.amount.replace(",", "."), description: form.description || null, seller_account_id: form.seller_account_id || null,
+      vat_included: osno ? form.vat_included : null,
+    };
     try {
       if (editId) await api.put(`/orgs/${org}/manual-entries/${editId}`, body); else await api.post(`/orgs/${org}/manual-entries`, body);
       close(); list.reload();
@@ -35,17 +47,38 @@ function ManualTab({ org, canWrite, adding, setAdding }: { org: string; canWrite
 
   return (
     <>
-      <Notice kind="info">Сумма <b>0</b> подтверждает, что расходов по статье нет. Группы «Реклама и маркетинг» и «Операционные расходы» нужно подтвердить хотя бы одной записью — иначе операционная и чистая прибыль не считаются. При режиме ОСНО вводите суммы без НДС.</Notice>
+      <Notice kind="info">Расход вносится за день или за месяц и относится к выбранному магазину. Сумма <b>0</b> подтверждает, что расходов по статье нет. При ОСНО укажите, включён ли НДС в сумму: ставка берётся из учётной политики.</Notice>
       {open && canWrite && (
         <Modal title={editId ? "Изменить запись" : "Новая запись"} onClose={close}>
           <form className="form-grid" onSubmit={submit} aria-label="Запись о расходе">
-            <Field label="Статья"><select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>{(cats.data ?? []).map((c) => <option key={c.category} value={c.category}>{c.name}</option>)}</select></Field>
+            <Field label="Статья"><select value={form.category} onChange={(e) => set({ category: e.target.value })}>{(cats.data ?? []).map((c) => <option key={c.category} value={c.category}>{c.name}</option>)}</select></Field>
+            <Field label="Магазин">
+              <select value={form.seller_account_id} onChange={(e) => set({ seller_account_id: e.target.value })}>
+                {(accounts.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name} · {a.marketplace === "ozon" ? "Ozon" : "Wildberries"}</option>)}
+                <option value="">Вся организация (общий расход)</option>
+              </select>
+            </Field>
+            <fieldset className="stack-sm">
+              <legend>Период расхода</legend>
+              <div className="segmented" role="radiogroup" aria-label="Период расхода">
+                <button type="button" role="radio" aria-checked={form.granularity === "day"} className={form.granularity === "day" ? "active" : ""} onClick={() => set({ granularity: "day" })}>За день</button>
+                <button type="button" role="radio" aria-checked={form.granularity === "month"} className={form.granularity === "month" ? "active" : ""} onClick={() => set({ granularity: "month" })}>За месяц</button>
+              </div>
+            </fieldset>
             <div className="form-two">
-              <Field label="Дата"><input type="date" value={form.entry_date} onChange={(e) => setForm({ ...form, entry_date: e.target.value })} required /></Field>
-              <Field label="Сумма, ₽"><input inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,6})?" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} required placeholder="0" /></Field>
+              {form.granularity === "day"
+                ? <Field label="Дата"><input type="date" value={form.entry_date} onChange={(e) => set({ entry_date: e.target.value })} required /></Field>
+                : <Field label="Месяц"><input type="month" value={form.entry_month} onChange={(e) => set({ entry_month: e.target.value })} required /></Field>}
+              <Field label="Сумма, ₽"><input inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,6})?" value={form.amount} onChange={(e) => set({ amount: e.target.value })} required placeholder="0" /></Field>
             </div>
-            <Field label="Аккаунт" hint="Необязательно — по умолчанию запись относится ко всей организации"><select value={form.seller_account_id} onChange={(e) => setForm({ ...form, seller_account_id: e.target.value })}><option value="">Вся организация</option>{(accounts.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
-            <Field label="Описание"><input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} maxLength={1000} /></Field>
+            {osno ? (
+              <fieldset className="stack-sm">
+                <legend>НДС ({vatRate}%, ОСНО)</legend>
+                <label className="radio"><input type="radio" name="vat" checked={!form.vat_included} onChange={() => set({ vat_included: false })} /> Сумма без НДС</label>
+                <label className="radio"><input type="radio" name="vat" checked={form.vat_included} onChange={() => set({ vat_included: true })} /> Сумма с НДС</label>
+              </fieldset>
+            ) : settings.data ? <p className="muted small">Учётная политика: УСН — НДС не применяется.</p> : <p className="muted small">Налоговый режим не задан — НДС не учитывается. Выберите режим в «Настройках».</p>}
+            <Field label="Описание"><input value={form.description} onChange={(e) => set({ description: e.target.value })} maxLength={1000} /></Field>
             {err && <Notice kind="error">{err}</Notice>}
             <div className="form-actions"><Button type="button" onClick={close}>Отмена</Button><Button type="submit" variant="primary" disabled={busy}>Сохранить</Button></div>
           </form>
@@ -56,12 +89,14 @@ function ManualTab({ org, canWrite, adding, setAdding }: { org: string; canWrite
       {list.data && list.data.length === 0 && <EmptyState title="Записей пока нет" hint="Добавьте зарплаты, подписки, внешнюю рекламу и прочие расходы.">{canWrite && <Button variant="primary" onClick={() => setAdding(true)}>+ Добавить запись</Button>}</EmptyState>}
       {list.data && list.data.length > 0 && (
         <div className="table-wrap"><table className="plain">
-          <thead><tr><th>Дата</th><th>Статья</th><th>Описание</th><th className="num">Сумма</th>{canWrite && <th />}</tr></thead>
+          <thead><tr><th>Период</th><th>Статья</th><th>Магазин</th><th>Описание</th><th className="num">Сумма</th>{canWrite && <th />}</tr></thead>
           <tbody>{list.data.map((m) => (
-            <tr key={m.id}><td>{formatDate(m.entry_date)}</td><td>{name(m.category)}</td><td>{m.description}</td><td className="num">{formatMoney(m.amount)} {m.currency}</td>
+            <tr key={m.id}>
+              <td className="nowrap">{m.granularity === "month" ? periodLabel(m.entry_date.slice(0, 7)) : formatDate(m.entry_date)}</td><td>{name(m.category)}</td><td>{store(m.seller_account_id)}</td><td>{m.description}</td>
+              <td className="num nowrap">{formatMoney(m.amount)} {m.currency}{m.amount_vat != null && <div className="muted small">{m.vat_included ? "с НДС" : "без НДС"} · НДС {formatMoney(m.amount_vat)}</div>}</td>
               {canWrite && <td className="row-actions">
-                <Button variant="ghost" onClick={() => { setEditId(m.id); setForm({ entry_date: m.entry_date, category: m.category, amount: String(Number(m.amount)), description: m.description ?? "", seller_account_id: m.seller_account_id ?? "" }); }}>Изменить</Button>
-                <Button variant="ghost" className="danger-text" onClick={async () => { if (window.confirm("Удалить запись?")) { await api.del(`/orgs/${org}/manual-entries/${m.id}`); list.reload(); } }}>Удалить</Button>
+                <Button variant="ghost" className="sm" onClick={() => { setEditId(m.id); setForm({ granularity: m.granularity ?? "day", entry_date: m.entry_date, entry_month: m.entry_date.slice(0, 7), category: m.category, amount: String(Number(m.amount)), description: m.description ?? "", seller_account_id: m.seller_account_id ?? "", vat_included: !!m.vat_included }); }}>Изменить</Button>
+                <Button variant="ghost" className="sm danger-text" onClick={async () => { if (window.confirm("Удалить запись?")) { await api.del(`/orgs/${org}/manual-entries/${m.id}`); list.reload(); } }}>Удалить</Button>
               </td>}
             </tr>))}</tbody>
         </table></div>
@@ -73,6 +108,7 @@ function ManualTab({ org, canWrite, adding, setAdding }: { org: string; canWrite
 function CostsTab({ org, canWrite }: { org: string; canWrite: boolean }) {
   const list = useAsync(() => api.get<Cost[]>(`/orgs/${org}/costs`, { limit: 500 }), [org]);
   const file = useRef<HTMLInputElement>(null);
+  const [picked, setPicked] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ kind: "ok" | "error"; text: string; errors?: { row: number; field: string; error: string }[] } | null>(null);
 
@@ -89,7 +125,7 @@ function CostsTab({ org, canWrite }: { org: string; canWrite: boolean }) {
     } catch (x) {
       const d = x instanceof ApiError ? (x.detail as { errors?: { row: number; field: string; error: string }[] } | undefined) : undefined;
       setResult({ kind: "error", text: x instanceof ApiError ? x.message : "Не удалось загрузить", errors: d?.errors });
-    } finally { setBusy(false); if (file.current) file.current.value = ""; }
+    } finally { setBusy(false); if (file.current) file.current.value = ""; setPicked(""); }
   }
 
   return (
@@ -103,8 +139,10 @@ function CostsTab({ org, canWrite }: { org: string; canWrite: boolean }) {
         <div className="actions">
           <Button onClick={() => download(`/orgs/${org}/costs/template`, "cost_template.xlsx").catch(() => setResult({ kind: "error", text: "Не удалось скачать шаблон" }))}>Скачать шаблон</Button>
           {canWrite && <>
-            <input ref={file} type="file" accept=".xlsx" aria-label="Файл с себестоимостью" />
-            <Button variant="primary" onClick={upload} disabled={busy}>Загрузить файл</Button>
+            <input ref={file} type="file" accept=".xlsx" aria-label="Файл с себестоимостью" className="file-hidden" onChange={(e) => setPicked(e.target.files?.[0]?.name ?? "")} />
+            <Button onClick={() => file.current?.click()}>Выбрать файл</Button>
+            <span className="file-name muted" title={picked}>{picked || "Файл не выбран"}</span>
+            <Button variant="primary" onClick={upload} disabled={busy || !picked}>Загрузить файл</Button>
           </>}
         </div>
         {result && <Notice kind={result.kind}>{result.text}</Notice>}
@@ -112,7 +150,6 @@ function CostsTab({ org, canWrite }: { org: string; canWrite: boolean }) {
       </Card>
       {list.loading && !list.data && <Spinner />}
       {list.error && <ErrorState message={list.error} onRetry={list.reload} />}
-      {list.data && list.data.length === 0 && <EmptyState title="Себестоимость не задана" hint="Пока её нет, валовая, операционная и чистая прибыль не считаются." />}
       {list.data && list.data.length > 0 && (
         <div className="table-wrap"><table className="plain">
           <thead><tr><th>nmId</th><th>Артикул</th><th>Действует с</th><th className="num">Себестоимость ед.</th></tr></thead>

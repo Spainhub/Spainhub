@@ -1,25 +1,32 @@
-import { presets, usePeriod, type Gran } from "./PeriodContext";
+import { api } from "../api/client";
+import type { SellerAccount } from "../api/types";
+import { useAuth } from "../auth/AuthContext";
+import DateRangePicker from "../components/DateRangePicker";
+import { useAsync } from "../hooks";
+import { GRANS, presets, usePeriod, type Gran } from "./PeriodContext";
 
-/** Общий фильтр периода: один на все отчёты. Период и детализация применяются сразу. */
-export default function PeriodBar() {
-  const { period, problem, setPreset, setRange, setGran } = usePeriod();
+/** Общий фильтр отчётов: быстрый период (список), календарь диапазона, детализация; на дашборде — ещё и магазин.
+ *  Подписей над полями нет — назначение видно по содержимому, для скринридеров заданы aria-label. */
+export default function PeriodBar({ stores = false }: { stores?: boolean }) {
+  const { period, problem, setPreset, setRange, setGran, store, setStore } = usePeriod();
+  const { orgId } = useAuth();
+  const accounts = useAsync(() => api.get<SellerAccount[]>(`/orgs/${orgId}/seller-accounts`), [orgId], stores && !!orgId);
   return (
-    <div className="period-bar" role="group" aria-label="Период отчётов">
-      <div className="period-group">
-        <span>Период</span>
-        <div className="period-presets">
-        {presets().map((p) => (
-          <button key={p.id} type="button" className={`chip ${period.preset === p.id ? "chip-on" : ""}`} aria-pressed={period.preset === p.id} onClick={() => setPreset(p.id)}>{p.label}</button>
-        ))}
-        </div>
-      </div>
-      <label className="period-field"><span>С</span><input type="date" value={period.from} onChange={(e) => setRange(e.target.value, period.to)} /></label>
-      <label className="period-field"><span>По</span><input type="date" value={period.to} onChange={(e) => setRange(period.from, e.target.value)} /></label>
-      <label className="period-field"><span>Детализация</span>
-        <select value={period.gran} onChange={(e) => setGran(e.target.value as Gran)}>
-          <option value="month">По месяцам</option><option value="day">По дням</option><option value="total">Итого</option>
+    <div className="period-bar" role="group" aria-label="Фильтры отчётов">
+      <select aria-label="Период" value={period.preset} onChange={(e) => setPreset(e.target.value)}>
+        {presets().map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+        {period.preset === "custom" && <option value="custom" disabled>Свой период</option>}
+      </select>
+      <DateRangePicker from={period.from} to={period.to} onChange={setRange} />
+      <select aria-label="Детализация" value={period.gran} onChange={(e) => setGran(e.target.value as Gran)}>
+        {GRANS.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
+      </select>
+      {stores && (
+        <select aria-label="Магазин" value={store} onChange={(e) => setStore(e.target.value)}>
+          <option value="">Все магазины</option>
+          {(accounts.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
         </select>
-      </label>
+      )}
       {problem && <span className="period-problem" role="alert">{problem}</span>}
     </div>
   );

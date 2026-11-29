@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../../api/client";
-import type { CalcDef, CalcDisplay, CalcFieldInfo, CalcOutput, CalcValidation, CalcVersion, NegativeStyle, Organization, RowStyle } from "../../api/types";
+import type { CalcDef, CalcDisplay, CalcFieldInfo, CalcFilter, CalcOutput, CalcValidation, CalcVersion, FilterOp, NegativeStyle, Organization, RowStyle } from "../../api/types";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Modal, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
 import { formatCell } from "../../utils/calcFormat";
@@ -30,19 +30,24 @@ const SNIPPETS = [
   { label: "MAX", text: "MAX([a], [b])", hint: "большее" },
 ];
 
-interface Draft extends CalcDisplay { code: string; name: string; expression: string; is_active: boolean; isNew: boolean; version?: number }
+const FILTER_OPS: { id: FilterOp; title: string; hint: string }[] = [
+  { id: "=", title: "равно", hint: "" }, { id: "<>", title: "не равно", hint: "" }, { id: "in", title: "любое из списка", hint: "значения через «;»" },
+  { id: ">", title: "больше", hint: "" }, { id: ">=", title: "больше или равно", hint: "" }, { id: "<", title: "меньше", hint: "" }, { id: "<=", title: "меньше или равно", hint: "" },
+];
+
+interface Draft extends CalcDisplay { filters: CalcFilter[]; code: string; name: string; expression: string; is_active: boolean; isNew: boolean; version?: number }
 const blank: Draft = {
   code: "", name: "", expression: "", output_type: "number", is_active: true, isNew: true, row_style: "normal", level: 0, decimals: null, unit: null,
-  negative_style: "red", show_total: true, description: null, color: null, on_dashboard: false, in_chart: false,
+  negative_style: "red", show_total: true, description: null, color: null, on_dashboard: false, in_chart: false, in_combo: false, in_pie: false, filters: [],
 };
 const fromDef = (d: CalcDef, isNew = false): Draft => ({
   code: isNew ? `${d.code}_copy` : d.code, name: isNew ? `${d.name} (копия)` : d.name, expression: d.expression, output_type: d.output_type, is_active: d.is_active, isNew, version: isNew ? undefined : d.version,
   row_style: d.row_style, level: d.level, decimals: d.decimals, unit: d.unit, negative_style: d.negative_style, show_total: d.show_total, description: d.description, color: d.color,
-  on_dashboard: d.on_dashboard, in_chart: d.in_chart,
+  on_dashboard: d.on_dashboard, in_chart: d.in_chart, in_combo: d.in_combo, in_pie: d.in_pie, filters: (d.filters ?? []).map((f) => ({ ...f })),
 });
 const displayOf = (d: Draft): CalcDisplay => ({
   output_type: d.output_type, row_style: d.row_style, level: d.level, decimals: d.decimals, unit: d.unit?.trim() || null, negative_style: d.negative_style,
-  show_total: d.show_total, description: d.description?.trim() || null, color: d.color, on_dashboard: d.on_dashboard, in_chart: d.in_chart,
+  show_total: d.show_total, description: d.description?.trim() || null, color: d.color, on_dashboard: d.on_dashboard, in_chart: d.in_chart, in_combo: d.in_combo, in_pie: d.in_pie,
 });
 
 export default function CalculationsTab() {
@@ -90,7 +95,7 @@ export default function CalculationsTab() {
                 </div>
                 <div className="calc-tags">
                   <span className="muted small">{d.row_style === "header" ? "заголовок раздела" : `{${d.code}}`} · v{d.version}</span>
-                  {!d.is_active && <Badge>выключено</Badge>}{d.on_dashboard && <Badge tone="accent">дашборд</Badge>}{d.in_chart && <Badge tone="neutral">диаграмма</Badge>}
+                  {!d.is_active && <Badge>выключено</Badge>}{d.on_dashboard && <Badge tone="accent">виджет</Badge>}{d.in_chart && <Badge tone="neutral">по магазинам</Badge>}{d.in_combo && <Badge tone="neutral">сравнение</Badge>}{d.in_pie && <Badge tone="neutral">круговая</Badge>}{(d.filters?.length ?? 0) > 0 && <Badge tone="warn">фильтры: {d.filters.length}</Badge>}
                 </div>
                 {d.expression && <div className="muted small calc-expr">{d.expression}</div>}
               </li>
@@ -129,14 +134,14 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
     const t = setTimeout(async () => {
       try {
         setVal(await api.post<CalcValidation>(`${base}/validate`, {
-          expression: d.expression, code: d.isNew ? undefined : d.code, output_type: d.output_type,
+          expression: d.expression, code: d.isNew ? undefined : d.code, output_type: d.output_type, filters: d.filters.filter((f) => f.field && f.value.trim()),
           org_id: org || undefined, date_from: org ? addDays(today, -29) : undefined, date_to: org ? today : undefined,
         }));
       } catch (x) { setVal({ ok: false, error: { message: x instanceof ApiError ? x.message : "Не удалось проверить", pos: null } }); }
       finally { setChecking(false); }
     }, 450);
     return () => clearTimeout(t);
-  }, [d.expression, d.output_type, org, base, header]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [d.expression, d.output_type, d.filters, org, base, header]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function insert(text: string) {
     const el = area.current;
@@ -155,8 +160,9 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
     try {
       const disp = displayOf(d);
       const { output_type, ...display } = disp;
-      if (d.isNew) await api.post(`${base}/definitions`, { code: d.code, name: d.name.trim(), expression: header ? "" : d.expression, output_type, is_active: d.is_active, ...display });
-      else await api.put(`${base}/definitions/${d.code}`, { name: d.name.trim(), expression: header ? "" : d.expression, output_type, is_active: d.is_active, display });
+      const filters = header ? [] : d.filters.filter((f) => f.field && f.value.trim());
+      if (d.isNew) await api.post(`${base}/definitions`, { code: d.code, name: d.name.trim(), expression: header ? "" : d.expression, output_type, is_active: d.is_active, ...display, filters });
+      else await api.put(`${base}/definitions/${d.code}`, { name: d.name.trim(), expression: header ? "" : d.expression, output_type, is_active: d.is_active, display, filters });
       onSaved(`Поле «${d.name.trim()}» сохранено`);
     } catch (x) { setErr(x instanceof ApiError ? x.message : "Не удалось сохранить"); } finally { setBusy(false); }
   }
@@ -218,7 +224,7 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
           </div>
 
           <aside className="calc-picker" aria-label="Поля отчёта">
-            <Field label="Поля отчёта"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Поиск по названию или ключу" aria-label="Поиск поля" /></Field>
+            <Field label="Поля отчёта"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Поиск поля" aria-label="Поиск поля" /></Field>
             {fieldsLoading && <Spinner />}
             {fieldsError && <Notice kind="error">{fieldsError}</Notice>}
             <ul className="plain-list picker-list">
@@ -237,6 +243,8 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
         </div>
       )}
 
+      {!header && <Filters base={base} fields={fields} filters={d.filters} onChange={(filters) => set({ filters })} />}
+
       <fieldset className="calc-display">
         <legend>Отображение</legend>
         <div className="form-grid cols calc-display-grid">
@@ -253,8 +261,10 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
           <label className="check"><input type="checkbox" checked={d.is_active} onChange={(e) => set({ is_active: e.target.checked })} /> Показывать в отчётах</label>
           {!header && <>
             <label className="check"><input type="checkbox" checked={d.show_total} onChange={(e) => set({ show_total: e.target.checked })} /> Колонка «Итого»</label>
-            <label className="check"><input type="checkbox" checked={d.on_dashboard} onChange={(e) => set({ on_dashboard: e.target.checked })} /> Ключевой показатель на дашборде</label>
-            <label className="check"><input type="checkbox" checked={d.in_chart} onChange={(e) => set({ in_chart: e.target.checked })} /> Сегмент диаграммы «по магазинам»</label>
+            <label className="check"><input type="checkbox" checked={d.on_dashboard} onChange={(e) => set({ on_dashboard: e.target.checked })} /> Добавить значение в виджет</label>
+            <label className="check"><input type="checkbox" checked={d.in_combo} onChange={(e) => set({ in_combo: e.target.checked })} /> Добавить в диаграмму сравнения</label>
+            <label className="check"><input type="checkbox" checked={d.in_pie} onChange={(e) => set({ in_pie: e.target.checked })} /> Добавить в круговую диаграмму</label>
+            <label className="check"><input type="checkbox" checked={d.in_chart} onChange={(e) => set({ in_chart: e.target.checked })} /> Добавить в диаграмму «по магазинам»</label>
           </>}
         </div>
         {!header && <p className="muted small calc-sample">Так будет выглядеть −1 234,5: <b className={sample.negative ? "neg" : ""}>{sample.text}</b></p>}
@@ -274,5 +284,49 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
         </Modal>
       )}
     </Card>
+  );
+}
+
+
+/** Условия отбора строк данных для всей формулы (артикул, категория, бренд…): строки, не подходящие под них, в расчёт не попадают. */
+function Filters({ base, fields, filters, onChange }: { base: string; fields: CalcFieldInfo[]; filters: CalcFilter[]; onChange: (f: CalcFilter[]) => void }) {
+  const upd = (i: number, p: Partial<CalcFilter>) => onChange(filters.map((f, n) => (n === i ? { ...f, ...p } : f)));
+  return (
+    <fieldset className="calc-display calc-filters">
+      <legend>Фильтры расчёта</legend>
+      <p className="muted small">Расчёт учитывает только строки данных, подходящие под все условия. Например: артикул (SKU) или категория товара.</p>
+      {filters.map((f, i) => (
+        <div className="filter-row" key={i}>
+          <select aria-label={`Поле фильтра ${i + 1}`} value={f.field} onChange={(e) => upd(i, { field: e.target.value, value: "" })}>
+            <option value="">Поле…</option>
+            {fields.map((x) => <option key={x.key} value={x.key}>{x.label}{x.label !== x.key ? ` (${x.key})` : ""}</option>)}
+          </select>
+          <select aria-label={`Условие фильтра ${i + 1}`} value={f.op} onChange={(e) => upd(i, { op: e.target.value as FilterOp })}>
+            {FILTER_OPS.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
+          </select>
+          <ValueInput base={base} index={i} filter={f} onChange={(value) => upd(i, { value })} />
+          <button type="button" className="icon-btn" aria-label={`Убрать фильтр ${i + 1}`} onClick={() => onChange(filters.filter((_, n) => n !== i))}>×</button>
+        </div>
+      ))}
+      <Button type="button" className="sm" disabled={filters.length >= 10} onClick={() => onChange([...filters, { field: "", op: "=", value: "" }])}>+ Добавить фильтр</Button>
+    </fieldset>
+  );
+}
+
+function ValueInput({ base, index, filter, onChange }: { base: string; index: number; filter: CalcFilter; onChange: (v: string) => void }) {
+  const [options, setOptions] = useState<string[]>([]);
+  const last = filter.op === "in" ? filter.value.split(";").pop()!.trim() : filter.value;
+  useEffect(() => {
+    if (!filter.field) { setOptions([]); return; }
+    const t = setTimeout(() => { api.get<string[]>(`${base}/values`, { field: filter.field, q: filter.op === "in" || filter.op === "=" || filter.op === "<>" ? last : "" }).then(setOptions, () => setOptions([])); }, 250);
+    return () => clearTimeout(t);
+  }, [base, filter.field, filter.op, last]);
+  const list = `fv-${index}`;
+  return (
+    <>
+      <input aria-label={`Значение фильтра ${index + 1}`} list={list} value={filter.value} disabled={!filter.field} maxLength={500}
+        placeholder={filter.op === "in" ? "значение; значение; …" : "значение"} onChange={(e) => onChange(e.target.value)} />
+      <datalist id={list}>{options.map((o) => <option key={o} value={filter.op === "in" ? [...filter.value.split(";").slice(0, -1).map((x) => x.trim()), o].join("; ") : o} />)}</datalist>
+    </>
   );
 }

@@ -63,6 +63,10 @@ export function previousPeriod(from: string, to: string): { from: string; to: st
 
 export function periodLabel(key: string): string {
   if (key === "total") return "Итого";
+  const w = /^(\d{4})-W(\d{2})$/.exec(key);
+  if (w) return `нед. ${Number(w[2])}, ${w[1]}`;
+  const q = /^(\d{4})-Q([1-4])$/.exec(key);
+  if (q) return `${q[2]} кв. ${q[1]}`;
   if (/^\d{4}-\d{2}$/.test(key)) {
     const [y, m] = key.split("-");
     const names = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];

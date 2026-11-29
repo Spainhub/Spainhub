@@ -1,4 +1,5 @@
-"""Ежедневное создание заданий синхронизации (запускается воркером).
+"""Ежедневное создание заданий синхронизации (запускается воркером). Первичная загрузка (3 месяца) ставится сразу
+при подключении ключа (см. services.seller_accounts.ensure_initial); если она не завершилась успешно — повторяется здесь.
 
 Идемпотентно: одно daily-задание на аккаунт в сутки (по МСК); пропускается, если у аккаунта уже есть активное
 задание (уникальный индекс в БД). Ozon: каждое ежедневное задание грузит 3 последних полных месяца помесячным методом
@@ -16,7 +17,7 @@ from app.core.config import get_settings
 from app.db.session import set_rls_context
 from app.jobs.periods import MSK
 from app.models import SellerAccount, SyncJob
-from app.services.seller_accounts import start_sync
+from app.services.seller_accounts import ensure_initial, start_sync
 
 log = logging.getLogger("winscoms.scheduler")
 
@@ -39,7 +40,10 @@ async def enqueue_daily(maker: async_sessionmaker[AsyncSession], now: datetime |
                 continue
             try:
                 acc = await db.get(SellerAccount, acc_id)
-                await start_sync(db, acc, kind="daily", months=None, user_id=None, ip=None, today=msk.date())
+                # магазин без успешной первичной загрузки получает её (3 месяца), остальные — ежедневное обновление
+                job = await ensure_initial(db, acc, user_id=None, ip=None, today=msk.date())
+                if job is None:
+                    await start_sync(db, acc, kind="daily", months=None, user_id=None, ip=None, today=msk.date())
                 await db.commit()
                 created += 1
             except HTTPException:                              # у аккаунта уже есть активное задание — пропускаем

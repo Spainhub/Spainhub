@@ -1,7 +1,10 @@
 import { createContext, ReactNode, useCallback, useContext, useMemo, useState } from "react";
 import { addDays, daysBetween, isoDate } from "../utils/format";
 
-export type Gran = "total" | "month" | "day";
+export type Gran = "total" | "day" | "week" | "month" | "quarter";
+export const GRANS: { id: Gran; title: string }[] = [
+  { id: "day", title: "По дням" }, { id: "week", title: "По неделям" }, { id: "month", title: "По месяцам" }, { id: "quarter", title: "По кварталам" }, { id: "total", title: "Итого" },
+];
 export interface Period { from: string; to: string; gran: Gran; preset: string }
 export const MAX_DAY_RANGE = 62;
 
@@ -11,10 +14,8 @@ export function presets(today = new Date()) {
   const last = (yy: number, mm: number) => isoDate(new Date(yy, mm + 1, 0));
   const t = isoDate(today);
   return [
-    { id: "this", label: "Этот месяц", from: first(y, m), to: t },
+    { id: "this", label: "Текущий месяц", from: first(y, m), to: t },
     { id: "last", label: "Прошлый месяц", from: first(y, m - 1), to: last(y, m - 1) },
-    { id: "30d", label: "30 дней", from: addDays(t, -29), to: t },
-    { id: "3m", label: "3 месяца", from: first(y, m - 2), to: t },
     { id: "year", label: "С начала года", from: first(y, 0), to: t },
   ];
 }
@@ -25,7 +26,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 function load(): Period {
   try {
     const p = JSON.parse(localStorage.getItem(KEY) ?? "null");
-    if (p && DATE.test(p.from) && DATE.test(p.to) && ["total", "month", "day"].includes(p.gran)) {
+    if (p && DATE.test(p.from) && DATE.test(p.to) && GRANS.some((g) => g.id === p.gran)) {
       // пресеты «скользящие»: пересчитываем от сегодняшней даты, чтобы период не устаревал
       const pr = presets().find((x) => x.id === p.preset);
       return pr ? { from: pr.from, to: pr.to, gran: p.gran, preset: pr.id } : { from: p.from, to: p.to, gran: p.gran, preset: "custom" };
@@ -42,12 +43,15 @@ interface Ctx {
   setPreset: (id: string) => void;
   setRange: (from: string, to: string) => void;
   setGran: (g: Gran) => void;
+  store: string;                      // выбранный магазин дашборда ("" — все)
+  setStore: (id: string) => void;
 }
 const PeriodCtx = createContext<Ctx | null>(null);
 
 /** Один период и детализация на все отчёты (дашборд, P&L): меняется в одном месте и запоминается в браузере. */
 export function PeriodProvider({ children }: { children: ReactNode }) {
   const [period, setPeriod] = useState<Period>(load);
+  const [store, setStore] = useState("");
   const save = useCallback((p: Period) => {
     setPeriod(p);
     try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* только на время сессии */ }
@@ -63,8 +67,9 @@ export function PeriodProvider({ children }: { children: ReactNode }) {
       setPreset: (id) => { const p = presets().find((x) => x.id === id); if (p) save({ ...period, from: p.from, to: p.to, preset: id }); },
       setRange: (from, to) => save({ ...period, from, to, preset: "custom" }),
       setGran: (gran) => save({ ...period, gran }),
+      store, setStore,
     };
-  }, [period, save]);
+  }, [period, save, store]);
   return <PeriodCtx.Provider value={value}>{children}</PeriodCtx.Provider>;
 }
 

@@ -69,7 +69,7 @@ describe("P&L: таблица только из формул", () => {
     expect(last.get("marketplace")).toBe("ozon");
     await userEvent.selectOptions(screen.getByLabelText("Детализация"), "day");
     await waitFor(() => expect(calls.filter((c) => c.url.pathname.endsWith("/reports/calculations")).at(-1)!.url.searchParams.get("granularity")).toBe("day"));
-    await userEvent.click(screen.getByRole("button", { name: "Прошлый месяц" }));
+    await userEvent.selectOptions(screen.getByLabelText("Период"), "last");
     await waitFor(() => {
       const s = calls.filter((c) => c.url.pathname.endsWith("/reports/calculations")).at(-1)!.url.searchParams;
       expect(s.get("date_from")!.endsWith("-01")).toBe(true);

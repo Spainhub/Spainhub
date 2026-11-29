@@ -95,10 +95,10 @@ async def test_start_sync_one_active_job_and_retry_rules(world):
     acc = (await create(world)).json()
     c, h = world["adm"]
     base = f"/api/v1/orgs/{world['a']['id']}/seller-accounts/{acc['id']}"
-    r = await c.post(f"{base}/sync", headers=h, json={"months": 3})
-    assert r.status_code == 202 and r.json()["status"] == "queued" and r.json()["kind"] == "initial"
-    assert (await c.post(f"{base}/sync", headers=h)).status_code == 409             # параллельный job запрещён
-    job_id = r.json()["id"]
+    auto = (await c.get(f"{base}/sync-jobs")).json()
+    assert len(auto) == 1 and auto[0]["status"] == "queued" and auto[0]["kind"] == "initial"     # автоимпорт сразу после добавления ключа
+    job_id = auto[0]["id"]
+    assert (await c.post(f"{base}/sync", headers=h, json={"months": 3})).status_code == 409      # параллельный job запрещён
     assert (await c.post(f"{base}/sync-jobs/{job_id}/retry", headers=h)).status_code == 409   # не failed
     assert (await world["mem"][0].post(f"{base}/sync", headers=world["mem"][1])).status_code == 403
     jobs = (await c.get(f"{base}/sync-jobs")).json()
@@ -135,7 +135,7 @@ async def test_disconnect_wipes_token_and_cancels_jobs(world, maker):
     acc = (await create(world)).json()
     c, h = world["adm"]
     base = f"/api/v1/orgs/{world['a']['id']}/seller-accounts/{acc['id']}"
-    job = (await c.post(f"{base}/sync", headers=h)).json()
+    job = (await c.get(f"{base}/sync-jobs")).json()[0]                           # задание создано автоимпортом
     assert (await c.delete(base, headers=h)).status_code == 204
     assert (await c.get(f"/api/v1/orgs/{world['a']['id']}/seller-accounts")).json() == []
     assert (await c.post(f"{base}/sync", headers=h)).status_code == 404
@@ -161,3 +161,38 @@ async def test_invalid_key_is_not_saved(world):
     assert r.status_code == 422 and "401" in r.text
     c, _ = world["adm"]
     assert (await c.get(f"/api/v1/orgs/{world['a']['id']}/seller-accounts")).json() == []
+
+
+async def test_first_key_triggers_three_month_import_and_replace_key_does_not_duplicate(world, maker):
+    from datetime import date
+    acc = (await create(world)).json()
+    c, h = world["adm"]
+    base = f"/api/v1/orgs/{world['a']['id']}/seller-accounts/{acc['id']}"
+    jobs = (await c.get(f"{base}/sync-jobs")).json()
+    assert len(jobs) == 1 and jobs[0]["kind"] == "initial"
+    p_from, p_to = date.fromisoformat(jobs[0]["period_from"]), date.fromisoformat(jobs[0]["period_to"])
+    assert p_from.day == 1 and (p_to.year * 12 + p_to.month) - (p_from.year * 12 + p_from.month) == 3    # последние 3 месяца
+    world["fake"].error = None
+    rep = await c.put(f"{base}/token", headers=h, json={"token": "N" * 30})                     # замена ключа при активной загрузке
+    assert rep.status_code == 200 and len((await c.get(f"{base}/sync-jobs")).json()) == 1       # второе задание не создаётся
+    async with maker() as db:                                                                   # загрузка завершилась — замена ключа новую первичную не запускает
+        await set_rls_context(db, org_id=world["a"]["id"])
+        await db.execute(text("UPDATE sync_jobs SET status='succeeded' WHERE seller_account_id=:i"), {"i": acc["id"]})
+        await db.commit()
+    assert (await c.put(f"{base}/token", headers=h, json={"token": "N" * 30})).status_code == 200
+    assert len((await c.get(f"{base}/sync-jobs")).json()) == 1
+
+
+async def test_daily_scheduler_starts_initial_for_never_synced_store(world, maker):
+    from datetime import datetime, timedelta, timezone
+    from app.jobs.scheduler import enqueue_daily
+    acc = (await create(world)).json()
+    async with maker() as db:                                                                   # первичная загрузка не удалась
+        await set_rls_context(db, platform_admin=True)
+        await db.execute(text("UPDATE sync_jobs SET status='failed' WHERE seller_account_id=:i"), {"i": acc["id"]})
+        await db.commit()
+    msk = timezone(timedelta(hours=3))
+    await enqueue_daily(maker, datetime(2026, 10, 20, 7, 0, tzinfo=msk))
+    c, _ = world["adm"]
+    jobs = (await c.get(f"/api/v1/orgs/{world['a']['id']}/seller-accounts/{acc['id']}/sync-jobs")).json()
+    assert [j["kind"] for j in jobs if j["status"] == "queued"] == ["initial"]                  # ещё раз первичная, а не 7-дневное окно

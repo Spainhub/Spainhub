@@ -6,7 +6,7 @@ import { display, me, mockFetch, ORG } from "../../test/fixtures";
 import { renderApp } from "../../test/render";
 
 const A = "/api/v1/admin/calculations";
-const def = (over: Partial<CalcDef> = {}): CalcDef => ({ id: "d1", report: "wildberries", code: "sales", name: "Продажи", expression: "[quantity]", position: 10, is_active: true, version: 1, updated_at: "2026-07-01T00:00:00Z", ...display(), ...over });
+const def = (over: Partial<CalcDef> = {}): CalcDef => ({ id: "d1", report: "wildberries", code: "sales", name: "Продажи", expression: "[quantity]", position: 10, is_active: true, version: 1, updated_at: "2026-07-01T00:00:00Z", filters: [], ...display(), ...over });
 const FIELDS: CalcFieldInfo[] = [
   { key: "retailPriceWithDisc", label: "retailPriceWithDisc", type: "number", in_data: true, sample: "100" },
   { key: "quantity", label: "quantity", type: "number", in_data: true, sample: "2" },
@@ -118,8 +118,8 @@ describe("вкладка «Расчёты»", () => {
     await userEvent.selectOptions(screen.getByLabelText("Отрицательные"), "parens");
     await userEvent.type(screen.getByLabelText("Подсказка при наведении"), "Всего продано");
     fireEvent.change(screen.getByLabelText("Цвет в диаграммах"), { target: { value: "#112233" } });
-    await userEvent.click(screen.getByLabelText("Ключевой показатель на дашборде"));
-    await userEvent.click(screen.getByLabelText("Сегмент диаграммы «по магазинам»"));
+    await userEvent.click(screen.getByLabelText("Добавить значение в виджет"));
+    await userEvent.click(screen.getByLabelText("Добавить в диаграмму «по магазинам»"));
     await userEvent.click(screen.getByLabelText("Колонка «Итого»"));
     expect(screen.getByText(/Так будет выглядеть/)).toHaveTextContent("(1 235 шт.)");                      // −1234,5 → скобки, 0 знаков, единица
     await waitFor(() => expect(screen.getByRole("button", { name: "Сохранить" })).toBeEnabled());
@@ -131,7 +131,7 @@ describe("вкладка «Расчёты»", () => {
     await userEvent.click(screen.getByRole("button", { name: "+ Новое поле" }));
     await userEvent.selectOptions(await screen.findByLabelText("Вид строки"), "header");
     expect(screen.queryByLabelText("Формула")).toBeNull();                                                      // у заголовка формулы нет
-    expect(screen.queryByLabelText("Ключевой показатель на дашборде")).toBeNull();
+    expect(screen.queryByLabelText("Добавить значение в виджет")).toBeNull();
     await userEvent.type(screen.getByLabelText("Название"), "Раздел");
     await userEvent.type(screen.getByLabelText(/^Код/), "sec");
     await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
@@ -146,11 +146,52 @@ describe("вкладка «Расчёты»", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Ниже: Первая" }));
     await waitFor(() => expect(calls.some((c) => c.method === "PUT" && c.url.pathname.endsWith("/order"))).toBe(true));
     expect(JSON.parse(String(calls.find((c) => c.method === "PUT")!.init?.body))).toEqual({ codes: ["b", "a"] });
-    expect(screen.getByText("дашборд")).toBeInTheDocument();
+    expect(screen.getByText("виджет")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Копировать: Вторая" }));
     expect(await screen.findByLabelText("Название")).toHaveValue("Вторая (копия)");
     expect(screen.getByLabelText(/^Код/)).toHaveValue("b_copy");
     expect(screen.getByLabelText(/^Код/)).toBeEnabled();
     for (const f of ["IF", "ABS", "ROUND", "MIN", "MAX", "COUNTIFS", "SUMIFS"]) expect(screen.getByRole("button", { name: f })).toBeInTheDocument();
+  });
+
+  it("флажки графиков и фильтры расчёта: поле, условие, значение с подсказками; уходят на сервер", async () => {
+    const { calls } = mockFetch({
+      ...routes(),
+      [`POST ${A}/wildberries/validate`]: { ok: true, mode: "row", mode_hint: "Построчно", fields: [], calcs: [] },
+      [`GET ${A}/wildberries/values`]: ["Обувь", "Одежда"],
+      [`POST ${A}/wildberries/definitions`]: def({ code: "x" }),
+    });
+    await openTab();
+    await userEvent.click(await screen.findByRole("button", { name: "+ Новое поле" }));
+    await userEvent.type(screen.getByLabelText("Название"), "Обувь");
+    await userEvent.type(screen.getByLabelText(/^Код/), "shoes");
+    await userEvent.type(screen.getByLabelText("Формула"), "[[quantity]");
+    await userEvent.click(screen.getByLabelText("Добавить значение в виджет"));
+    await userEvent.click(screen.getByLabelText("Добавить в диаграмму сравнения"));
+    await userEvent.click(screen.getByLabelText("Добавить в круговую диаграмму"));
+    await userEvent.click(screen.getByRole("button", { name: "+ Добавить фильтр" }));
+    await userEvent.selectOptions(screen.getByLabelText("Поле фильтра 1"), "docTypeName");
+    expect(within(screen.getByLabelText("Условие фильтра 1")).getAllByRole("option").map((o) => o.textContent)).toEqual(["равно", "не равно", "любое из списка", "больше", "больше или равно", "меньше", "меньше или равно"]);
+    await waitFor(() => expect(calls.some((c) => c.url.pathname.endsWith("/values") && c.url.searchParams.get("field") === "docTypeName")).toBe(true));   // подсказки значений
+    await waitFor(() => expect(document.querySelectorAll("#fv-0 option")).toHaveLength(2));
+    await userEvent.type(screen.getByLabelText("Значение фильтра 1"), "Продажа");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Сохранить" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await screen.findByText("Поле «Обувь» сохранено");
+    const body = JSON.parse(String(calls.find((c) => c.method === "POST" && c.url.pathname.endsWith("/definitions"))!.init?.body));
+    expect(body).toMatchObject({ on_dashboard: true, in_combo: true, in_pie: true, in_chart: false, filters: [{ field: "docTypeName", op: "=", value: "Продажа" }] });
+    const v = calls.filter((c) => c.method === "POST" && c.url.pathname.endsWith("/validate")).at(-1)!;
+    expect(JSON.parse(String(v.init?.body)).filters).toEqual([{ field: "docTypeName", op: "=", value: "Продажа" }]);      // проверка формулы учитывает фильтры
+  });
+
+  it("фильтры существующего поля показываются и снимаются; в списке — отметки", async () => {
+    mockFetch({ ...routes([def({ filters: [{ field: "docTypeName", op: "in", value: "Продажа; Возврат" }], in_pie: true })]), [`POST ${A}/wildberries/validate`]: { ok: true, mode: "row", fields: [], calcs: [] }, [`GET ${A}/wildberries/values`]: [] });
+    await openTab();
+    expect(await screen.findByText("фильтры: 1")).toBeInTheDocument();
+    expect(screen.getByText("круговая")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Продажи" }));
+    expect(await screen.findByLabelText("Значение фильтра 1")).toHaveValue("Продажа; Возврат");
+    await userEvent.click(screen.getByRole("button", { name: "Убрать фильтр 1" }));
+    expect(screen.queryByLabelText("Значение фильтра 1")).toBeNull();
   });
 });

@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import type { DashKpi, Dashboard as Dash } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
+import ComboChart from "../../components/ComboChart";
+import PieChart from "../../components/PieChart";
 import StackedBars, { BarItem, PALETTE } from "../../components/StackedBars";
 import { Card, EmptyState, ErrorState, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
@@ -40,9 +42,9 @@ export function Kpi({ k, prevLabel }: { k: DashKpi; prevLabel: string }) {
 export default function Dashboard() {
   const { orgId, me } = useAuth();
   const org = orgId!;
-  const { period, valid } = usePeriod();
-  const q = useAsync(() => api.get<Dash>(`/orgs/${org}/reports/dashboard`, { date_from: period.from, date_to: period.to, granularity: period.gran }),
-    [org, period.from, period.to, period.gran], valid);
+  const { period, valid, store } = usePeriod();
+  const q = useAsync(() => api.get<Dash>(`/orgs/${org}/reports/dashboard`, { date_from: period.from, date_to: period.to, granularity: period.gran, account_id: store || undefined }),
+    [org, period.from, period.to, period.gran, store], valid);
   const d = valid ? q.data : null;
   const noAccounts = q.errorStatus === 409;
   const [kpiCode, setKpiCode] = useState<string>("");
@@ -93,6 +95,12 @@ export default function Dashboard() {
                 </div>}>
                 <StackedBars bars={dynBars} label={`Динамика: ${kpi?.name ?? ""}`} />
               </Card>
+            )}
+            {d.combo && (
+              <Card title="Сравнение по периодам" className="chart-card"><ComboChart data={d.combo} label="Сравнение показателей по периодам" /></Card>
+            )}
+            {d.pie && (
+              <Card title="Структура" className="chart-card"><PieChart data={d.pie} label="Структура показателей" /></Card>
             )}
           </div>
         </>
