@@ -19,7 +19,8 @@ export interface ManualEntry { id: number; entry_date: string; category: string;
 export interface Cost { id: number; marketplace: Marketplace; nm_id: number; vendor_code: string | null; cost_per_unit: string; currency: string; valid_from: string }
 export interface OrgSettings { tax_regime: "usn_income" | "osno"; usn_rate: string; profit_tax_rate: string; vat_sales_rate: string; vat_services_rate: string }
 export interface Organization { id: string; name: string; is_active: boolean }
-export interface AdminUser { id: string; email: string; full_name: string | null; is_active: boolean; is_platform_admin: boolean }
+export interface AdminUser { id: string; email: string; full_name: string | null; is_active: boolean; is_platform_admin: boolean; memberships?: { organization_id: string; organization_name: string; role: Role }[] }
+export interface OrgMember { user_id: string; email: string; full_name: string | null; role: Role }
 
 export type CalcOutput = "number" | "integer" | "currency" | "percent";
 export type RowStyle = "normal" | "subtotal" | "header" | "memo";
@@ -56,3 +57,17 @@ export interface Dashboard {
 
 export interface ReportFilterDef { id: string; report: Marketplace; report_title: string; name: string; field: string; position: number }
 export interface ReportFilterAdmin { id: string; report: Marketplace; name: string; field: string; position: number; is_active: boolean }
+
+export interface LogUpload {
+  id: string; organization_id: string; organization_name: string; account_id: string; account_name: string; marketplace: Marketplace; kind: string; status: SyncJob["status"];
+  mode: string | null; period_from: string; period_to: string; pages_fetched: number; records_fetched: number; records_saved: number; attempts: number;
+  error_code: string | null; error_message: string | null; created_at: string; started_at: string | null; finished_at: string | null;
+}
+export interface LogUploads { total: number; summary: Record<string, number>; items: LogUpload[] }
+export type UserActivity = "online" | "today" | "inactive" | "never" | "disabled";
+export interface LogUser {
+  id: string; email: string; full_name: string | null; is_active: boolean; is_platform_admin: boolean; memberships: { organization_name: string; role: Role }[];
+  status: UserActivity; last_login_at: string | null; last_seen_at: string | null; active_sessions: number; failed_logins_24h: number; created_at: string;
+}
+export interface LogEvent { id: string; created_at: string; action: string; actor_email: string | null; organization_name: string | null; ip: string | null; details: Record<string, unknown> }
+export interface LogEvents { total: number; items: LogEvent[] }

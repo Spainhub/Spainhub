@@ -12,6 +12,7 @@ const ICON = {
   plug: I("M9 2v6M15 2v6M7 8h10v4a5 5 0 0 1-10 0V8zM12 17v5"),
   wallet: I("M3 7h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zM3 7l3-3h11M16 14h2"),
   gear: I("M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.3 1a7 7 0 0 0-1.7-1L14.5 3h-4l-.4 3a7 7 0 0 0-1.7 1l-2.3-1-2 3.4 2 1.5a7 7 0 0 0 0 2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 1.7 1l.4 3h4l.4-3a7 7 0 0 0 1.7-1l2.3 1 2-3.4-2-1.5c.1-.3.1-.7.1-1z"),
+  logs: I("M4 6h16M4 12h16M4 18h10"),
   shield: I("M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"),
 };
 const GROUPS = [
@@ -29,7 +30,7 @@ export default function Layout() {
   const toggleCollapsed = () => setCollapsed((c) => { const n = !c; try { localStorage.setItem("nav-collapsed", n ? "1" : "0"); } catch { /* хранилище недоступно — состояние только на время сессии */ } return n; });
   if (!me) return null;
   const groups = me.user.is_platform_admin
-    ? [...GROUPS.slice(0, 2), { title: "Управление", items: [...GROUPS[2].items, { to: "/admin", label: "Администрирование", icon: ICON.shield }] }]
+    ? [...GROUPS.slice(0, 2), { title: "Управление", items: [...GROUPS[2].items, { to: "/admin", label: "Администрирование", icon: ICON.shield }, { to: "/logs", label: "Логи", icon: ICON.logs }] }]
     : GROUPS;
   return (
     <div className={`shell ${collapsed ? "nav-collapsed" : ""}`}>

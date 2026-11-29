@@ -10,18 +10,11 @@ const job = (i: number, status: SyncJob["status"] = "succeeded"): SyncJob => ({
 });
 
 describe("журнал загрузок", () => {
-  it("админка: запрашивает и показывает не более 10 последних записей, статусы по-русски", async () => {
-    const { calls } = mockFetch({
-      "GET /api/v1/auth/me": me("admin", true), "GET /api/v1/admin/organizations": [], "GET /api/v1/admin/users": [],
-      "GET /api/v1/admin/sync-jobs": Array.from({ length: 14 }, (_, i) => job(i, i === 0 ? "failed" : "succeeded")),
-    });
+  it("админка: «Последние загрузки» перенесены во вкладку «Логи»", async () => {
+    mockFetch({ "GET /api/v1/auth/me": me("admin", true), "GET /api/v1/admin/organizations": [], "GET /api/v1/admin/users": [] });
     renderApp("/admin");
-    const card = (await screen.findByText("Последние загрузки")).closest("section")!;
-    expect(calls.find((c) => c.url.pathname.endsWith("/admin/sync-jobs"))!.url.searchParams.get("limit")).toBe("10");
-    expect(await within(card).findAllByRole("row")).toHaveLength(11);                    // шапка + 10 записей
-    expect(within(card).getByText("Ошибка")).toBeInTheDocument();
-    expect(within(card).queryByText("failed")).toBeNull();
-    expect(within(card).queryByText("succeeded")).toBeNull();
+    await screen.findByText("Пользователи и доступ");
+    expect(screen.queryByText("Последние загрузки")).toBeNull();
   });
 
   it("подключения: история загрузок магазина — последние 10 записей", async () => {
