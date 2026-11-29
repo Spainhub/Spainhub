@@ -1,5 +1,5 @@
 import { FormEvent, useState } from "react";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { ApiError } from "../api/client";
 import { Button, Field, Notice } from "../components/ui";
@@ -7,21 +7,20 @@ import { Button, Field, Notice } from "../components/ui";
 export default function LoginPage() {
   const { me, ready, login } = useAuth();
   const nav = useNavigate();
-  const loc = useLocation() as { state?: { from?: string } };
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (ready && me) return <Navigate to={loc.state?.from ?? "/"} replace />;
+  if (ready && me) return <Navigate to={me.user.is_platform_admin ? "/admin" : "/connections"} replace />;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      await login(email.trim(), password);
-      nav(loc.state?.from ?? "/", { replace: true });
+      const m = await login(email.trim(), password);
+      nav(m.user.is_platform_admin ? "/admin" : "/connections", { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? (err.status === 429 ? "Слишком много попыток. Попробуйте позже" : err.message) : "Не удалось войти");
     } finally {

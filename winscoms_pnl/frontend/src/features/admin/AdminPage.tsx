@@ -10,7 +10,7 @@ import CalculationsTab from "./CalculationsTab";
 import { ROLE_LABEL } from "../../utils/roles";
 
 function OrgRow({ o, reload }: { o: Organization; reload: () => void }) {
-  const { startView } = useAuth();
+  const { startView, stopView, viewOrg } = useAuth();
   const nav = useNavigate();
   const [edit, setEdit] = useState(false);
   const [name, setName] = useState(o.name);
@@ -18,6 +18,11 @@ function OrgRow({ o, reload }: { o: Organization; reload: () => void }) {
   async function save(e: FormEvent) {
     e.preventDefault(); setErr(null);
     try { await api.patch(`/admin/organizations/${o.id}`, { name: name.trim() }); setEdit(false); reload(); } catch (x) { setErr(x instanceof ApiError ? x.message : "Ошибка"); }
+  }
+  async function remove() {
+    if (!window.confirm(`Удалить личный кабинет «${o.name}» вместе со всеми магазинами, данными и расходами? Это действие нельзя отменить. Пользователи останутся, но потеряют доступ к этому кабинету.`)) return;
+    setErr(null);
+    try { await api.del(`/admin/organizations/${o.id}`); if (viewOrg?.id === o.id) stopView(); reload(); } catch (x) { setErr(x instanceof ApiError ? x.message : "Не удалось удалить"); }
   }
   return (
     <li className="org-row">
@@ -30,6 +35,7 @@ function OrgRow({ o, reload }: { o: Organization; reload: () => void }) {
       ) : <><b>{o.name}</b>{err && <span className="muted small"> {err}</span>}</>}
       {!edit && <span className="row-actions">
         <Button variant="ghost" className="sm" aria-label={`Переименовать ${o.name}`} onClick={() => setEdit(true)}>Переименовать</Button>
+        <Button variant="ghost" className="sm danger-text" aria-label={`Удалить кабинет ${o.name}`} onClick={remove}>Удалить</Button>
         <Button className="sm" aria-label={`Открыть кабинет ${o.name}`} onClick={() => { startView({ id: o.id, name: o.name }); nav("/"); }}>Открыть кабинет</Button>
       </span>}
     </li>

@@ -16,7 +16,7 @@ interface AuthValue {
   stopView: () => void;
   setOrgId: (id: string) => void;
   refresh: () => Promise<void>;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<Me>;
   logout: () => Promise<void>;
 }
 
@@ -44,7 +44,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => onUnauthorized(() => apply(null)), [apply]);
 
-  const login = useCallback(async (email: string, password: string) => { apply(await api.post<Me>("/auth/login", { email, password })); }, [apply]);
+  const login = useCallback(async (email: string, password: string) => { const m = await api.post<Me>("/auth/login", { email, password }); apply(m); return m; }, [apply]);
   const refresh = useCallback(async () => { apply(await api.get<Me>("/auth/me")); }, [apply]);
   const logout = useCallback(async () => { try { await api.post("/auth/logout"); } finally { setView(null); try { sessionStorage.removeItem(VIEW_KEY); } catch { /* */ } apply(null); } }, [apply]);
   const setOrgId = useCallback((id: string) => { setOrg(id); try { localStorage.setItem(ORG_KEY, id); } catch { /* приватный режим */ } }, []);

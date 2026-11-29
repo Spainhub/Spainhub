@@ -2,7 +2,7 @@ import { Navigate, useLocation } from "react-router-dom";
 import { ReactNode } from "react";
 import { useAuth } from "../auth/AuthContext";
 import NoOrganization from "./NoOrganization";
-import { EmptyState, Spinner } from "./ui";
+import { Spinner } from "./ui";
 
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { me, ready } = useAuth();
@@ -21,6 +21,6 @@ export function RequireOrg({ children }: { children: ReactNode }) {
 
 export function RequirePlatformAdmin({ children }: { children: ReactNode }) {
   const { me } = useAuth();
-  if (!me?.user.is_platform_admin) return <EmptyState title="Нет доступа" hint="Раздел доступен только суперадминистратору приложения." />;
+  if (!me?.user.is_platform_admin) return <Navigate to="/connections" replace />;
   return <>{children}</>;
 }
