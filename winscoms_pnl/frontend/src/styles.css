@@ -436,3 +436,9 @@ table.rep thead th.num, table.plain th.num { text-align: left; }
 /* P&L: заголовки строк слева, небольшой отступ от края таблицы */
 table.rep tbody th, table.rep tbody th.sticky-col { text-align: left; padding-left: calc(20px + var(--lvl, 0) * 16px); }
 table.rep thead th.sticky-col { text-align: left; padding-left: 20px; }
+
+/* Текстовый фильтр панели (поле ввода для поиска) — тот же вид и цвет маркетплейса, что у списков */
+input.flt-text { min-width: 170px; font-weight: 500; }
+input.flt-wildberries { border-color: #a23ee6; color: #8a25cc; background-color: #fbf6ff; } input.flt-ozon { border-color: #1d6bff; color: #1d6bff; background-color: #f4f8ff; }
+input.flt-wildberries:focus { outline-color: rgba(162,62,230,.35); } input.flt-ozon:focus { outline-color: rgba(29,107,255,.35); }
+input.flt-text::placeholder { color: inherit; opacity: .6; }

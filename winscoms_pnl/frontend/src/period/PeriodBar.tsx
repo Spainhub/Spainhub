@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { ReportFilterDef, SellerAccount } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
@@ -7,7 +8,24 @@ import { GRANS, presets, usePeriod, type Gran } from "./PeriodContext";
 
 /** Фильтр, созданный администратором в настройках расчётов: список значений поля данных. Цвет показывает маркетплейс:
  *  Wildberries — фиолетовый, Ozon — синий. Выбранное значение действует на все значения отчёта этого маркетплейса. */
+function TextFilter({ f }: { f: ReportFilterDef }) {
+  const { filterValues, setFilterValue } = usePeriod();
+  const [text, setText] = useState(filterValues[f.id] ?? "");
+  useEffect(() => {                                              // запрос уходит после паузы в наборе, а не на каждую букву
+    if (text === (filterValues[f.id] ?? "")) return;
+    const t = setTimeout(() => setFilterValue(f.id, text.trim()), 400);
+    return () => clearTimeout(t);
+  }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <input type="search" className={`flt flt-${f.report} flt-text`} aria-label={`${f.name} (${f.report_title})`} title={`${f.name} · ${f.report_title}`}
+    placeholder={`${f.name}: поиск`} maxLength={200} value={text} onChange={(e) => setText(e.target.value)} />;
+}
+
 function AdminFilter({ org, f }: { org: string; f: ReportFilterDef }) {
+  if (f.kind === "text") return <TextFilter f={f} />;
+  return <SelectFilter org={org} f={f} />;
+}
+
+function SelectFilter({ org, f }: { org: string; f: ReportFilterDef }) {
   const { filterValues, setFilterValue } = usePeriod();
   const values = useAsync(() => api.get<string[]>(`/orgs/${org}/report-filters/${f.id}/values`), [org, f.id]);
   const cur = filterValues[f.id] ?? "";

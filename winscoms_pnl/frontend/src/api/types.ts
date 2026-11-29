@@ -55,8 +55,9 @@ export interface Dashboard {
   combo: DashCombo | null; pie: DashPie | null;
 }
 
-export interface ReportFilterDef { id: string; report: Marketplace; report_title: string; name: string; field: string; position: number }
-export interface ReportFilterAdmin { id: string; report: Marketplace; name: string; field: string; position: number; is_active: boolean }
+export type ReportFilterKind = "select" | "text";
+export interface ReportFilterDef { id: string; report: Marketplace; report_title: string; name: string; field: string; kind?: ReportFilterKind; position: number }
+export interface ReportFilterAdmin { id: string; report: Marketplace; name: string; field: string; kind?: ReportFilterKind; position: number; is_active: boolean }
 
 export interface LogUpload {
   id: string; organization_id: string; organization_name: string; account_id: string; account_name: string; marketplace: Marketplace; kind: string; status: SyncJob["status"];

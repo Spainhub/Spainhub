@@ -23,6 +23,20 @@ const routes = (extra: Record<string, unknown> = {}) => ({
 
 beforeEach(() => localStorage.clear());
 
+describe("текстовый фильтр (поле ввода)", () => {
+  it("вводимый текст уходит в запросы как значение фильтра после паузы; значения списка не запрашиваются", async () => {
+    const filters = [{ id: "f-txt", report: "wildberries", report_title: "Wildberries", name: "Поиск", field: "subjectName", kind: "text", position: 10 }];
+    const { calls } = mockFetch(routes({ [`GET ${B}/report-filters`]: filters }));
+    renderApp("/");
+    const input = await screen.findByLabelText("Поиск (Wildberries)");
+    expect(input.tagName).toBe("INPUT");
+    await userEvent.type(input, "обув");
+    await waitFor(() => expect(calls.some((c) => c.url.pathname.endsWith("/reports/dashboard") && (c.url.searchParams.get("filters") ?? "").includes("обув"))).toBe(true), { timeout: 3000 });
+    expect(JSON.parse(calls.filter((c) => c.url.pathname.endsWith("/reports/dashboard")).at(-1)!.url.searchParams.get("filters")!)).toEqual([{ id: "f-txt", value: "обув" }]);
+    expect(calls.some((c) => c.url.pathname.includes("/report-filters/f-txt/values"))).toBe(false);
+  });
+});
+
 describe("единая панель фильтров", () => {
   it("порядок: календарь, период, детализация, магазин, затем фильтры администратора; все в одной панели над линией", async () => {
     mockFetch(routes());

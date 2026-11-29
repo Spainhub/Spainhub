@@ -209,9 +209,10 @@ describe("вкладка «Расчёты»", () => {
     await userEvent.click(await screen.findByRole("button", { name: "+ Фильтр в панель" }));
     await userEvent.type(screen.getByLabelText("Название в панели"), "Категория");
     await userEvent.selectOptions(screen.getByLabelText("Поле данных"), "docTypeName");
+    expect(screen.getByLabelText("Тип фильтра")).toHaveValue("select");                           // по умолчанию — список значений
     await userEvent.click(within(screen.getByRole("form", { name: "Фильтр отчёта" })).getByRole("button", { name: "Сохранить" }));
     expect(await screen.findByText("Категория")).toHaveClass("rf-wildberries");                    // фиолетовый — Wildberries
-    expect(JSON.parse(String(calls.find((c) => c.method === "POST" && c.url.pathname.endsWith("/filters"))!.init?.body))).toEqual({ name: "Категория", field: "docTypeName", is_active: true });
+    expect(JSON.parse(String(calls.find((c) => c.method === "POST" && c.url.pathname.endsWith("/filters"))!.init?.body))).toEqual({ name: "Категория", field: "docTypeName", kind: "select", is_active: true });
     await userEvent.click(screen.getByRole("button", { name: "Изменить фильтр Категория" }));
     await userEvent.clear(screen.getByLabelText("Название в панели")); await userEvent.type(screen.getByLabelText("Название в панели"), "Тип документа");
     await userEvent.click(within(screen.getByRole("form", { name: "Фильтр отчёта" })).getByRole("button", { name: "Сохранить" }));

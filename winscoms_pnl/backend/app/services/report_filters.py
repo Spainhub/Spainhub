@@ -28,6 +28,9 @@ async def list_filters(db: AsyncSession, report: str | None = None, *, only_acti
     return list((await db.execute(q.order_by(ReportFilter.report, ReportFilter.position, ReportFilter.created_at))).scalars())
 
 
+KINDS = ("select", "text")
+
+
 async def _check(db: AsyncSession, report: str, name: str, field: str) -> tuple[str, str]:
     calc.check_report(report)
     name, field = name.strip(), field.strip()
@@ -38,18 +41,24 @@ async def _check(db: AsyncSession, report: str, name: str, field: str) -> tuple[
     return name, field
 
 
-async def create(db: AsyncSession, *, report: str, name: str, field: str, is_active: bool, user_id, ip) -> ReportFilter:
+async def create(db: AsyncSession, *, report: str, name: str, field: str, kind: str = "select", is_active: bool, user_id, ip) -> ReportFilter:
     name, field = await _check(db, report, name, field)
+    _kind(kind)
     existing = await list_filters(db, report)
     if len(existing) >= MAX_PER_REPORT:
         raise HTTPException(422, f"Не более {MAX_PER_REPORT} фильтров на отчёт")
     if any(f.name.lower() == name.lower() for f in existing):
         raise HTTPException(409, f"Фильтр «{name}» уже есть в этом отчёте")
-    f = ReportFilter(report=report, name=name, field=field, is_active=is_active, position=max([x.position for x in existing], default=0) + 10, created_by=user_id)
+    f = ReportFilter(report=report, name=name, field=field, kind=kind, is_active=is_active, position=max([x.position for x in existing], default=0) + 10, created_by=user_id)
     db.add(f)
     await db.flush()
     audit.record(db, "report_filter.created", actor=user_id, ip=ip, report=report, name=name, field=field)
     return f
+
+
+def _kind(kind: str) -> None:
+    if kind not in KINDS:
+        raise HTTPException(422, "Тип фильтра: список значений или поле ввода")
 
 
 async def get(db: AsyncSession, report: str, filter_id: uuid.UUID) -> ReportFilter:
@@ -59,12 +68,13 @@ async def get(db: AsyncSession, report: str, filter_id: uuid.UUID) -> ReportFilt
     return f
 
 
-async def update(db: AsyncSession, *, report: str, filter_id: uuid.UUID, name: str, field: str, is_active: bool, position: int | None, user_id, ip) -> ReportFilter:
+async def update(db: AsyncSession, *, report: str, filter_id: uuid.UUID, name: str, field: str, kind: str = "select", is_active: bool, position: int | None, user_id, ip) -> ReportFilter:
     f = await get(db, report, filter_id)
     name, field = await _check(db, report, name, field)
     if any(x.id != f.id and x.name.lower() == name.lower() for x in await list_filters(db, report)):
         raise HTTPException(409, f"Фильтр «{name}» уже есть в этом отчёте")
-    f.name, f.field, f.is_active = name, field, is_active
+    _kind(kind)
+    f.name, f.field, f.kind, f.is_active = name, field, kind, is_active
     if position is not None:
         f.position = position
     audit.record(db, "report_filter.updated", actor=user_id, ip=ip, report=report, name=name, field=field)
@@ -97,7 +107,7 @@ async def selected(db: AsyncSession, raw: str | None) -> list[dict]:
     for fid, value in pairs:
         f = rows.get(fid)
         if f is not None:
-            out.append({"report": f.report, "field": f.field, "op": "=", "value": value})
+            out.append({"report": f.report, "field": f.field, "op": "contains" if f.kind == "text" else "=", "value": value})
     return out
 
 
