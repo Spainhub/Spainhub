@@ -39,43 +39,30 @@ describe("видимость разделов", () => {
 });
 
 describe("администрирование: пользователи, пароли и права", () => {
-  it("создание администратора платформы: поле организации скрывается, флаг уходит на сервер", async () => {
-    const { calls } = mockFetch(adm({ "POST /api/v1/admin/users": { id: "u9" } }));
-    renderApp("/admin");
-    await userEvent.type(await screen.findByLabelText("Логин (email)", { selector: "form[aria-label='Новый пользователь'] input" }), "boss@example.com");
-    await userEvent.type(screen.getByLabelText("Пароль (от 12 символов)", { selector: "form[aria-label='Новый пользователь'] input" }), "long-enough-password");
-    await userEvent.click(screen.getByLabelText("Администратор платформы"));
-    expect(screen.queryByLabelText("Организация")).toBeNull();
-    await userEvent.click(within(screen.getByRole("form", { name: "Новый пользователь" })).getByRole("button", { name: "Создать" }));
-    await screen.findByText(/Пользователь создан/);
-    expect(JSON.parse(String(calls.find((c) => c.method === "POST")!.init?.body))).toMatchObject({ email: "boss@example.com", is_platform_admin: true, organization_id: null });
-  });
-
-  it("обычный пользователь: по умолчанию «Администратор организации» — подключит магазины и добавит коллег", async () => {
+  it("обычный пользователь: по умолчанию «Администратор личного кабинета» — подключит магазины и добавит коллег", async () => {
     const { calls } = mockFetch(adm({ "POST /api/v1/admin/users": { id: "u9" } }));
     renderApp("/admin");
     const form = await screen.findByRole("form", { name: "Новый пользователь" });
     await userEvent.type(within(form).getByLabelText("Логин (email)"), "new@example.com");
     await userEvent.type(within(form).getByLabelText("Пароль (от 12 символов)"), "long-enough-password");
-    await userEvent.selectOptions(within(form).getByLabelText("Организация"), ORG);
+    await userEvent.selectOptions(within(form).getByLabelText("Личный кабинет (организация)"), ORG);
     expect((within(form).getByLabelText("Права в организации") as HTMLSelectElement).value).toBe("admin");
     await userEvent.click(within(form).getByRole("button", { name: "Создать" }));
     await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
-    expect(JSON.parse(String(calls.find((c) => c.method === "POST")!.init?.body))).toMatchObject({ email: "new@example.com", organization_id: ORG, role: "admin", is_platform_admin: false });
+    expect(JSON.parse(String(calls.find((c) => c.method === "POST")!.init?.body))).toMatchObject({ email: "new@example.com", organization_id: ORG, role: "admin" });
   });
 
   it("список с организациями и правами; смена логина, пароля, роли и прав в организации", async () => {
     const { calls } = mockFetch(adm({ "PATCH /api/v1/admin/users/u2": USERS[1], [`PATCH /api/v1/admin/organizations/${ORG}/members/u2`]: { status: "ok" }, [`POST /api/v1/admin/organizations/org-2/members`]: { status: "ok" } }));
     renderApp("/admin");
-    expect(await screen.findByText("ООО Ромашка · Администратор организации")).toBeInTheDocument();
+    expect(await screen.findByText("ООО Ромашка · Администратор личного кабинета")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Изменить seller@example.com" }));
     const form = await screen.findByRole("form", { name: "Данные пользователя" });
     await userEvent.clear(within(form).getByLabelText("Логин (email)")); await userEvent.type(within(form).getByLabelText("Логин (email)"), "new-login@example.com");
     await userEvent.type(within(form).getByLabelText(/Новый пароль/), "another-long-password");
-    await userEvent.click(within(form).getByLabelText(/Администратор платформы/));
     await userEvent.click(within(form).getByRole("button", { name: "Сохранить" }));
     await screen.findByText(/Прежние сессии пользователя завершены/);
-    expect(JSON.parse(String(calls.find((c) => c.method === "PATCH" && c.url.pathname === "/api/v1/admin/users/u2")!.init?.body))).toEqual({ email: "new-login@example.com", password: "another-long-password", is_platform_admin: true });
+    expect(JSON.parse(String(calls.find((c) => c.method === "PATCH" && c.url.pathname === "/api/v1/admin/users/u2")!.init?.body))).toEqual({ email: "new-login@example.com", password: "another-long-password" });
     await userEvent.selectOptions(screen.getByLabelText("Права в ООО Ромашка"), "viewer");
     await waitFor(() => expect(calls.some((c) => c.url.pathname.endsWith(`/organizations/${ORG}/members/u2`) && c.method === "PATCH")).toBe(true));
     expect(JSON.parse(String(calls.find((c) => c.url.pathname.endsWith(`/organizations/${ORG}/members/u2`))!.init?.body))).toEqual({ role: "viewer" });
@@ -92,7 +79,33 @@ describe("администрирование: пользователи, паро
     await userEvent.click(await screen.findByRole("button", { name: "Изменить owner@example.com" }));
     const form = await screen.findByRole("form", { name: "Данные пользователя" });
     expect(within(form).getByLabelText(/Доступ разрешён/)).toBeDisabled();
-    expect(within(form).getByLabelText(/Администратор платформы/)).toBeDisabled();
+    expect(within(form).queryByLabelText(/Администратор платформы/)).toBeNull();
+  });
+});
+
+describe("удаление пользователей и кабинеты", () => {
+  it("удаление пользователя с подтверждением", async () => {
+    const { calls } = mockFetch(adm({ "DELETE /api/v1/admin/users/u2": null }));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderApp("/admin");
+    await userEvent.click(await screen.findByRole("button", { name: "Удалить seller@example.com" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url.pathname === "/api/v1/admin/users/u2")).toBe(true));
+    expect(await screen.findByText(/seller@example.com удалён/)).toBeInTheDocument();
+  });
+
+  it("переименование кабинета и открытие в режиме просмотра", async () => {
+    const { calls } = mockFetch(adm({ [`PATCH /api/v1/admin/organizations/${ORG}`]: ORGS[0], [`POST /api/v1/admin/organizations/${ORG}/view`]: null, [`GET /api/v1/orgs/${ORG}/seller-accounts`]: [] }));
+    renderApp("/admin");
+    await userEvent.click(await screen.findByRole("button", { name: "Переименовать ООО Ромашка" }));
+    const input = screen.getByLabelText("Название личного кабинета");
+    await userEvent.clear(input); await userEvent.type(input, "Новая Ромашка");
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(JSON.parse(String(calls.find((c) => c.method === "PATCH")!.init?.body))).toEqual({ name: "Новая Ромашка" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Открыть кабинет ООО Ромашка" }));
+    expect(await screen.findByText(/Режим просмотра: личный кабинет «ООО Ромашка»/)).toBeInTheDocument();
+    expect(calls.some((c) => c.method === "POST" && c.url.pathname.endsWith(`/organizations/${ORG}/view`))).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Выйти из просмотра" }));
+    await waitFor(() => expect(screen.queryByText(/Режим просмотра/)).toBeNull());
   });
 });
 
@@ -104,14 +117,14 @@ describe("участники организации (владелец добав
   it("владелец организации видит участников; member и viewer раздел не видят", async () => {
     mockFetch(base("admin"));
     const a = renderApp("/settings");
-    expect(await screen.findByText("Участники организации")).toBeInTheDocument();
+    expect(await screen.findByText("Участники личного кабинета")).toBeInTheDocument();
     expect(await screen.findByText("col@example.com")).toBeInTheDocument();
     a.unmount();
     for (const role of ["member", "viewer"] as const) {
       mockFetch(base(role));
       const r = renderApp("/settings");
       await screen.findByText("Учётная политика");
-      expect(screen.queryByText("Участники организации")).toBeNull();
+      expect(screen.queryByText("Участники личного кабинета")).toBeNull();
       r.unmount();
     }
   });
@@ -171,18 +184,18 @@ describe("логи", () => {
       U({ id: "1", email: "online@b.co", status: "online", memberships: [{ organization_name: "ООО Ромашка", role: "admin" }] }),
       U({ id: "2", email: "never@b.co", status: "never", last_login_at: null, last_seen_at: null, active_sessions: 0 }),
       U({ id: "3", email: "off@b.co", status: "disabled", is_active: false, failed_logins_24h: 4 }),
-      U({ id: "4", email: "root@b.co", status: "today", is_platform_admin: true }),
+      U({ id: "4", email: "root@b.co", status: "today", is_platform_admin: false }),
     ] }));
     renderApp("/logs");
     await userEvent.click(await screen.findByRole("tab", { name: "Активность пользователей" }));
     const t = await screen.findByRole("table", { name: "Активность пользователей" });
     const row = (e: string) => within(t).getByText(e).closest("tr")!;
     expect(within(row("online@b.co")).getByText("В сети")).toBeInTheDocument();
-    expect(within(row("online@b.co")).getByText("ООО Ромашка · Администратор организации")).toBeInTheDocument();
+    expect(within(row("online@b.co")).getByText("ООО Ромашка · Администратор личного кабинета")).toBeInTheDocument();
     expect(within(row("never@b.co")).getByText("Не входил")).toBeInTheDocument();
     expect(within(row("off@b.co")).getByText("Отключён")).toBeInTheDocument();
     expect(within(row("off@b.co")).getByText("4")).toHaveClass("warn-text");
-    expect(within(row("root@b.co")).getByText("админ платформы")).toBeInTheDocument();
+    expect(within(row("root@b.co")).queryByText("админ платформы")).toBeNull();
   });
 
   it("журнал действий: русские названия, кто и где, подробности без идентификаторов, фильтр по типу", async () => {

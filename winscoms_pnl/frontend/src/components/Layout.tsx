@@ -22,7 +22,7 @@ const GROUPS = [
 ];
 
 export default function Layout() {
-  const { me, membership, setOrgId, logout } = useAuth();
+  const { me, membership, setOrgId, logout, viewOrg, stopView } = useAuth();
   const nav = useNavigate();
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
@@ -40,12 +40,12 @@ export default function Layout() {
         <div className="brand">WIN<span>SCOMS</span></div>
         {open && <button className="nav-scrim" aria-label="Закрыть меню" onClick={() => setOpen(false)} />}
         <div className="topbar-right">
-          {me.memberships.length > 1 && (
+          {!viewOrg && me.memberships.length > 1 && (
             <select aria-label="Организация" value={membership?.organization_id ?? ""} onChange={(e) => setOrgId(e.target.value)}>
               {me.memberships.map((m) => <option key={m.organization_id} value={m.organization_id}>{m.organization_name}</option>)}
             </select>
           )}
-          {me.memberships.length === 1 && <span className="org-name">{membership?.organization_name}</span>}
+          {(viewOrg || me.memberships.length === 1) && <span className="org-name">{membership?.organization_name}</span>}
           <span className="user-email" title={me.user.email}>{me.user.email}</span>
           <Button variant="ghost" onClick={async () => { await logout(); nav("/login"); }}>Выйти</Button>
         </div>
@@ -62,6 +62,12 @@ export default function Layout() {
       </nav>
       <PeriodProvider>
         <main className="content">
+          {viewOrg && (
+            <div className="view-banner" role="status">
+              <span>Режим просмотра: личный кабинет «{viewOrg.name}». Изменения недоступны.</span>
+              <Button className="sm" onClick={() => { stopView(); nav("/admin"); }}>Выйти из просмотра</Button>
+            </div>
+          )}
           {(pathname === "/" || pathname === "/pnl") && <PeriodBar mode={pathname === "/" ? "dashboard" : "pnl"} />}
           <Outlet />
         </main>

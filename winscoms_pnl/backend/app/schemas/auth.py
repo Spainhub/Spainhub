@@ -39,6 +39,10 @@ class OrganizationCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
 
 
+class OrganizationRename(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
 class OrganizationOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: uuid.UUID
@@ -52,7 +56,6 @@ class UserCreate(BaseModel):
     full_name: str | None = Field(default=None, max_length=200)
     organization_id: uuid.UUID | None = None
     role: RoleName = "member"
-    is_platform_admin: bool = False            # создать администратора платформы (доступ к «Администрированию», «Расчётам» и «Логам»)
 
 
 class UserUpdate(BaseModel):
@@ -60,7 +63,6 @@ class UserUpdate(BaseModel):
     password: Password | None = None
     email: EmailStr | None = None              # смена логина
     full_name: str | None = Field(default=None, max_length=200)
-    is_platform_admin: bool | None = None
 
 
 class UserAdminOut(UserOut):

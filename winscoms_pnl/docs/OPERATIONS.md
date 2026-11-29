@@ -69,11 +69,11 @@ docker compose logs --tail=50 proxy db
 
 ## Администрирование
 ```bash
-docker compose exec backend python -m app.cli create-admin --email you@example.com   # администратор платформы
+docker compose exec backend python -m app.cli create-admin --email you@example.com   # суперадминистратор
 docker compose exec backend alembic current                                          # версия миграций (ожидается 0006)
 docker compose exec backend alembic upgrade head                                     # применить миграции вручную
 ```
-Пользователей и организации создаёт администратор платформы в разделе «Администрирование».
+Пользователей и организации создаёт суперадминистратор в разделе «Администрирование».
 
 ## Бэкап и восстановление
 ```bash

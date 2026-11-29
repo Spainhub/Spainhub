@@ -59,9 +59,10 @@ async def test_deactivating_user_revokes_sessions(admin, app):
         assert (await other.get("/api/v1/auth/me")).status_code == 401
 
 
-async def test_admin_cannot_deactivate_self(admin):
-    c, h, me = admin
-    assert (await c.patch(f"/api/v1/admin/users/{me.id}", json={"is_active": False}, headers=h)).status_code == 400
+async def test_admin_cannot_deactivate_or_delete_self(admin):
+    c, h, me = admin                                   # суперадминистратор через API недоступен для изменений, в том числе самому себе
+    assert (await c.patch(f"/api/v1/admin/users/{me.id}", json={"is_active": False}, headers=h)).status_code == 404
+    assert (await c.delete(f"/api/v1/admin/users/{me.id}", headers=h)).status_code == 404
 
 
 async def test_password_reset_invalidates_old_password(admin, app):

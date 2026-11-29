@@ -41,31 +41,56 @@ async def test_regular_users_cannot_reach_administration_calculations_or_logs(wo
         assert (await anon.get("/api/v1/admin/logs/users")).status_code == 401
 
 
-async def test_create_platform_admin_and_manage_credentials_and_roles(world):
-    ac, ah, _ = world["admin"]
+async def test_manage_credentials_hide_super_admin_and_delete_users(world):
+    ac, ah, adm = world["admin"]
     tag = world["tag"]
-    r = await ac.post("/api/v1/admin/users", headers=ah, json={"email": f"boss-{tag}@example.com", "password": USER_PASSWORD, "is_platform_admin": True, "full_name": "Босс"})
-    assert r.status_code == 201 and r.json()["is_platform_admin"] is True
-    boss = await world["login_as"](f"boss-{tag}@example.com")
-    assert (await boss[0].get("/api/v1/admin/users")).status_code == 200                      # новый админ видит администрирование
-    u = (await users_of(world))[f"boss-{tag}@example.com"]
-    # логин: смена email отзывает сессии; дубликат — 409
+    # суперадминистратор не создаётся через API и не виден в списках
+    r = await ac.post("/api/v1/admin/users", headers=ah, json={"email": f"boss-{tag}@example.com", "password": USER_PASSWORD, "is_platform_admin": True})
+    assert r.status_code == 201 and r.json()["is_platform_admin"] is False
+    users = await users_of(world)
+    assert adm.email not in users
+    assert adm.email not in {u["email"] for u in (await ac.get("/api/v1/admin/logs/users", headers=ah)).json()}
+    # суперадминистратором нельзя управлять через API
+    for call in (ac.patch(f"/api/v1/admin/users/{adm.id}", headers=ah, json={"is_active": False}), ac.delete(f"/api/v1/admin/users/{adm.id}", headers=ah)):
+        assert (await call).status_code == 404
+    u = users[f"boss-{tag}@example.com"]
     assert (await ac.patch(f"/api/v1/admin/users/{u['id']}", headers=ah, json={"email": f"own-{tag}@example.com"})).status_code == 409
     ch = await ac.patch(f"/api/v1/admin/users/{u['id']}", headers=ah, json={"email": f"Boss2-{tag}@Example.com", "full_name": "Босс 2"})
     assert ch.status_code == 200 and ch.json()["email"] == f"boss2-{tag}@example.com" and ch.json()["full_name"] == "Босс 2"
-    assert (await boss[0].get("/api/v1/admin/users")).status_code == 401                      # прежняя сессия недействительна
-    # пароль: сброс отзывает сессии, входит по новому
     boss2 = await world["login_as"](f"boss2-{tag}@example.com")
     assert (await ac.patch(f"/api/v1/admin/users/{u['id']}", headers=ah, json={"password": NEW_PW})).status_code == 200
-    assert (await boss2[0].get("/api/v1/admin/users")).status_code == 401
-    assert (await login(ac.__class__(transport=ac._transport, base_url="http://test"), f"boss2-{tag}@example.com", NEW_PW)).status_code == 200
-    # понижение прав: больше не администратор, сессии отозваны
-    dn = await ac.patch(f"/api/v1/admin/users/{u['id']}", headers=ah, json={"is_platform_admin": False})
-    assert dn.status_code == 200 and dn.json()["is_platform_admin"] is False
-    # нельзя менять собственные права
-    me_id = world["admin"][2].id
-    assert (await ac.patch(f"/api/v1/admin/users/{me_id}", headers=ah, json={"is_platform_admin": False})).status_code == 400
-    assert (await ac.patch(f"/api/v1/admin/users/{me_id}", headers=ah, json={"is_active": False})).status_code == 400
+    assert (await boss2[0].get("/api/v1/orgs/" + str(world["a"]["id"]) + "/members")).status_code == 401
+    # удаление: пользователь исчезает, повторное удаление — 404
+    assert (await ac.delete(f"/api/v1/admin/users/{u['id']}", headers=ah)).status_code == 204
+    assert f"boss2-{tag}@example.com" not in await users_of(world)
+    assert (await ac.delete(f"/api/v1/admin/users/{u['id']}", headers=ah)).status_code == 404
+    # единственный администратор кабинета с коллегами не удаляется
+    owner = (await users_of(world))[f"own-{tag}@example.com"]
+    assert (await ac.delete(f"/api/v1/admin/users/{owner['id']}", headers=ah)).status_code == 409
+    # обычному пользователю удаление недоступно
+    oc, oh = world["owner"]
+    assert (await oc.delete(f"/api/v1/admin/users/{owner['id']}", headers=oh)).status_code == 403
+
+
+async def test_super_admin_views_any_org_read_only_and_org_rename(world):
+    ac, ah, _ = world["admin"]
+    oc, oh = world["owner"]
+    org = world["a"]["id"]
+    # просмотр чужого кабинета: чтение можно, запись нельзя
+    assert (await ac.get(f"/api/v1/orgs/{org}/members")).status_code == 200
+    assert (await ac.post(f"/api/v1/orgs/{org}/manual-entries", headers=ah, json={"entry_date": "2026-07-03", "category": "opex_other", "amount": "1"})).status_code == 403
+    assert (await ac.patch(f"/api/v1/orgs/{org}", headers=ah, json={"name": "X"})).status_code == 403
+    assert (await ac.get(f"/api/v1/orgs/{uuid.uuid4()}/members")).status_code == 404
+    assert (await ac.post(f"/api/v1/admin/organizations/{org}/view", headers=ah)).status_code == 204
+    ev = (await ac.get("/api/v1/admin/logs/events?action=organization.viewed", headers=ah)).json()
+    assert ev["total"] >= 1
+    # владелец меняет название своего кабинета; чужой кабинет и viewer — нет
+    ok = await oc.patch(f"/api/v1/orgs/{org}", headers=oh, json={"name": "Мой магазин"})
+    assert ok.status_code == 200 and ok.json()["name"] == "Мой магазин"
+    assert (await oc.patch(f"/api/v1/orgs/{world['b']['id']}", headers=oh, json={"name": "Чужой"})).status_code == 404
+    assert (await oc.patch(f"/api/v1/orgs/{org}", headers=oh, json={"name": ""})).status_code == 422
+    # суперадминистратор переименовывает любой кабинет
+    assert (await ac.patch(f"/api/v1/admin/organizations/{org}", headers=ah, json={"name": "Кабинет А"})).json()["name"] == "Кабинет А"
 
 
 async def test_admin_manages_memberships_with_last_admin_protection(world):

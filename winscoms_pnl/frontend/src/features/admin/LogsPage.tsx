@@ -18,7 +18,7 @@ const ACTIVITY: Record<UserActivity, [string, "neutral" | "ok" | "warn" | "error
 const ACTION: Record<string, string> = {
   "auth.login": "Вход", "auth.login_failed": "Неудачный вход", "auth.logout": "Выход",
   "user.created": "Создан пользователь", "user.password_reset": "Сброс пароля", "user.active_changed": "Доступ включён / отключён", "user.email_changed": "Изменён логин",
-  "user.platform_admin_changed": "Изменена роль администратора платформы", "organization.created": "Создана организация",
+  "user.deleted": "Удалён пользователь", "organization.renamed": "Переименован личный кабинет", "organization.viewed": "Суперадминистратор открыл личный кабинет (просмотр)", "organization.created": "Создана организация",
   "membership.added": "Добавлен в организацию", "membership.role_changed": "Изменены права", "membership.removed": "Удалён из организации",
   "seller_account.created": "Подключён магазин", "seller_account.token_replaced": "Заменён ключ", "seller_account.disconnected": "Магазин отключён",
   "sync.started": "Запущена загрузка", "sync.retried": "Повтор загрузки", "org_settings.updated": "Изменена учётная политика", "costs.imported": "Загружена себестоимость",
@@ -85,7 +85,7 @@ function Users() {
         <div className="table-wrap"><table className="plain" aria-label="Активность пользователей"><thead><tr><th>Пользователь</th><th>Организации и права</th><th>Статус</th><th>Последняя активность</th><th>Последний вход</th><th>Сессии</th><th>Неудачные входы за 24 ч</th></tr></thead><tbody>
           {q.data.map((u) => (
             <tr key={u.id}>
-              <td><b>{u.email}</b>{u.is_platform_admin && <> <Badge tone="accent">админ платформы</Badge></>}{u.full_name && <div className="muted small">{u.full_name}</div>}</td>
+              <td><b>{u.email}</b>{u.full_name && <div className="muted small">{u.full_name}</div>}</td>
               <td className="small">{u.memberships.length ? u.memberships.map((m) => <div key={m.organization_name}>{m.organization_name} · {ROLE_LABEL[m.role]}</div>) : <span className="muted">—</span>}</td>
               <td><Badge tone={ACTIVITY[u.status][1]}>{ACTIVITY[u.status][0]}</Badge></td>
               <td className="nowrap">{u.last_seen_at ? formatDateTime(u.last_seen_at) : "—"}</td>

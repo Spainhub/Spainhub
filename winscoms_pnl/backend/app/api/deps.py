@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import tokens_equal
 from app.db.session import get_session, set_rls_context
-from app.models import Membership, Role
+from app.models import Membership, Organization, Role
 from app.services.auth import AuthContext, resolve_session
 
 SESSION_COOKIE = "wc_session"
@@ -64,7 +64,11 @@ async def org_context(
         )
     ).scalar_one_or_none()
     if role is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Организация не найдена")
+        # Суперадминистратор может открыть любой личный кабинет, но только для просмотра (роль viewer).
+        if ctx.user.is_platform_admin and await db.get(Organization, org_id) is not None:
+            role = "viewer"
+        else:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Организация не найдена")
     await set_rls_context(db, org_id=org_id)
     return OrgContext(org_id=org_id, role=role, auth=ctx)
 

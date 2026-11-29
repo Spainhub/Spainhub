@@ -427,3 +427,8 @@ table.rep thead th.num, table.plain th.num { text-align: left; }
 .role-hint { margin: 4px 0 0; }
 @media (max-width: 720px) { .member-row { grid-template-columns: 1fr; } }
 .badge { white-space: nowrap; }
+
+/* Режим просмотра чужого личного кабинета и строки кабинетов */
+.view-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 14px; margin: 0 0 14px; border: 1px solid #f0d9a8; border-radius: 8px; background: #fff8e8; font-size: 13px; }
+.org-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.org-row .inline-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex: 1; } .org-row .inline-form input { flex: 1; min-width: 180px; }
