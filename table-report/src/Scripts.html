@@ -106,6 +106,7 @@
       loadActive(true);
     });
     $('btnPrint').addEventListener('click', () => window.print());
+    $('btnExcel').addEventListener('click', () => exportExcel());
     let searchTimer = null;
     $('globalSearch').addEventListener('input', () => {
       clearTimeout(searchTimer);
@@ -369,15 +370,55 @@
     }
   });
 
+  /** Общий график заказов: сумма по каждой дате (или строка «Итого», если она есть). */
+  function renderOverall(ref, data) {
+    const rows = data.rowObjs || [];
+    const cols = data.columns || [];
+    const series = (data.dateSeries || [])
+      .map(d => ({ pos: cols.findIndex(c => c.idx === d.idx), label: d.label }))
+      .filter(d => d.pos >= 0)
+      .sort((a, b) => parseDate(a.label) - parseDate(b.label));
+    if (!series.length) return;
+    const tot = data.totalObj;
+    const values = series.map(d => {
+      if (tot && !isNaN(numOf(tot.v[d.pos]))) return numOf(tot.v[d.pos]);
+      return rows.reduce((sum, r) => { const n = numOf(r.v[d.pos]); return sum + (isNaN(n) ? 0 : n); }, 0);
+    });
+    const sum = values.reduce((a, b) => a + b, 0);
+    const fmt = v => Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 0 });
+    const grid = el('div', 'chart-grid single');
+    const card = el('div', 'chart-card');
+    card.appendChild(el('div', 'chart-card-title', 'Заказы по дням · всего за период: ' + fmt(sum)));
+    const wrap = el('div', 'chart-card-canvas');
+    const canvas = document.createElement('canvas');
+    wrap.appendChild(canvas); card.appendChild(wrap); grid.appendChild(card);
+    ref.chartBox.appendChild(grid);
+    plCharts.push(new Chart(canvas.getContext('2d'), {
+      type: 'bar',
+      data: { labels: series.map(d => d.label), datasets: [{ label: 'Заказы', data: values, backgroundColor: '#7b61a5', borderRadius: 4, maxBarThickness: 46 }] },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => 'Заказы: ' + fmt(c.parsed.y) } } },
+        scales: {
+          x: { grid: { display: false }, ticks: { font: { size: 10 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 16 } },
+          y: { beginAtZero: true, ticks: { font: { size: 10 }, callback: v => fmt(v) } }
+        }
+      }
+    }));
+    requestAnimationFrame(() => plCharts.forEach(c => { try { c.resize(); } catch (e) { /* уничтожен */ } }));
+  }
+
   function renderCharts(ref, data) {
     if (ref._chartsFor === data) return; // уже нарисованы для этих данных
     destroyPlCharts();
     ref.chartBox.innerHTML = '';
     ref._chartsFor = data;
-    if (!data.charts || !data.charts.length) return;
+    const overall = data.meta && data.meta.overallChart;
+    if ((!data.charts || !data.charts.length) && !overall) return;
     if (typeof Chart === 'undefined') { ref.chartBox.appendChild(el('div', 'state', 'Не удалось загрузить библиотеку графиков')); return; }
+    if (overall) { renderOverall(ref, data); return; }
 
-    const grid = el('div', 'chart-grid');
+    const grid = el('div', 'chart-grid' + (data.chartsLayout === 'pair' ? ' pair' : ''));
     const fmt = v => Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 0 });
     data.charts.forEach(ch => {
       if (!ch.labels || !ch.labels.length) return;
@@ -434,6 +475,7 @@
         }
       }));
 
+      if (data.doughnut === false) return;
       // ───── тонкое кольцо: только Contribution margin по магазинам ─────
       const dCard = el('div', 'chart-card');
       dCard.appendChild(el('div', 'chart-card-title', 'Маржа по магазинам'));
@@ -723,7 +765,7 @@
 
   /** Столбцы, которые можно скрывать (столбцы-даты WB уходят в график и в список не попадают). */
   function togglableColumns(ts) {
-    const dates = new Set(ts.meta && ts.meta.dateColumns ? (ts.meta.dateSeries || []).map(d => d.pos) : []);
+    const dates = new Set(ts.meta && ts.meta.dateColumns && !ts.meta.showDates ? (ts.meta.dateSeries || []).map(d => d.pos) : []);
     return ts.columns.map((col, pos) => ({ col, pos })).filter(x => !dates.has(x.pos));
   }
 
@@ -927,7 +969,7 @@
     const headRow = el('tr');
 
     const dateSeries = (ts.meta && ts.meta.dateSeries) || [];
-    const dateSet = new Set(ts.meta && ts.meta.dateColumns ? dateSeries.map(d => d.pos) : []);
+    const dateSet = new Set(ts.meta && ts.meta.dateColumns && !ts.meta.showDates ? dateSeries.map(d => d.pos) : []);
     const clickable = dateSeries.length > 0; // WB: клик по строке открывает график во всплывающем окне
     const hiddenCols = hiddenSet(ts);
     const focusCols = new Set((ts.meta && ts.meta.focusCols) || []);
@@ -1076,6 +1118,87 @@
     });
     const name = nameIdx >= 0 ? row.t[nameIdx] : '';
     return { name: name || (ids.length ? ids[0].replace(/^[^:]+:\s*/, '') : 'Показатель'), ids: ids.join(' · ') };
+  }
+
+  // ───────── экспорт активной вкладки в Excel (.xlsx) ─────────
+  function xlsxCell(value, text, code) {
+    if (isBlank(value)) return { t: 's', v: '' };
+    if (typeof value === 'number' && code !== -1) {
+      const c = { t: 'n', v: value };
+      if (code >= 100) c.z = '0' + (code - 100 > 0 ? '.' + '0'.repeat(code - 100) : '') + '%';
+      else if (code > 0) c.z = '# ##0.' + '0'.repeat(code);
+      else c.z = '# ##0';
+      return c;
+    }
+    return { t: 's', v: String(text != null ? text : value) };
+  }
+
+  /** Лист Excel из состояния таблицы: видимые столбцы, отфильтрованные строки, «Итого», блок информации сверху. */
+  function sheetFromState(ts, info, includeDates) {
+    const dateSeries = (ts.meta && ts.meta.dateSeries) || [];
+    const dateSet = new Set(ts.meta && ts.meta.dateColumns && !ts.meta.showDates && !includeDates ? dateSeries.map(d => d.pos) : []);
+    const hidden = hiddenSet(ts);
+    const focusKeep = new Set((ts.meta && ts.meta.focusKeep) || []);
+    const cols = ts.columns.map((col, pos) => ({ col, pos })).filter(x => {
+      if (dateSet.has(x.pos)) return false;
+      if (ts.focus !== null) return x.pos === ts.focus || focusKeep.has(x.pos);
+      return !hidden.has(x.col.label);
+    });
+    const aoa = [];
+    if (info && info.rows) info.rows.forEach((r, ri) => {
+      const line = r.map((v, ci) => xlsxCell(v, v, (info.fmts && info.fmts[ri] && info.fmts[ri][ci]) || 0));
+      if (line.some(c => c.v !== '')) aoa.push(line);
+    });
+    if (aoa.length) aoa.push([]);
+    aoa.push(cols.map(x => ({ t: 's', v: x.col.label })));
+    const rowOf = (v, f, t) => cols.map(x => xlsxCell(v[x.pos], t ? t[x.pos] : v[x.pos], f ? f[x.pos] : 0));
+    if (ts.total) aoa.push(rowOf(ts.total.v, ts.total.f, ts.total.t));
+    filteredRows(ts).forEach(r => aoa.push(rowOf(r.v, r.f, r.t)));
+    const ws = XLSX.utils.aoa_to_sheet(aoa.map(r => r.map(c => c.v)));
+    aoa.forEach((r, ri) => r.forEach((c, ci) => {
+      if (c.t === 'n') { const ref = XLSX.utils.encode_cell({ r: ri, c: ci }); if (ws[ref]) { ws[ref].t = 'n'; ws[ref].z = c.z; } }
+    }));
+    ws['!cols'] = cols.map(x => ({ wch: Math.min(48, Math.max(10, String(x.col.label).length + 2, ...ts.rows.slice(0, 200).map(r => String(r.t[x.pos] || '').length + 1)) ) }));
+    return ws;
+  }
+
+  function exportExcel() {
+    const name = state.activeSheet;
+    const entry = name && state.cache[name];
+    if (!entry || !entry.data) { toast('Нет данных для экспорта'); return; }
+    if (typeof XLSX === 'undefined') { toast('Не удалось загрузить библиотеку Excel'); return; }
+    const data = entry.data;
+    const wb = XLSX.utils.book_new();
+    try {
+      if (data.view) {
+        const cells = data.view.cells || [];
+        const plainOf = c => (c && c.runs) ? c.runs.map(x => x.t).join('') : ((c && c.t) || '');
+        const urlOf = c => (c && c.runs && (c.runs.find(x => x.url) || {}).url) || (c && c.url) || '';
+        const ws = XLSX.utils.aoa_to_sheet(cells.map(r => r.map(plainOf)));
+        cells.forEach((r, ri) => r.forEach((c, ci) => {
+          const u = urlOf(c);
+          if (u) { const ref = XLSX.utils.encode_cell({ r: ri, c: ci }); if (ws[ref]) ws[ref].l = { Target: u }; }
+        }));
+        XLSX.utils.book_append_sheet(wb, ws, 'Лист1');
+      } else if (data.tables) {
+        data.tables.forEach(tbl => {
+          const ts = tableState[data.name + '|' + tbl.key];
+          if (ts) XLSX.utils.book_append_sheet(wb, sheetFromState(ts, null, false), String(tbl.title).slice(0, 31));
+        });
+      } else {
+        const ts = tableState[data.name + '|single'];
+        if (ts) XLSX.utils.book_append_sheet(wb, sheetFromState(ts, data.info, false), (tabTitle(name) || 'Лист1').slice(0, 31));
+      }
+      if (!wb.SheetNames.length) { toast('Нет данных для экспорта'); return; }
+      const d = new Date(), p2 = n => String(n).padStart(2, '0');
+      const stamp = d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+      XLSX.writeFile(wb, 'REPORT_' + (tabTitle(name) || name).replace(/[\\/:*?"<>|\s]+/g, '_') + '_' + stamp + '.xlsx');
+    } catch (e) { toast('Ошибка экспорта: ' + errorText(e)); }
+  }
+
+  function tabTitle(name) {
+    const s = (state.sheets || []).find(x => x.name === name);
+    return s ? s.title : name;
   }
 
   function redraw(ts) {

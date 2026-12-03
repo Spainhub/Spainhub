@@ -42,6 +42,18 @@ const SHEETS_CONFIG = {
         from: ['Q7:Q8', 'N12:N13'], to: ['R7:R8', 'O12:O13'], days: ['S7:S8', 'P12:P13'] }
     ]
   },
+  // «Report» — помесячная сводка продаж: таблица A5:K15 и две диаграммы (Ozon: C14:E14 / C15:E15, WB: H14:K14 / H15:K15).
+  //   endRow / lastCol — границы таблицы на листе; chartsLayout 'pair' — две диаграммы рядом; doughnut:false — без кольца
+  'Report': {
+    title: 'Report', infoRows: 4, headRow: 5, endRow: 15, lastCol: 11, sortable: false, freezeCols: 1,
+    chartsLayout: 'pair', doughnut: false,
+    charts: [
+      { title: 'Ozon: выручка и маржа по месяцам', color: '#7b61a5',
+        store: 'C5:E5', revenue: 'C14:E14', profit: 'C15:E15' },
+      { title: 'Wildberries: выручка и маржа по месяцам', color: '#7b61a5',
+        store: 'H5:K5', revenue: 'H14:K14', profit: 'H15:K15' }
+    ]
+  },
   // freezeCols — сколько первых столбцов закрепить при горизонтальной прокрутке
   'OZ_UNIT1': { title: 'Товары Озон 1', stickyTotal: true, marketplace: true, freezeCols: 2 },
   'OZ_UNIT2': { title: 'Товары Озон 2', stickyTotal: true, marketplace: true, freezeCols: 2 },
@@ -54,6 +66,13 @@ const SHEETS_CONFIG = {
   //                по этим столбцам есть быстрые фильтры «есть в …»
   //   accentCols — столбцы, текст которых выводится оранжевым (L — «Total for procurement per month»)
   //   focusOnNames — клик по заголовку столбца-названия оставляет только этот столбец (focusKeep — номера столбцов, которые остаются всегда)
+  // Заказы: шапка в строке 5 (Date | Name | 30 Days | даты…). Сверху — общий график заказов (сумма по датам),
+  // клик по строке — график этой строки. stickyTotal:'auto' — строка «Итого» закрепляется, только если она есть.
+  //   showDates — столбцы-даты остаются видимыми в таблице (и дополнительно дают график по строке)
+  'OZS1':     { title: 'Заказы Озон 1', infoRows: 4, headRow: 5, stickyTotal: 'auto', dateColumns: true, showDates: true,
+                overallChart: true, freezeCols: 2 },
+  'OZS2':     { title: 'Заказы Озон 2', infoRows: 4, headRow: 5, stickyTotal: 'auto', dateColumns: true, showDates: true,
+                overallChart: true, freezeCols: 2 },
   'STOCKUP':  { title: 'План.закупок', infoRows: 4, headRow: 5, stickyTotal: true, freezeCols: 2,
                 nameCols: [3, 4, 5, 6], accentCols: [12], focusOnNames: true, focusKeep: [] },
   'LINK':     { title: 'Ссылки', view: true, range: 'A1:J30' }
@@ -210,8 +229,10 @@ function getSheetData(sheetName) {
   const infoRows = cfg.infoRows || HEADER_ROWS;
   const headRows = cfg.tables ? cfg.tables.map(t => t.headRow) : [head];
   const maxHead = Math.max.apply(null, headRows);
-  const lastRow = Math.max(sheet.getLastRow(), maxHead);
-  const lastCol = Math.max(sheet.getLastColumn(), 1);
+  let lastRow = Math.max(sheet.getLastRow(), maxHead);
+  let lastCol = Math.max(sheet.getLastColumn(), 1);
+  if (cfg.endRow) lastRow = Math.max(Math.min(lastRow, cfg.endRow), maxHead);
+  if (cfg.lastCol) lastCol = Math.max(Math.min(lastCol, cfg.lastCol), 1);
 
   const range = sheet.getRange(1, 1, lastRow, lastCol);
   const raw = range.getValues();
@@ -230,7 +251,11 @@ function getSheetData(sheetName) {
   const info = buildInfoBlock(sheet, raw, fmts, tz, width, infoRows);
   const base = { name: sheetName, info, sortable: cfg.sortable !== false };
 
-  if (cfg.charts) base.charts = buildCharts(sheet, cfg);
+  if (cfg.charts) {
+    base.charts = buildCharts(sheet, cfg);
+    base.chartsLayout = cfg.chartsLayout || '';
+    base.doughnut = cfg.doughnut !== false;
+  }
   if (cfg.tables) return Object.assign(base, buildStackedTables(cfg, raw, fmts, tz, width));
   return Object.assign(base, buildUnitTable(cfg, raw, fmts, tz, labels, width, head));
 }
@@ -257,12 +282,23 @@ function buildInfoBlock(sheet, raw, fmts, tz, width, infoRows) {
   return { width, rows, fmts: f, merges };
 }
 
+/** Строка после шапки — «Итого»: первые два столбца пусты или содержат итог/total/всего, и в строке есть числа. */
+function detectTotalRow(row, tz) {
+  if (!row) return false;
+  const a = row[0], b = row[1];
+  const isLabel = x => isBlank(x) || /^(итого|итог|всего|total|sum)\s*:?$/i.test(String(x).trim());
+  const hasNumbers = row.slice(2).some(x => typeof x === 'number');
+  const hasWord = [a, b].some(x => !isBlank(x) && /^(итого|итог|всего|total|sum)\s*:?$/i.test(String(x).trim()));
+  return hasNumbers && isLabel(a) && isLabel(b) && (hasWord || (isBlank(a) && isBlank(b)));
+}
+
 function buildUnitTable(cfg, raw, fmts, tz, labels, width, head) {
   // Столбцы: до последнего непустого заголовка шапки
   let colCount = 0;
   for (let c = 0; c < width; c++) if (!isBlank(labels[c])) colCount = c + 1;
 
-  const firstDataRow = head + (cfg.stickyTotal ? 1 : 0); // индекс (0-based): строка после шапки / после «Итого»
+  const hasTotal = cfg.stickyTotal === 'auto' ? detectTotalRow(raw[head], tz) : !!cfg.stickyTotal;
+  const firstDataRow = head + (hasTotal ? 1 : 0); // индекс (0-based): строка после шапки / после «Итого»
   const columnHasData = c => {
     for (let r = firstDataRow; r < raw.length; r++) if (!isBlank(raw[r][c])) return true;
     return false;
@@ -296,7 +332,7 @@ function buildUnitTable(cfg, raw, fmts, tz, labels, width, head) {
   const accentIdx = (cfg.accentCols || []).map(posOf).filter(p => p >= 0);
 
   let totalRow = null;
-  if (cfg.stickyTotal && raw.length > head) {
+  if (hasTotal && raw.length > head) {
     const t = buildMatrix(raw, fmts, tz, labels, -1, idCols, head, head + 1, colIdx);
     totalRow = { v: t.v[0], f: t.f[0] };
   }
@@ -313,7 +349,8 @@ function buildUnitTable(cfg, raw, fmts, tz, labels, width, head) {
 
   return {
     meta: {
-      dateColumns: !!cfg.dateColumns, stickyTotal: !!cfg.stickyTotal, abcIdx,
+      dateColumns: !!cfg.dateColumns, showDates: !!cfg.showDates, overallChart: !!cfg.overallChart,
+      stickyTotal: hasTotal, abcIdx,
       freezeCols: cfg.freezeCols || 0, accentIdx, nameColIdx,
       focusCols: cfg.focusOnNames ? nameColIdx : [],
       focusKeep: (cfg.focusKeep || []).map(posOf).filter(p => p >= 0)
