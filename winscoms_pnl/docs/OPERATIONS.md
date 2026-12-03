@@ -92,7 +92,7 @@ mkdir -p ~/backups && docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USE
 - Миграцию `0006` откатывает `alembic downgrade 0005` (только вместе с откатом кода).
 
 ## Настройки загрузки Ozon (`.env` → переменные `OZON_*`, необязательно)
-`OZON_FULL_MONTHS=3`, `OZON_INITIAL_DAILY_DAYS=30`, `OZON_UPDATE_DAILY_DAYS=3`, `OZON_DAILY_RETENTION_DAYS=90`, `OZON_RETRY_ATTEMPTS=4`, `OZON_MIN_INTERVAL_SECONDS=0.4`.
+`OZON_FULL_MONTHS=3`, `OZON_INITIAL_DAILY_DAYS=30`, `OZON_UPDATE_DAILY_DAYS=3`, `OZON_DAILY_RETENTION_DAYS=90`, `OZON_RETRY_ATTEMPTS=4`, `OZON_MIN_INTERVAL_SECONDS=0.4`, `OZON_REALIZATION_API=new` (или `legacy` — прежние методы до 17.01.2027), `OZON_REPORT_POLL_SECONDS=2`, `OZON_REPORT_POLL_ATTEMPTS=15`.
 После изменения: `docker compose up -d --force-recreate backend worker`.
 
 ## Интерфейс

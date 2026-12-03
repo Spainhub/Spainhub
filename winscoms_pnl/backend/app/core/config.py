@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     ozon_retry_attempts: int = 4          # попыток на запрос при 429/5xx
     ozon_retry_base_seconds: float = 1.0  # базовая задержка повтора (растёт ×2)
     ozon_request_timeout_seconds: int = 60
+    ozon_realization_api: str = "new"     # new — цепочка /v1/report/finance/realization/list → number/create → /v1/report/info (XLSX);
+                                          # legacy — прежние /v2/finance/realization и /by-day (Ozon отключает их 2027-01-17)
+    ozon_report_poll_seconds: float = 2.0     # интервал опроса /v1/report/info, пока отчёт формируется
+    ozon_report_poll_attempts: int = 15       # опросов за один шаг; не успел — шаг повторится позже (TemporaryError)
     daily_sync_overlap_days_wb: int = 7
     daily_sync_overlap_days_ozon: int = 7
     daily_sync_hour_msk: int = 6          # час (МСК), после которого создаются ежедневные задания

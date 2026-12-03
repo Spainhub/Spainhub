@@ -59,7 +59,7 @@ class Server:
         return httpx.Response(200, json={"rows": self.days.get(key, [])})
 
     def client(self) -> OzonClient:
-        return OzonClient(httpx.AsyncClient(transport=httpx.MockTransport(self.handler)), sleep=_no_sleep)
+        return OzonClient(httpx.AsyncClient(transport=httpx.MockTransport(self.handler)), sleep=_no_sleep, api="legacy")
 
 
 @pytest.fixture
@@ -205,12 +205,12 @@ async def test_429_and_5xx_retry_up_to_4_attempts_with_growing_delay():
         calls.append(1)
         return httpx.Response(429 if len(calls) < 3 else 200, json={"result": {"rows": []}})
 
-    c = OzonClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)), sleep=sleep)
+    c = OzonClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)), sleep=sleep, api="legacy")
     page = await c.fetch_page("k" * 20, date_from=date(2026, 8, 1), date_to=date(2026, 11, 27), cursor=0, limit=0, client_id="1", kind="initial")
     assert len(calls) == 3 and delays == [1.0, 2.0] and page.records == []
 
     calls.clear(); delays.clear()
-    c2 = OzonClient(httpx.AsyncClient(transport=httpx.MockTransport(lambda r: calls.append(1) or httpx.Response(503))), sleep=sleep)
+    c2 = OzonClient(httpx.AsyncClient(transport=httpx.MockTransport(lambda r: calls.append(1) or httpx.Response(503))), sleep=sleep, api="legacy")
     with pytest.raises(Exception) as ei:
         await c2.fetch_page("k" * 20, date_from=date(2026, 8, 1), date_to=date(2026, 11, 27), cursor=0, limit=0, client_id="1", kind="initial")
     assert len(calls) == 4 and delays == [1.0, 2.0, 4.0] and "503" in str(ei.value.message)
@@ -223,13 +223,13 @@ async def test_429_honours_retry_after():
         delays.append(d)
 
     seq = [httpx.Response(429, headers={"Retry-After": "7"}), httpx.Response(200, json={"rows": []})]
-    c = OzonClient(httpx.AsyncClient(transport=httpx.MockTransport(lambda r: seq.pop(0))), sleep=sleep)
+    c = OzonClient(httpx.AsyncClient(transport=httpx.MockTransport(lambda r: seq.pop(0))), sleep=sleep, api="legacy")
     await c.validate("k" * 20, client_id="1")
     assert delays == [7.0]
 
 
 async def test_validate_accepts_monthly_404_and_works_without_premium():
-    await OzonClient(httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(404))), sleep=_no_sleep).validate("k" * 20, client_id="1")
+    await OzonClient(httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(404))), sleep=_no_sleep, api="legacy").validate("k" * 20, client_id="1")
 
 
 # ------------------------------- двойной счёт и хранение -------------------------------

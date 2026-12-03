@@ -38,7 +38,7 @@ async def _no_sleep(_):                       # повторы без реаль
 
 
 def make_client(handler):
-    return OzonClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)), sleep=_no_sleep)
+    return OzonClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)), sleep=_no_sleep, api="legacy")
 
 
 # ------------------------------- клиент -------------------------------

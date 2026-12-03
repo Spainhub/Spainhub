@@ -21,7 +21,7 @@ const MP_TITLE: Record<Marketplace, string> = { wildberries: "Wildberries", ozon
 function ozonModeLabel(acc: SellerAccount): string | null {
   if (acc.marketplace !== "ozon") return null;
   if (acc.ozon_mode === "premium") return "Premium: данные по дням + отчёты по месяцам";
-  if (acc.ozon_mode === "base") return "Базовый: данные по месяцам (отчёт за месяц появляется до 5-го числа следующего)";
+  if (acc.ozon_mode === "base") return "Базовый: данные по месяцам (отчёт за месяц появляется не позднее 10-го числа следующего)";
   return "Определится при первой загрузке";
 }
 

@@ -71,7 +71,7 @@ def ozon_client(version: int = 1, fail_status: int | None = None) -> OzonClient:
             return httpx.Response(404, json={"message": "report not found"})
         return httpx.Response(200, json={"rows": ozon_rows(body["day"], version)})
 
-    return OzonClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    return OzonClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)), api="legacy")
 
 
 async def run_jobs(maker, clients, steps=40, start=None):

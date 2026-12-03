@@ -17,7 +17,7 @@ from tests.conftest import needs_db
 pytestmark = needs_db
 
 SAMPLE = json.loads((Path(__file__).parent / "fixtures" / "wb_sample.json").read_text(encoding="utf-8"))[0]
-T0 = datetime.now(timezone.utc) + timedelta(minutes=1)   # «сейчас» для воркера; позже scheduled_at по умолчанию
+T0 = datetime.now(timezone.utc) + timedelta(minutes=15)   # «сейчас» для воркера; позже scheduled_at по умолчанию
 STEP = timedelta(seconds=120)   # больше интервала лимита (65 с)
 
 

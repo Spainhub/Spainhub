@@ -1,7 +1,15 @@
 """Клиент Ozon: «Отчёт о реализации» двумя методами.
 
+  НОВЫЙ способ (OZON_REALIZATION_API=new, по умолчанию; прежние методы Ozon отключает 2027-01-17) — цепочка из трёх методов:
+    [1] POST /v1/report/finance/realization/list          {from, to ≤ 31 дня} → reports[{number, from, to}]
+    [2] POST /v1/report/finance/realization/number/create {number} → code
+    [3] POST /v1/report/info                              {code} → status waiting|processing|success|failed, file (XLSX), report_type,
+                                                          expires_at; опрашиваем, пока не success, затем скачиваем XLSX по ссылке
+  Premium — отчёты по дням (from == to); базовый тариф — один отчёт за месяц, не позднее 10-го числа следующего месяца.
+  Ключи Client-Id / Api-Key уходят ТОЛЬКО в методы Ozon API; ссылка на файл скачивается без них.
+ПРЕЖНИЙ способ (OZON_REALIZATION_API=legacy):
   Дневной  POST /v1/finance/realization/by-day  — подписка Premium Plus / Pro; по одному дню, не глубже 90 дней.
-  Месячный POST /v2/finance/realization         — базовый; по одному месяцу, отчёт формируется до 5-го числа следующего месяца.
+  Месячный POST /v2/finance/realization         — базовый; по одному месяцу, отчёт формируется до 10-го числа следующего месяца.
 
 Задание Ozon — детерминированный план шагов (jobs.periods.ozon_steps): сначала помесячный метод по последним полным
 месяцам, затем дневной за последние N дней. Курсор задания — индекс шага; один шаг = один запрос.
@@ -16,10 +24,12 @@
 Ключ и Client-Id передаются только в заголовках и не попадают в логи и сообщения об ошибках.
 """
 import asyncio
+import ipaddress
 import logging
 from calendar import monthrange
 from collections.abc import Awaitable, Callable
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -28,12 +38,17 @@ from app.integrations.base import Page
 from app.integrations.errors import (
     AuthError, BadRequest, MarketplaceError, ParseError, RateLimited, TemporaryError,
 )
+from app.integrations.ozon.xlsx import MAX_FILE_BYTES, parse_realization_xlsx
 from app.jobs.periods import add_months, ozon_steps, today_msk
 
 log = logging.getLogger("winscoms.ozon")
 
 DAY_PATH = ENDPOINT_PATH = "/v1/finance/realization/by-day"
 MONTH_PATH = "/v2/finance/realization"
+LIST_PATH = "/v1/report/finance/realization/list"
+CREATE_PATH = "/v1/report/finance/realization/number/create"
+INFO_PATH = "/v1/report/info"
+REPORT_TYPE = "FINANCE_REALIZATION_NUMBER"
 DAY_ENDPOINT = "ozon:realization/by-day"
 MONTH_ENDPOINT = "ozon:realization/month"
 ROW_SPACE = 100_000              # день: source_id = ГГГГММДД × 100000 + rowNumber
@@ -68,8 +83,10 @@ def _api_message(resp: httpx.Response) -> str:
 class OzonClient:
     source_endpoint = DAY_ENDPOINT
 
-    def __init__(self, http: httpx.AsyncClient | None = None, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+    def __init__(self, http: httpx.AsyncClient | None = None, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+                 api: str | None = None) -> None:
         cfg = get_settings()
+        self._api = api or cfg.ozon_realization_api          # "new" | "legacy"
         self._base = cfg.ozon_api_url.rstrip("/")
         self._http = http or httpx.AsyncClient(timeout=cfg.ozon_request_timeout_seconds)
         self._sleep = sleep
@@ -169,7 +186,9 @@ class OzonClient:
             return Page(records=[], next_cursor=cursor, done=True)
         what, d = steps[cursor]
         last = cursor + 1 >= len(steps)
-        return await (self._month_step if what == "month" else self._day_step)(token, client_id, d, cursor, last, steps)
+        if self._api == "legacy":
+            return await (self._month_step if what == "month" else self._day_step)(token, client_id, d, cursor, last, steps)
+        return await (self._month_report if what == "month" else self._day_report)(token, client_id, d, cursor, last, steps)
 
     async def _month_step(self, token, client_id, month: date, cursor: int, last: bool, steps) -> Page:
         resp = await self._post(MONTH_PATH, token, client_id, {"month": month.month, "year": month.year})
@@ -199,10 +218,174 @@ class OzonClient:
         return Page(records=records, next_cursor=cursor + 1, done=last, replace_range=(base, base + ROW_SPACE - 1),
                     source_endpoint=DAY_ENDPOINT, meta={"mode": "premium", "loaded_day": day.isoformat()})
 
+    # ------------------------------- новая цепочка отчётов (XLSX) -------------------------------
+    async def _list_resp(self, token: str, client_id: str | None, d1: date, d2: date) -> httpx.Response:
+        return await self._post(LIST_PATH, token, client_id, {"from": d1.isoformat(), "to": d2.isoformat()})
+
+    @staticmethod
+    def _json(resp: httpx.Response, what: str) -> dict:
+        try:
+            data = resp.json()
+        except ValueError as e:
+            raise ParseError(f"Ответ Ozon ({what}) не является JSON") from e
+        if isinstance(data, dict) and isinstance(data.get("result"), dict):
+            data = data["result"]
+        if not isinstance(data, dict):
+            raise ParseError(f"Ответ Ozon ({what}) имеет неожиданную структуру")
+        return data
+
+    def _reports(self, resp: httpx.Response) -> list[tuple[str, date, date]]:
+        """200 от /list → [(номер, с, по)]; пустой ответ — пустой список."""
+        data = self._json(resp, "список отчётов")
+        raw = data.get("reports")
+        if raw is None:
+            return []
+        if not isinstance(raw, list):
+            raise ParseError("Ответ Ozon (список отчётов) имеет неожиданную структуру")
+        out = []
+        for r in raw:
+            try:
+                out.append((str(r["number"]), date.fromisoformat(str(r["from"])[:10]), date.fromisoformat(str(r["to"])[:10])))
+            except (KeyError, TypeError, ValueError) as e:
+                raise ParseError("В списке отчётов Ozon нет корректных number / from / to") from e
+        return out
+
+    @staticmethod
+    def _pick_period(reports: list[tuple[str, date, date]], first: date, last: date) -> list[tuple[str, date, date]]:
+        """Отчёты за период длиннее суток внутри месяца: самые длинные первыми, пересекающиеся с уже выбранными отбрасываются
+        (обычно это один отчёт на весь месяц)."""
+        cand = sorted((r for r in reports if r[1] < r[2] and r[1] >= first and r[2] <= last), key=lambda r: (r[1] - r[2], r[1], r[0]))
+        picked: list[tuple[str, date, date]] = []
+        for r in cand:
+            if all(r[2] < p[1] or r[1] > p[2] for p in picked):
+                picked.append(r)
+        return sorted(picked, key=lambda r: r[1])
+
+    async def _download(self, token: str, client_id: str | None, number: str) -> bytes:
+        """number → code → ожидание готовности отчёта → XLSX. Каждый шаг — отдельный метод Ozon."""
+        cfg = get_settings()
+        await self._sleep(cfg.ozon_min_interval_seconds)
+        resp = await self._post(CREATE_PATH, token, client_id, {"number": number})
+        if resp.status_code != 200:
+            raise self._error_for(resp, daily=False)
+        code = self._json(resp, "код отчёта").get("code")
+        if not isinstance(code, str) or not code:
+            raise ParseError("Ozon не вернул код отчёта (code)")
+        for attempt in range(1, max(1, cfg.ozon_report_poll_attempts) + 1):
+            await self._sleep(cfg.ozon_min_interval_seconds)
+            resp = await self._post(INFO_PATH, token, client_id, {"code": code})
+            if resp.status_code != 200:
+                raise self._error_for(resp, daily=False)
+            info = self._json(resp, "информация об отчёте")
+            status = str(info.get("status", "")).lower()
+            if info.get("report_type") not in (None, "", REPORT_TYPE):
+                raise BadRequest(f"Ozon вернул отчёт другого типа ({info.get('report_type')}), ожидался {REPORT_TYPE}.")
+            if status in ("waiting", "processing"):
+                log.info("ozon report pending", extra={"ctx": {"attempt": attempt, "status": status}})
+                await self._sleep(cfg.ozon_report_poll_seconds)
+                continue
+            if status == "failed":
+                raise TemporaryError(f"Ozon не смог сформировать отчёт ({info.get('error') or 'без кода ошибки'}). Повтор будет позже.")
+            if status != "success":
+                raise ParseError(f"Неизвестный статус отчёта Ozon: {status or 'пусто'}")
+            exp = info.get("expires_at")
+            if exp:
+                try:
+                    if datetime.fromisoformat(str(exp).replace("Z", "+00:00")) <= datetime.now(timezone.utc):
+                        raise TemporaryError("Ссылка на отчёт Ozon уже истекла. Отчёт будет запрошен заново.")
+                except ValueError:
+                    pass                                   # непонятный формат даты — не блокируем загрузку
+            return await self._get_file(info.get("file"))
+        raise TemporaryError("Отчёт Ozon ещё формируется. Повтор будет позже.")
+
+    async def _get_file(self, url: object) -> bytes:
+        """Скачивание XLSX по ссылке из /v1/report/info — БЕЗ заголовков Client-Id / Api-Key; только https, без IP-адресов и локальных имён."""
+        if not isinstance(url, str) or not url:
+            raise ParseError("Ozon не вернул ссылку на файл отчёта")
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        bad = parts.scheme != "https" or not host or host == "localhost" or host.endswith((".local", ".internal", ".localhost"))
+        if not bad:
+            try:
+                ipaddress.ip_address(host)
+                bad = True
+            except ValueError:
+                pass
+        if bad:
+            raise ParseError("Ссылка на файл отчёта Ozon небезопасна (разрешён только https и доменное имя)")
+        try:
+            async with self._http.stream("GET", url, follow_redirects=True) as r:
+                if r.status_code != 200:
+                    if r.status_code == 429 or r.status_code >= 500 or r.status_code in (403, 404):
+                        raise TemporaryError(f"Файл отчёта Ozon недоступен ({r.status_code}). Повтор будет позже.")
+                    raise BadRequest(f"Не удалось скачать файл отчёта Ozon ({r.status_code}).")
+                buf = bytearray()
+                async for chunk in r.aiter_bytes():
+                    buf += chunk
+                    if len(buf) > MAX_FILE_BYTES:
+                        raise ParseError("Файл отчёта Ozon слишком большой")
+        except httpx.TimeoutException as e:
+            raise TemporaryError("Таймаут при скачивании файла отчёта Ozon") from e
+        except httpx.HTTPError as e:
+            raise TemporaryError("Сетевая ошибка при скачивании файла отчёта Ozon") from e
+        return bytes(buf)
+
+    async def _load(self, token: str, client_id: str | None, reports: list[tuple[str, date, date]]) -> list[dict]:
+        rows: list[dict] = []
+        for number, _, _ in reports:
+            data = await self._download(token, client_id, number)
+            rows += await asyncio.to_thread(parse_realization_xlsx, data, start_row=len(rows))
+        return rows
+
+    async def _month_report(self, token, client_id, month: date, cursor: int, last: bool, steps) -> Page:
+        first, end = month, date(month.year, month.month, monthrange(month.year, month.month)[1])
+        resp = await self._list_resp(token, client_id, first, end)
+        log.info("ozon response", extra={"ctx": {"method": "report-list/month", "status": resp.status_code, "period": month.strftime("%Y-%m")}})
+        if resp.status_code == 404:
+            return Page(records=[], next_cursor=cursor + 1, done=last, source_endpoint=MONTH_ENDPOINT, meta={"missing": month.strftime("%Y-%m")})
+        if resp.status_code != 200:
+            raise self._error_for(resp, daily=False)
+        picks = self._pick_period(self._reports(resp), first, end)
+        if not picks:                                     # отчёт за месяц ещё не сформирован — не ошибка, данные не трогаем
+            return Page(records=[], next_cursor=cursor + 1, done=last, source_endpoint=MONTH_ENDPOINT, meta={"missing": month.strftime("%Y-%m")})
+        rows = await self._load(token, client_id, picks)
+        records = [{"_month": month.strftime("%Y-%m"), "_granularity": "month", **r} for r in rows]
+        base = month_base(month)
+        return Page(records=records, next_cursor=cursor + 1, done=last, replace_range=(base, base + MONTH_ROW_SPACE - 1), source_endpoint=MONTH_ENDPOINT)
+
+    async def _day_report(self, token, client_id, day: date, cursor: int, last: bool, steps) -> Page:
+        resp = await self._list_resp(token, client_id, day, day)
+        log.info("ozon response", extra={"ctx": {"method": "report-list/day", "status": resp.status_code, "period": day.isoformat()}})
+        if resp.status_code == 403:                       # нет Premium: дневные отчёты недоступны — базовый (помесячный) режим
+            return Page(records=[], next_cursor=len(steps), done=True, source_endpoint=DAY_ENDPOINT, meta={"mode": "base"})
+        if resp.status_code == 404:
+            return Page(records=[], next_cursor=cursor + 1, done=last, source_endpoint=DAY_ENDPOINT, meta={"missing": day.isoformat()})
+        if resp.status_code != 200:
+            raise self._error_for(resp, daily=True)
+        reports = self._reports(resp)
+        daily = [r for r in reports if r[1] == r[2] == day]
+        if not daily:
+            if any(r[1] < r[2] for r in reports):         # вместо отчёта за сутки — только периодные: суточных отчётов у аккаунта нет
+                return Page(records=[], next_cursor=len(steps), done=True, source_endpoint=DAY_ENDPOINT, meta={"mode": "base"})
+            return Page(records=[], next_cursor=cursor + 1, done=last, source_endpoint=DAY_ENDPOINT, meta={"missing": day.isoformat()})
+        rows = await self._load(token, client_id, daily)
+        records = [{"_day": day.isoformat(), "_granularity": "day", **r} for r in rows]
+        base = day_base(day)
+        return Page(records=records, next_cursor=cursor + 1, done=last, replace_range=(base, base + ROW_SPACE - 1),
+                    source_endpoint=DAY_ENDPOINT, meta={"mode": "premium", "loaded_day": day.isoformat()})
+
     async def validate(self, token: str, *, client_id: str | None = None) -> None:
-        """Проверка ключей базовым методом за последний полный месяц (доступен без Premium).
-        200 и 404 (отчёт ещё не сформирован) означают, что ключи приняты; 401/403 — нет."""
+        """Проверка ключей методом, доступным без Premium: список отчётов (новый способ) или месячный отчёт (прежний) за прошлый месяц.
+        200 и 404 (отчёта ещё нет) означают, что ключи приняты; 401/403 — нет."""
         m = add_months(today_msk(), -1)
+        if self._api != "legacy":
+            resp = await self._list_resp(token, client_id, m, date(m.year, m.month, monthrange(m.year, m.month)[1]))
+            if resp.status_code == 200:
+                self._reports(resp)
+                return
+            if resp.status_code == 404:
+                return
+            raise self._error_for(resp, daily=False)
         resp = await self._post(MONTH_PATH, token, client_id, {"month": m.month, "year": m.year})
         if resp.status_code == 200:
             self._rows(resp)
