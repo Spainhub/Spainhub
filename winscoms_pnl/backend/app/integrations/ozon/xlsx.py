@@ -8,11 +8,16 @@
                              bank_coinvestment, stars, pick_up_point_coinvestment, total},
      "return_commission": {…те же поля…}}
 
-ДОПУЩЕНИЕ (образец файла Ozon к задаче не прикладывался): названия колонок распознаются по смыслу, а не по позиции —
-регистр, «ё», знаки препинания и порядок колонок не важны; блоки «Доставка» / «Возврат» поддерживаются как в одной
-строке заголовка («Доставка: Сумма»), так и двумя строками (группа над названием). Если обязательные колонки
-(Доставка: сумма, комиссия, количество) не найдены — это ParseError с перечнем найденных заголовков, а не тихие нули.
-Таблицу синонимов (COLUMNS) достаточно поправить, когда станет ясна точная раскладка настоящего файла.
+Колонки распознаются по ИМЕНИ, а не по позиции, поэтому файл переживает добавление, удаление и перестановку колонок на стороне Ozon.
+Основной формат (по образцу заказчика): report_number, report_from, report_to, row_number, commission_ratio, seller_price_per_instance,
+item_sku, item_barcode, item_name, item_offer_id, item_article, delivery_commission_<поле>, return_commission_<поле>, где <поле> — amount,
+bank_coinvestment, bonus, commission, compensation, pick_up_point_coinvestment, price_per_instance, quantity, standard_fee, stars, total.
+Дополнительно понимаются русские заголовки («Доставка: Сумма»), в том числе двухстрочные (группа над названием).
+  * Новая колонка блока (delivery_commission_xxx / return_commission_xxx) или неизвестная колонка файла НЕ ломает загрузку:
+    значение сохраняется в строке под своим именем (доступно как поле данных), расчёты по известным полям не меняются.
+  * Пропавшая необязательная колонка — просто пустое значение. Пропали обязательные (delivery_commission_amount / _commission / _quantity) —
+    это ParseError с перечнем найденных заголовков, а не тихие нули.
+  * Служебные колонки report_* не сохраняются. Артикул берётся из item_offer_id, а при его отсутствии из item_article.
 Безопасность: файл читается в режиме read_only без вычисления формул и внешних ссылок, размер и число строк ограничены.
 """
 import io
@@ -26,6 +31,7 @@ from app.integrations.errors import ParseError
 MAX_FILE_BYTES = 30 * 1024 * 1024
 MAX_ROWS = 200_000
 HEADER_SCAN_ROWS = 25
+MAX_EXTRA_COLUMNS = 40
 
 BLOCKS = {"delivery_commission": ("доставк", "delivery"), "return_commission": ("возврат", "return")}
 # Порядок важен: более специфичные фразы проверяются раньше («стандартная комиссия» раньше «комиссия»).
@@ -45,7 +51,8 @@ BLOCK_FIELDS: list[tuple[str, tuple[str, ...]]] = [
 SCALARS: list[tuple[str, tuple[str, ...]]] = [
     ("commission_ratio", ("доля комиссии", "процент комиссии", "ставка комиссии", "commission ratio")),
     ("seller_price", ("цена продавца", "seller price")),
-    ("offer_id", ("артикул", "offer id", "offerid")),
+    ("offer_id", ("offer id", "offerid")),
+    ("article", ("артикул", "article")),
     ("name", ("наименование", "название", "name")),
     ("barcode", ("штрихкод", "штрих код", "barcode")),
     ("sku", ("sku", "ozon id")),
@@ -66,28 +73,42 @@ def _has(h: str, phrase: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(phrase)}", h) is not None
 
 
+def _slug(label: object) -> str:
+    return re.sub(r"[^\w]+", "_", str(label).lower().replace("ё", "е")).strip("_")[:60]
+
+
 def classify(label: str) -> tuple[str, str] | None:
-    """Нормализованный заголовок → ('delivery_commission'|'return_commission', поле) или ('', скаляр) или None."""
+    """Заголовок → ('delivery_commission'|'return_commission', поле) | ('', скаляр) | (блок или '', 'x:<имя>') для неизвестной колонки | None."""
     h = _norm(label)
     if not h:
         return None
+    slug = _slug(label)
     for block, words in BLOCKS.items():
         if any(_has(h, w) for w in words):
+            rest = re.sub(r"\b(delivery|return) commission\b", " ", h)        # префикс delivery_commission_ — не поле «комиссия»
             for field, phrases in BLOCK_FIELDS:
-                if any(_has(h, p) for p in phrases):
+                if any(_has(rest, p) for p in phrases):
                     return block, field
-            return None                                    # колонка блока с неизвестным полем — пропускаем
+            m = re.match(rf"^{block}_(\w+)$", slug)
+            return (block, "x:" + m.group(1)) if m else None         # новая колонка блока — сохраняется под своим именем
     for field, phrases in SCALARS:
         if any(_has(h, p) for p in phrases):
             return "", field
-    return None
+    if h.startswith("report ") or not slug:
+        return None                                                   # служебные report_number / report_from / report_to
+    return "", "x:" + slug                                            # неизвестная колонка файла — сохраняется как есть
 
 
 def _mapping(labels: list[str]) -> dict[int, tuple[str, str]]:
     out: dict[int, tuple[str, str]] = {}
     seen: set[tuple[str, str]] = set()
+    extras = 0
     for i, lab in enumerate(labels):
         c = classify(lab)
+        if c and c[1].startswith("x:"):
+            extras += 1
+            if extras > MAX_EXTRA_COLUMNS:
+                continue
         if c and c not in seen:                            # при повторе названия берём первую колонку
             seen.add(c)
             out[i] = c
@@ -190,7 +211,8 @@ def parse_realization_xlsx(data: bytes, *, start_row: int = 0) -> list[dict]:
     out: list[dict] = []
     for raw in rows[first:]:
         cell = lambda block, field: next((raw[i] for i, c in colmap.items() if c == (block, field) and i < len(raw)), None)  # noqa: E731
-        item = {"sku": _int(cell("", "sku")), "offer_id": _text(cell("", "offer_id")), "name": _text(cell("", "name")), "barcode": _text(cell("", "barcode"))}
+        item = {"sku": _int(cell("", "sku")), "offer_id": _text(cell("", "offer_id")) or _text(cell("", "article")), "name": _text(cell("", "name")),
+                "barcode": _text(cell("", "barcode"))}
         if not (item["sku"] or item["offer_id"] or item["barcode"]):
             continue                                       # пустая строка, «Итого» и подвал файла: у строки товара есть SKU, артикул или штрихкод
         rec: dict = {"rowNumber": start_row + len(out) + 1, "item": item}
@@ -209,5 +231,10 @@ def parse_realization_xlsx(data: bytes, *, start_row: int = 0) -> list[dict]:
                 if field == "quantity" and vals[field] is None:
                     vals[field] = _num(v)                  # нецелое — пусть заметит нормализатор (bad_number)
             rec[block] = vals
+        for (blk, field), idx in ((c, i) for i, c in colmap.items() if c[1].startswith("x:")):     # колонки, которых мы не знаем, — как есть
+            v = raw[idx] if idx < len(raw) else None
+            if v in (None, ""):
+                continue
+            (rec[blk] if blk else rec)[field[2:]] = _num(v)
         out.append(rec)
     return out

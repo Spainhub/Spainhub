@@ -86,6 +86,49 @@ def test_xlsx_missing_columns_or_garbage_is_clear_parse_error_not_silent_zeros()
         parse_realization_xlsx(b"not an xlsx")
 
 
+REAL_HEAD = ("report_number report_from report_to row_number commission_ratio seller_price_per_instance item_sku item_barcode item_name item_offer_id item_article "
+             "delivery_commission_amount delivery_commission_bank_coinvestment delivery_commission_bonus delivery_commission_commission "
+             "delivery_commission_compensation delivery_commission_pick_up_point_coinvestment delivery_commission_price_per_instance delivery_commission_quantity "
+             "delivery_commission_standard_fee delivery_commission_stars delivery_commission_total return_commission_amount return_commission_bank_coinvestment "
+             "return_commission_bonus return_commission_commission return_commission_compensation return_commission_pick_up_point_coinvestment "
+             "return_commission_price_per_instance return_commission_quantity return_commission_standard_fee return_commission_stars return_commission_total").split()
+REAL_ROW = dict(report_number="R-1", report_from="2026-11-01", report_to="2026-11-30", row_number=1, commission_ratio=0.15, seller_price_per_instance=1000,
+                item_sku=111, item_barcode="4600000000011", item_name="Товар", item_offer_id="A-1", item_article="ART-1",
+                delivery_commission_amount=3000, delivery_commission_commission=450, delivery_commission_quantity=3, delivery_commission_standard_fee=450,
+                delivery_commission_total=2550, return_commission_amount=1000, return_commission_commission=150, return_commission_quantity=1)
+
+
+def table(head, row) -> bytes:
+    wb = Workbook(); ws = wb.active
+    ws.append(head); ws.append([row.get(h) for h in head])
+    buf = io.BytesIO(); wb.save(buf)
+    return buf.getvalue()
+
+
+def test_real_report_columns_are_recognized_and_normalize_ok():
+    r = parse_realization_xlsx(table(REAL_HEAD, REAL_ROW))[0]
+    assert r["item"] == {"sku": 111, "offer_id": "A-1", "name": "Товар", "barcode": "4600000000011"} and r["commission_ratio"] == 0.15
+    assert r["delivery_commission"] == {"amount": 3000, "commission": 450, "quantity": 3, "standard_fee": 450, "total": 2550}
+    assert r["return_commission"] == {"amount": 1000, "commission": 150, "quantity": 1} and "report_number" not in r
+    n = normalize({"_month": "2026-11", **r})
+    assert n.status == "ok" and n.quantity == 2 and {e.line_type: e.amount for e in n.entries}["sale_revenue"] == D("3000")
+    assert parse_realization_xlsx(table(REAL_HEAD, {**REAL_ROW, "item_offer_id": None}))[0]["item"]["offer_id"] == "ART-1"      # артикул из item_article
+
+
+def test_marketplace_may_add_remove_and_reorder_columns():
+    head = list(reversed(REAL_HEAD))                                                              # другой порядок
+    head = [h for h in head if h not in ("delivery_commission_stars", "return_commission_total", "item_barcode", "report_number")]   # часть колонок убрана
+    head += ["delivery_commission_new_fee", "return_commission_penalty", "brand"]                  # и добавлены новые
+    r = parse_realization_xlsx(table(head, {**REAL_ROW, "delivery_commission_new_fee": 12.5, "return_commission_penalty": "3,5", "brand": "Acme"}))[0]
+    assert r["delivery_commission"]["amount"] == 3000 and r["delivery_commission"]["new_fee"] == 12.5 and r["return_commission"]["penalty"] == 3.5
+    assert r["brand"] == "Acme" and r["item"]["barcode"] is None
+    assert normalize({"_month": "2026-11", **r}).status == "ok"                                    # новые колонки загрузке не мешают
+    broken = [h for h in REAL_HEAD if h != "delivery_commission_commission"]
+    with pytest.raises(ParseError) as e:                                                           # пропала обязательная колонка — громко, не нулями
+        parse_realization_xlsx(table(broken, REAL_ROW))
+    assert "delivery_commission_amount" in e.value.message
+
+
 # ------------------------------- имитация Ozon -------------------------------
 class Ozon:
     """premium: суточные отчёты есть; basic: 'forbidden' — 403 на суточный список, 'periodic' — вместо суточного приходит месячный, 'empty'."""
