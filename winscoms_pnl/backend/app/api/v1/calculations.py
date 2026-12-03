@@ -12,6 +12,7 @@ from app.db.session import get_session
 from app.services import calculations as svc
 from app.services import dashboard as dash
 from app.services import report_filters as rfs
+from app.services.pnl_export import build_pnl_xlsx
 from app.services.auth import AuthContext
 
 admin_router = APIRouter(prefix="/admin/calculations", tags=["calculations"])
@@ -244,6 +245,24 @@ async def calculated_values(
     svc.check_report(marketplace)
     return await svc.evaluate(db, org_id=oc.org_id, report=marketplace, d1=date_from, d2=date_to, granularity=granularity, account_id=account_id,
                               row_filters=await rfs.selected(db, filters))
+
+
+@org_router.get("/reports/calculations/export")
+async def export_calculated_values(
+    marketplace: str, date_from: date, date_to: date, granularity: str = Query("month", pattern="^(total|day|week|month|quarter)$"),
+    account_id: uuid.UUID | None = None, filters: str | None = Query(None, max_length=4000),
+    oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session),
+):
+    """Тот же отчёт P&L, что на экране, — файлом Excel (.xlsx). Параметры и права те же, что у просмотра."""
+    if date_to < date_from:
+        raise HTTPException(422, "date_to раньше date_from")
+    svc.check_report(marketplace)
+    data = await svc.evaluate(db, org_id=oc.org_id, report=marketplace, d1=date_from, d2=date_to, granularity=granularity, account_id=account_id,
+                              row_filters=await rfs.selected(db, filters))
+    body = build_pnl_xlsx(data, title=f"P&L {rfs.titles().get(marketplace, marketplace)}")
+    name = f"pnl_{marketplace}_{date_from.isoformat()}_{date_to.isoformat()}.xlsx"
+    return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @org_router.get("/reports/dashboard")

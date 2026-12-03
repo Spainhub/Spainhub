@@ -17,6 +17,7 @@ export function presets(today = new Date()) {
   return [
     { id: "this", label: "Текущий месяц", from: first(y, m), to: t },
     { id: "last", label: "Прошлый месяц", from: first(y, m - 1), to: last(y, m - 1) },
+    { id: "3m", label: "Последние 3 месяца", from: first(y, m - 2), to: t },
     { id: "year", label: "С начала года", from: first(y, 0), to: t },
   ];
 }

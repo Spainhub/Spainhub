@@ -111,3 +111,53 @@ describe("P&L: таблица только из формул", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Сбой расчёта");
   });
 });
+
+describe("P&L: сворачивание групп и экспорт", () => {
+  it("группа сворачивается и разворачивается; «Свернуть все группы» / «Развернуть все»", async () => {
+    mockFetch(base({ [CALC]: DATA }));
+    renderApp("/pnl");
+    const region = await screen.findByRole("region", { name: "Отчёт Wildberries" });
+    const line = (code: string) => region.querySelector(`tr[data-line="${code}"]`);
+    expect(line("sales")).not.toBeNull();
+    expect(line("qty")?.querySelector("button.fold")).toBeNull();                              // у строки без вложенных переключателя нет
+    await userEvent.click(screen.getByRole("button", { name: "Свернуть: Выручка" }));          // заголовок раздела прячет вложенную строку
+    expect(line("sales")).toBeNull();
+    expect(line("costs")).not.toBeNull();                                                      // строка того же уровня остаётся
+    await userEvent.click(screen.getByRole("button", { name: "Развернуть: Выручка" }));
+    expect(line("sales")).not.toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Свернуть все группы" }));
+    expect(line("sales")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Развернуть все" }));
+    expect(line("sales")).not.toBeNull();
+  });
+
+  it("вложенные уровни: сворачивание родителя скрывает всех потомков, дочерняя группа сворачивается отдельно", async () => {
+    const nested = calcValues(["2026-07"], [
+      row("a", "Группа", { total: "10" }, { level: 0 }), row("b", "Подгруппа", { total: "6" }, { level: 1 }),
+      row("c", "Деталь", { total: "6" }, { level: 2 }), row("d", "Вторая подгруппа", { total: "4" }, { level: 1 }),
+    ]);
+    mockFetch(base({ [CALC]: nested }));
+    renderApp("/pnl");
+    const region = await screen.findByRole("region", { name: "Отчёт Wildberries" });
+    const lines = () => Array.from(region.querySelectorAll("tbody tr")).map((r) => r.getAttribute("data-line"));
+    await userEvent.click(screen.getByRole("button", { name: "Свернуть: Подгруппа" }));
+    expect(lines()).toEqual(["a", "b", "d"]);
+    await userEvent.click(screen.getByRole("button", { name: "Свернуть: Группа" }));
+    expect(lines()).toEqual(["a"]);
+    await userEvent.click(screen.getByRole("button", { name: "Развернуть: Группа" }));
+    expect(lines()).toEqual(["a", "b", "d"]);                                                  // подгруппа осталась свёрнутой
+  });
+
+  it("«Экспорт в Excel» скачивает файл с текущими период, магазином и фильтрами", async () => {
+    const { calls } = mockFetch(base({ [CALC]: DATA, [`${CALC}/export`]: new Response("xlsx", { status: 200, headers: { "content-type": "application/octet-stream" } }) }));
+    URL.createObjectURL = () => "blob:x"; URL.revokeObjectURL = () => undefined;
+    renderApp("/pnl");
+    await screen.findByRole("region", { name: "Отчёт Wildberries" });
+    await userEvent.click(screen.getByRole("button", { name: "Экспорт в Excel" }));
+    await waitFor(() => expect(calls.some((c) => c.url.pathname.endsWith("/reports/calculations/export"))).toBe(true));
+    const u = calls.find((c) => c.url.pathname.endsWith("/export"))!.url.searchParams;
+    expect(u.get("marketplace")).toBe("wildberries");
+    expect(u.get("date_from")).not.toBeNull();
+    expect(u.get("granularity")).not.toBeNull();
+  });
+});
