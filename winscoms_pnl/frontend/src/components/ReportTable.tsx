@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import type { CalcValues } from "../api/types";
 import { formatCell } from "../utils/calcFormat";
 import { periodLabel } from "../utils/format";
@@ -8,7 +8,33 @@ import { periodLabel } from "../utils/format";
  *  порядок, отступы, стиль, знаки и единицы задаёт администратор во вкладке «Расчёты». */
 export default function ReportTable({ data, label }: { data: CalcValues; label: string }) {
   const cols = [...data.periods, "total"];
+  const [folded, setFolded] = useState<Set<string>>(new Set());
+  /** Группа = строка и идущие за ней строки с большим уровнем; заголовок раздела (header) охватывает строки до следующего заголовка. */
+  const ends = useMemo(() => {
+    const out = new Map<string, number>();                        // код строки-родителя → индекс последней строки группы
+    const fs = data.fields;
+    fs.forEach((f, i) => {
+      let j = i;
+      if (fs[i + 1] && fs[i + 1].level > f.level) { while (fs[j + 1] && fs[j + 1].level > f.level) j++; }
+      else if (f.row_style === "header") { while (fs[j + 1] && fs[j + 1].row_style !== "header") j++; }
+      if (j > i) out.set(f.code, j);
+    });
+    return out;
+  }, [data.fields]);
+  const hidden = useMemo(() => {
+    const h = new Set<number>();
+    data.fields.forEach((f, i) => { const e = ends.get(f.code); if (e !== undefined && folded.has(f.code)) for (let k = i + 1; k <= e; k++) h.add(k); });
+    return h;
+  }, [data.fields, ends, folded]);
+  const toggle = (code: string) => setFolded((s) => { const n = new Set(s); if (n.has(code)) n.delete(code); else n.add(code); return n; });
   return (
+    <>
+    {ends.size > 0 && (
+      <div className="rep-tools">
+        <button type="button" className="btn" onClick={() => setFolded(new Set(ends.keys()))}>Свернуть все группы</button>
+        <button type="button" className="btn" onClick={() => setFolded(new Set())} disabled={folded.size === 0}>Развернуть все</button>
+      </div>
+    )}
     <div className="table-wrap rep-wrap" role="region" aria-label={label} tabIndex={0}>
       <table className="rep">
         <thead>
@@ -18,11 +44,16 @@ export default function ReportTable({ data, label }: { data: CalcValues; label: 
           </tr>
         </thead>
         <tbody>
-          {data.fields.map((f) => {
+          {data.fields.map((f, i) => {
+            if (hidden.has(i)) return null;
             const header = f.row_style === "header";
+            const group = ends.has(f.code), open = !folded.has(f.code);
             return (
               <tr key={f.code} data-line={f.code} className={`rep-${f.row_style}`}>
                 <th scope="row" className="sticky-col" style={{ "--lvl": f.level } as CSSProperties} title={f.description ?? undefined}>
+                  {group
+                    ? <button type="button" className="fold" aria-expanded={open} aria-label={`${open ? "Свернуть" : "Развернуть"}: ${f.name}`} onClick={() => toggle(f.code)}>{open ? "▾" : "▸"}</button>
+                    : <span className="fold-gap" aria-hidden="true" />}
                   {f.name}
                 </th>
                 {header ? <td colSpan={cols.length} />
@@ -40,5 +71,6 @@ export default function ReportTable({ data, label }: { data: CalcValues; label: 
         </tbody>
       </table>
     </div>
+    </>
   );
 }

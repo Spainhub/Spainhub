@@ -117,16 +117,15 @@ const open_ = async () => userEvent.click(screen.getByRole("button", { name: /^�
 const day = (iso: string) => document.querySelector(`[data-date="${iso}"]`) as HTMLElement;
 
 describe("общий фильтр периода", () => {
-  it("без подписей «С», «По», «Детализация», «Период»; быстрые периоды — выпадающий список из трёх пунктов", async () => {
+  it("без подписей «С», «По», «Детализация», «Период»; быстрые периоды — выпадающий список быстрых периодов", async () => {
     mockFetch(base({ [DASH]: dashboard() }));
     renderApp("/");
     await screen.findByTestId("kpi-revenue");
     const bar = screen.getByRole("group", { name: "Фильтры отчётов" });
     for (const t of ["С", "По", "Детализация", "Период"]) expect(within(bar).queryByText(t)).toBeNull();       // видимых подписей нет
     const preset = screen.getByLabelText("Период") as HTMLSelectElement;
-    expect(within(preset).getAllByRole("option").map((o) => o.textContent)).toEqual(["Текущий месяц", "Прошлый месяц", "С начала года"]);
+    expect(within(preset).getAllByRole("option").map((o) => o.textContent)).toEqual(["Текущий месяц", "Прошлый месяц", "Последние 3 месяца", "С начала года"]);
     expect(screen.queryByRole("option", { name: "30 дней" })).toBeNull();
-    expect(screen.queryByRole("option", { name: "3 месяца" })).toBeNull();
   });
 
   it("детализация: по дням, неделям, месяцам, кварталам и итого — уходит на сервер", async () => {
@@ -223,7 +222,10 @@ describe("дашборд: магазин, комбинированная и кр
     { code: "revenue", name: "Выручка", color: "#336699", unit: null, output_type: "currency" as const, decimals: 0, series: { "2026-06": "100000", "2026-07": "150000" } },
     { code: "margin", name: "Маржа", color: null, unit: null, output_type: "percent" as const, decimals: 1, series: { "2026-06": "20", "2026-07": "25.5" } },
   ] };
-  const PIE = { slices: [{ code: "profit", name: "Прибыль", color: "#23a26d", unit: null, output_type: "currency" as const, decimals: 0, value: "75000" }, { code: "costs", name: "Расходы", color: null, unit: null, output_type: "currency" as const, decimals: 0, value: "25000" }] };
+  const PIE = { fields: [
+    { code: "revenue", name: "Выручка", color: null, unit: null, output_type: "currency" as const, decimals: 0 },
+    { code: "costs", name: "Расходы", color: null, unit: null, output_type: "currency" as const, decimals: 0 },
+  ], slices: [{ code: "profit", name: "Прибыль", color: "#23a26d", unit: null, output_type: "currency" as const, decimals: 0, value: "75000" }, { code: "costs", name: "Расходы", color: null, unit: null, output_type: "currency" as const, decimals: 0, value: "25000" }] };
 
   it("комбинированная диаграмма (столбцы с градиентом + линия) и круговая показываются, когда есть значения", async () => {
     mockFetch(base({ [DASH]: dashboard({ combo: COMBO, pie: PIE }) }));
@@ -236,9 +238,13 @@ describe("дашборд: магазин, комбинированная и кр
     await waitFor(() => expect(document.querySelector(".chart-tip")).not.toBeNull());
     expect(document.querySelector(".chart-tip")).toHaveTextContent("Выручка: 150 000");
     expect(document.querySelector(".chart-tip")).toHaveTextContent("Маржа: 25,5 %");
-    const pie = screen.getByRole("img", { name: "Структура показателей" });
-    expect(pie.querySelectorAll("path.seg")).toHaveLength(2);
-    expect(screen.getByText("75,0%")).toBeInTheDocument();                                      // доля сектора
+    const pie = screen.getByRole("img", { name: "Доли магазинов: Выручка" });
+    expect(pie.querySelectorAll("path.seg")).toHaveLength(3);                                   // сектор = магазин
+    expect(screen.getByText("80,9%")).toBeInTheDocument();                                      // 100000 из 123600
+    expect(within(document.querySelector(".pie") as HTMLElement).getByText("WB основной")).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText("Показатель круговой диаграммы"), "costs");   // другой показатель — те же магазины
+    expect(await screen.findByRole("img", { name: "Доли магазинов: Расходы" })).toBeInTheDocument();
+    expect(screen.getByText("85,7%")).toBeInTheDocument();                                      // 30000 из 35000 (у Ozon расходов нет)
   });
 
   it("если значений нет — диаграммы не отображаются", async () => {
@@ -246,9 +252,16 @@ describe("дашборд: магазин, комбинированная и кр
     renderApp("/");
     await screen.findByTestId("kpi-revenue");
     expect(screen.queryByRole("img", { name: "Сравнение показателей по периодам" })).toBeNull();
-    expect(screen.queryByRole("img", { name: "Структура показателей" })).toBeNull();
+    expect(screen.queryByRole("img", { name: /Доли магазинов/ })).toBeNull();
     expect(screen.queryByText("Сравнение по периодам")).toBeNull();
-    expect(screen.queryByText("Структура")).toBeNull();
+    expect(screen.queryByText("Доли магазинов")).toBeNull();
+  });
+
+  it("динамика не рисует пустые столбцы: только периоды с данными", async () => {
+    mockFetch(base({ [DASH]: dashboard({ periods: ["2026-05", "2026-06", "2026-07", "2026-08"] }) }));
+    renderApp("/");
+    const dyn = await screen.findByRole("img", { name: /Динамика/ });
+    expect(dyn.querySelectorAll("g[data-bar]").length).toBe(2);                              // в фикстуре данные есть только за 2026-06/07
   });
 
   it("недельные и квартальные периоды подписаны понятно", async () => {

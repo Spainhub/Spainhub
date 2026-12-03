@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../../api/client";
+import { api, download } from "../../api/client";
 import type { CalcValues, Marketplace, SellerAccount } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import ReportTable from "../../components/ReportTable";
@@ -38,6 +38,18 @@ export default function PnlPage() {
   );
   const r = has(mp) && valid && (!storeAcc || storeAcc.marketplace === mp) ? data.data : null;
   const isAdmin = !!me?.user.is_platform_admin;
+  const [exporting, setExporting] = useState(false);
+  const [exportErr, setExportErr] = useState("");
+  const exportXlsx = async () => {
+    setExporting(true); setExportErr("");
+    try {
+      const query: Record<string, string> = { marketplace: mp, date_from: period.from, date_to: period.to, granularity: period.gran };
+      if (store) query.account_id = store;
+      if (filtersJson) query.filters = filtersJson;
+      await download(`/orgs/${org}/reports/calculations/export`, `pnl_${mp}_${period.from}_${period.to}.xlsx`, query);
+    } catch (e) { setExportErr(e instanceof Error ? e.message : "Не удалось выгрузить файл"); }
+    finally { setExporting(false); }
+  };
 
   return (
     <>
@@ -50,7 +62,9 @@ export default function PnlPage() {
             </button>
           ))}
         </div>
+        {r && r.fields.length > 0 && <button type="button" className="btn" onClick={exportXlsx} disabled={exporting}>{exporting ? "Готовим файл…" : "Экспорт в Excel"}</button>}
       </div>
+      {exportErr && <ErrorState message={exportErr} />}
 
       {accounts.error && <ErrorState message={accounts.error} onRetry={accounts.reload} />}
       {accounts.data && !has(mp) && (

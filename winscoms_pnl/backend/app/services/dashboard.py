@@ -111,8 +111,9 @@ async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: 
         if any(v is not None for v in series.values()):
             combo_fields.append({**{k: v for k, v in c.items() if k not in ("by_mp", "position")}, "series": series})
     # круговая: сектор = итог поля по выбранным магазинам; рисуются только положительные значения
-    slices = []
+    slices, pie_fields = [], []
     for pc in sorted(pie.values(), key=lambda x: x["position"]):
+        pie_fields.append({k: v for k, v in pc.items() if k not in ("values", "position")})     # поля для разбивки по магазинам (значения — в stores)
         total = _sum(pc["values"], pc["decimals"], pc["output_type"])
         if total is not None and Decimal(total) > 0:
             slices.append({**{k: v for k, v in pc.items() if k not in ("values", "position")}, "value": total})
@@ -122,5 +123,5 @@ async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: 
         "has_data": any(v is not None for k in kpis for v in [k["total"], *(m["value"] for m in k["by_marketplace"])]) or bool(slices),
         "kpis": kpis, "chart_fields": chart_fields, "stores": stores,
         "combo": {"periods": periods, "fields": combo_fields} if combo_fields and periods else None,
-        "pie": {"slices": slices} if slices else None,
+        "pie": {"slices": slices, "fields": pie_fields} if slices else None,
     }

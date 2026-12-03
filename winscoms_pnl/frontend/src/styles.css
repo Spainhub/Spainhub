@@ -217,7 +217,7 @@ tr.rep-header th, tr.rep-header td { background: var(--bg-soft); font-size: 12px
 .has-tip .tip { display: none; position: absolute; left: 8px; top: calc(100% - 6px); z-index: 30; width: 260px; background: #23262b; color: #fff; border-radius: 8px; padding: 10px 12px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
 .has-tip:hover .tip, .has-tip:focus .tip { display: block; } .tip p { margin: 0 0 6px; } .tip table { width: 100%; } .tip th, .tip td { border: 0; padding: 2px 0; color: #fff; font-size: 13px; white-space: normal; } .tip td { text-align: right; font-variant-numeric: tabular-nums; } .tip .sw { margin: 0 6px 0 0; }
 .dash-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; } .dash-charts .card { margin-bottom: 0; min-width: 0; }
-.chart { position: relative; } .stacked { width: 100%; max-height: 300px; } .seg { cursor: pointer; transition: opacity .1s; } .seg:hover, .seg:focus { opacity: .78; outline: none; }
+.chart { position: relative; width: 100%; overflow-x: auto; } .stacked { display: block; max-width: none; } .seg { cursor: pointer; transition: opacity .1s; } .seg:hover, .seg:focus { opacity: .78; outline: none; }
 .gb-sub { font-size: 10px; fill: var(--muted); } .chart-empty { padding: 24px 0; text-align: center; }
 .chart-tip { position: absolute; z-index: 20; pointer-events: none; min-width: 190px; max-width: 260px; background: #23262b; color: #fff; border-radius: 8px; padding: 8px 10px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
 .chart-tip ul { list-style: none; margin: 6px 0 0; padding: 0; } .chart-tip li { padding: 1px 0; } .chart-tip li.on { font-weight: 700; } .chart-tip .muted { color: #b9bec7; } .chart-tip .sw { margin: 0 6px 0 0; }
@@ -442,3 +442,7 @@ input.flt-text { min-width: 170px; font-weight: 500; }
 input.flt-wildberries { border-color: #a23ee6; color: #8a25cc; background-color: #fbf6ff; } input.flt-ozon { border-color: #1d6bff; color: #1d6bff; background-color: #f4f8ff; }
 input.flt-wildberries:focus { outline-color: rgba(162,62,230,.35); } input.flt-ozon:focus { outline-color: rgba(29,107,255,.35); }
 input.flt-text::placeholder { color: inherit; opacity: .6; }
+.pie-field { display: block; margin: 0 0 4px auto; max-width: 100%; }
+.rep-tools { display: flex; gap: 8px; margin: 0 0 8px; }
+.fold { border: 0; background: none; padding: 0; width: 18px; margin-right: 2px; cursor: pointer; color: var(--muted); font-size: 13px; line-height: 1; } .fold:hover { color: var(--text, #111); }
+.fold-gap { display: inline-block; width: 20px; }

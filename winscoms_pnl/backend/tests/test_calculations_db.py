@@ -406,3 +406,24 @@ async def test_dashboard_store_filter_combo_and_pie(world, maker):
     assert d0["combo"] is None and d0["pie"] is None
     dt = (await c.get(url, params={**q, "granularity": "total"})).json()
     assert dt["combo"] is None                                                                   # при «Итого» динамики нет — комбо не строится
+
+
+async def test_export_xlsx_has_numbers_not_text_and_respects_org(world, maker):
+    import io
+    from openpyxl import load_workbook
+    org = world["a"]["id"]
+    await seed(maker, org, "wildberries", [P(100, 2), P(50, 1)])
+    assert (await define(world, "revenue", "[retailPriceWithDisc] * [quantity]", "=Выручка", otype="currency")).status_code == 201
+    c, _ = world["ua"]
+    q = {"marketplace": "wildberries", "date_from": "2026-07-01", "date_to": "2026-07-31", "granularity": "month"}
+    r = await c.get(f"/api/v1/orgs/{org}/reports/calculations/export", params=q)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/vnd.openxmlformats")
+    assert ".xlsx" in r.headers["content-disposition"]
+    ws = load_workbook(io.BytesIO(r.content)).active
+    rows = [[c.value for c in row] for row in ws.iter_rows()]
+    assert rows[0] == ["Показатель", "июл 2026", "Итого"]
+    assert rows[1][0] == "'=Выручка"                         # название не выполняется как формула
+    assert rows[1][1] == 250 and rows[1][2] == 250 and not isinstance(rows[1][1], str)
+    other = world["b"]["id"]                                 # чужая организация недоступна
+    assert (await c.get(f"/api/v1/orgs/{other}/reports/calculations/export", params=q)).status_code in (403, 404)
+    assert (await c.get(f"/api/v1/orgs/{org}/reports/calculations/export", params={**q, "marketplace": "nope"})).status_code in (404, 422)

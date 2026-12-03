@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import type { DashKpi, Dashboard as Dash } from "../../api/types";
@@ -57,6 +57,15 @@ export default function Dashboard() {
     }));
   }, [d]);
 
+  const pieFields = useMemo(() => d?.pie?.fields ?? [], [d]);
+  const [pieCode, setPieCode] = useState("");
+  const pieField = pieFields.find((f) => f.code === pieCode) ?? pieFields[0];
+  const storePie: Dash["pie"] = useMemo(() => {                    // круговая: доля каждого магазина в итоге выбранного показателя
+    if (!d || !pieField) return null;
+    const slices = d.stores.map((s, i) => ({ code: s.id, name: s.name, color: PALETTE[i % PALETTE.length], unit: pieField.unit, output_type: pieField.output_type, decimals: pieField.decimals, value: s.values[pieField.code] ?? "0" }));
+    return { slices };
+  }, [d, pieField]);
+
   const kpi = dynKpis[0];                                         // динамика — по первому виджету (без переключателей)
   const dynBars: BarItem[] = useMemo(() => {
     if (!d || !kpi) return [];
@@ -94,8 +103,15 @@ export default function Dashboard() {
             {d.combo && (
               <Card title="Сравнение по периодам" className="chart-card"><ComboChart data={d.combo} label="Сравнение показателей по периодам" /></Card>
             )}
-            {d.pie && (
-              <Card title="Структура" className="chart-card"><PieChart data={d.pie} label="Структура показателей" /></Card>
+            {storePie && pieField && (
+              <Card title="Доли магазинов" className="chart-card">
+                {pieFields.length > 1 && (
+                  <select className="pie-field" aria-label="Показатель круговой диаграммы" value={pieField.code} onChange={(e) => setPieCode(e.target.value)}>
+                    {pieFields.map((f) => <option key={f.code} value={f.code}>{f.name}</option>)}
+                  </select>
+                )}
+                <PieChart data={storePie} label={`Доли магазинов: ${pieField.name}`} />
+              </Card>
             )}
           </div>
         </>

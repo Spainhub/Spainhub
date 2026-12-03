@@ -1,30 +1,42 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { compact } from "../utils/format";
 
 export interface Seg { key: string; label: string; color: string; value: number | null; text: string }
 export interface BarItem { id: string; label: string; sublabel?: string; segs: Seg[] }
 
-const H = 260, PAD = { l: 12, r: 12, t: 26, b: 46 };
+const H = 230, PAD = { l: 8, r: 8, t: 24, b: 44 }, MIN_SLOT = 64;
 export const PALETTE = ["#4f7cff", "#f26a1b", "#23a26d", "#a23ee6", "#e0b000", "#12a8c4", "#d6457f", "#7a869a"];
 /** Градиент элемента диаграммы: насыщенный сверху → светлее снизу (единый вид всех диаграмм). */
 export const gradientCss = (c: string) => `linear-gradient(180deg, ${c}f2, ${c}66)`;
 
 /** Столбчатая диаграмма с накоплением: столбец = элемент (магазин, период), сегмент = показатель/маркетплейс.
  *  Положительные значения растут вверх, отрицательные — вниз от нулевой линии. Подробности — во всплывающей подсказке (наведение / фокус). */
-export default function StackedBars({ bars, label, empty = "Нет данных за период" }: { bars: BarItem[]; label: string; empty?: string }) {
+export default function StackedBars({ bars: all, label, empty = "Нет данных за период" }: { bars: BarItem[]; label: string; empty?: string }) {
   const uid = useId().replace(/:/g, "");
   const box = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ bar: BarItem; seg: string; x: number; y: number } | null>(null);
-  const has = bars.some((b) => b.segs.some((s) => s.value !== null));
+  const [width, setWidth] = useState(560);
+  const bars = all.filter((b) => b.segs.some((s) => s.value !== null));       // столбцы без данных не рисуем
+  const has = bars.length > 0;
+  useEffect(() => {                                                          // ширина графика = ширина блока: без растяжения и пустых полей
+    const el = box.current;
+    if (!el) return;
+    const apply = () => { const w = Math.floor(el.clientWidth); if (w > 0) setWidth(w); };
+    apply();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(apply);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [has]);
   if (!has) return <p className="muted chart-empty">{empty}</p>;
 
-  const W = Math.max(520, bars.length * 84 + PAD.l + PAD.r);
+  const W = Math.max(width, bars.length * MIN_SLOT + PAD.l + PAD.r);
   const pos = (b: BarItem) => b.segs.reduce((a, s) => a + (s.value !== null && s.value > 0 ? s.value : 0), 0);
   const neg = (b: BarItem) => b.segs.reduce((a, s) => a + (s.value !== null && s.value < 0 ? s.value : 0), 0);
   const max = Math.max(1e-9, ...bars.map(pos)), min = Math.min(0, ...bars.map(neg));
   const plotH = H - PAD.t - PAD.b;
   const y = (v: number) => PAD.t + ((max - v) / (max - min)) * plotH;
-  const slot = (W - PAD.l - PAD.r) / bars.length, bw = Math.min(56, slot * 0.6);
+  const slot = (W - PAD.l - PAD.r) / bars.length, bw = Math.min(72, slot * 0.6);
 
   const show = (e: { clientX: number; clientY: number }, bar: BarItem, seg: string) => {
     const r = box.current?.getBoundingClientRect();
@@ -35,7 +47,7 @@ export default function StackedBars({ bars, label, empty = "Нет данных 
 
   return (
     <div className="chart" ref={box} onMouseLeave={() => setTip(null)}>
-      <svg viewBox={`0 0 ${W} ${H}`} className="stacked" role="img" aria-label={label} preserveAspectRatio="xMidYMid meet">
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="stacked" role="img" aria-label={label} preserveAspectRatio="xMidYMid meet">
         <defs>
           {legend.map((l, i) => (
             <linearGradient key={l.key} id={`${uid}g${i}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={l.color} stopOpacity="0.95" /><stop offset="100%" stopColor={l.color} stopOpacity="0.4" /></linearGradient>
