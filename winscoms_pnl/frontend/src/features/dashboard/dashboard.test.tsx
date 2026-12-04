@@ -123,8 +123,7 @@ describe("общий фильтр периода", () => {
     await screen.findByTestId("kpi-revenue");
     const bar = screen.getByRole("group", { name: "Фильтры отчётов" });
     for (const t of ["С", "По", "Детализация", "Период"]) expect(within(bar).queryByText(t)).toBeNull();       // видимых подписей нет
-    const preset = screen.getByLabelText("Период") as HTMLSelectElement;
-    expect(within(preset).getAllByRole("option").map((o) => o.textContent)).toEqual(["Последние 3 месяца"]);          // «Текущий месяц», «Прошлый месяц», «С начала года» убраны
+    expect(screen.queryByLabelText("Период")).toBeNull();                                        // отдельного фильтра «Период» нет — период задаётся календарём
     expect(screen.queryByRole("option", { name: "30 дней" })).toBeNull();
   });
 
@@ -156,7 +155,6 @@ describe("общий фильтр периода", () => {
     await waitFor(() => expect(calls.at(-1)!.searchParams.get("date_from")).toBe(`${ym}-05`));
     expect(calls.at(-1)!.searchParams.get("date_to")).toBe(`${ym}-20`);
     expect(screen.queryByRole("dialog", { name: "Выбор периода" })).toBeNull();                 // после выбора закрывается
-    expect(screen.getByLabelText("Период")).toHaveValue("");                                    // «своего периода» в списке нет: поле просто пустое
     expect(screen.queryByRole("option", { name: "Свой период" })).toBeNull();
   });
 
@@ -196,7 +194,6 @@ describe("общий фильтр периода", () => {
       expect(p.get("date_from")).toBe(lastMonthFrom);
       expect(p.get("granularity")).toBe("quarter");
     });
-    expect(screen.getByLabelText("Период")).toHaveValue("3m");
     expect(screen.getByLabelText("Магазин")).toBeInTheDocument();                              // магазин — в той же общей панели и на P&L
   });
 });

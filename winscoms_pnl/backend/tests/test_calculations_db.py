@@ -488,3 +488,26 @@ async def test_cogs_by_seller_article_in_formulas_and_costs_api(world, maker):
     other = world["b"]["id"]
     assert (await c.get(f"/api/v1/orgs/{other}/costs/items")).status_code in (403, 404)
     assert (await c.delete(f"{url}/{r.json()['id']}", headers=h)).status_code == 204
+
+
+async def test_cogs_system_expression_counts_only_sold_items(world, maker):
+    from importlib import import_module
+    mig = import_module("migrations.versions.0014_cogs_field")
+    wb_expr = dict(mig._FIELDS)["wildberries"]
+    org = world["a"]["id"]
+    c, h = world["ua"]
+    await seed(maker, org, "wildberries", [P(100, 2), P(40, 1, doc="Возврат"), P(0, 0, doc="Логистика"), P(70, 4)], name="WB")
+    async with maker() as db:
+        await set_rls_context(db, platform_admin=True)
+        ids = (await db.execute(text("SELECT id FROM financial_transactions WHERE organization_id = :o ORDER BY id"), {"o": org})).scalars().all()
+        for i, code in zip(ids, ["A", "A", "B", "C"]):
+            await db.execute(text("UPDATE financial_transactions SET vendor_code = :c WHERE id = :i"), {"c": code, "i": i})
+        await db.commit()
+    assert (await define2(world, "cogs", wb_expr, name="Себестоимость (COGS)", output_type="currency")).status_code == 201
+    for code, cost in (("A", "10"), ("B", "99"), ("C", "5")):                                                        # B — только логистика (без продаж), C — продан
+        await c.put(f"/api/v1/orgs/{org}/costs/items", headers=h, json={"marketplace": "wildberries", "vendor_code": code, "cost_per_unit": cost})
+    f, _ = await values(world, world["a"])
+    assert f["cogs"]["values"]["total"] == "40.00"         # A: 2 шт. × 10 (возврат не считается) + C: 4 шт. × 5; логистика B не даёт ничего
+    assert (await define2(world, "net_after", "{cogs} * 2", name="Двойная")).status_code == 201
+    f, _ = await values(world, world["a"])
+    assert f["net_after"]["values"]["total"] == "80.00"

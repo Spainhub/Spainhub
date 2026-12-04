@@ -23,9 +23,8 @@ function load(): Period {
   try {
     const p = JSON.parse(localStorage.getItem(KEY) ?? "null");
     if (p && DATE.test(p.from) && DATE.test(p.to) && GRANS.some((g) => g.id === p.gran)) {
-      // пресеты «скользящие»: пересчитываем от сегодняшней даты, чтобы период не устаревал
-      const pr = presets().find((x) => x.id === p.preset);
-      return pr ? { from: pr.from, to: pr.to, gran: p.gran, preset: pr.id } : { from: p.from, to: p.to, gran: p.gran, preset: "custom" };
+      const dflt = p.preset === "3m" ? presets()[0] : null;                 // период по умолчанию «скользящий»: пересчитываем от сегодняшней даты; выбранный в календаре — как есть
+      return dflt ? { from: dflt.from, to: dflt.to, gran: p.gran, preset: dflt.id } : { from: p.from, to: p.to, gran: p.gran, preset: "custom" };
     }
   } catch { /* хранилище недоступно или повреждено — берём значения по умолчанию */ }
   const d = presets()[0];
@@ -36,7 +35,6 @@ interface Ctx {
   period: Period;
   valid: boolean;
   problem: string | null;
-  setPreset: (id: string) => void;
   setRange: (from: string, to: string) => void;
   setGran: (g: Gran) => void;
   stores: string[];                   // выбранные магазины (пусто — все) — общие для дашборда и P&L
@@ -70,7 +68,6 @@ export function PeriodProvider({ children }: { children: ReactNode }) {
       : null;
     return {
       period, valid: problem === null, problem,
-      setPreset: (id) => { const p = presets().find((x) => x.id === id); if (p) save({ ...period, from: p.from, to: p.to, preset: id }); },
       setRange: (from, to) => save({ ...period, from, to, preset: "custom" }),
       setGran: (gran) => save({ ...period, gran }),
       stores, setStores, dashMp, setDashMp, marketplace, setMarketplace, filterValues,

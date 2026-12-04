@@ -61,7 +61,7 @@ export default function Dashboard() {
   const pieField = pieFields[0];                                     // показатель круговой — первое поле с отметкой «круговая» (порядок задаёт администратор)
   const storePie: Dash["pie"] = useMemo(() => {                    // круговая: доля каждого магазина в итоге выбранного показателя
     if (!d || !pieField) return null;
-    const slices = d.stores.map((s, i) => ({ code: s.id, name: s.name, color: PALETTE[i % PALETTE.length], unit: pieField.unit, output_type: pieField.output_type, decimals: pieField.decimals, value: s.values[pieField.code] ?? "0" }));
+    const slices = d.stores.map((s, i) => ({ code: s.id, name: s.name, color: PALETTE[i % PALETTE.length], unit: pieField.unit, output_type: pieField.output_type, decimals: pieField.decimals, value: s.values[pieField.code] ?? "0", sub: s.title }));
     return { slices };
   }, [d, pieField]);
 
@@ -96,7 +96,7 @@ export default function Dashboard() {
             </Card>
             {storePie && pieField && (
               <Card title="Доли магазинов" className="chart-card">
-                <PieChart data={storePie} label={`Доли магазинов: ${pieField.name}`} />
+                <PieChart data={storePie} label={`Доли магазинов: ${pieField.name}`} nameHeader="Магазин" valueHeader={pieField.name} />
               </Card>
             )}
             {d.periods.length > 1 && dynKpis.length > 0 && (

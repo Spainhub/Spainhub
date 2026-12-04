@@ -44,7 +44,7 @@ describe("единая панель фильтров", () => {
     const bar = await screen.findByRole("group", { name: "Фильтры отчётов" });
     await within(bar).findByLabelText("Категория (Wildberries)");
     const order = Array.from(bar.children).map((e) => e.getAttribute("aria-label") ?? e.querySelector("[aria-label]")?.getAttribute("aria-label") ?? e.textContent);
-    expect(order.map((o) => (o ?? "").replace(/^Период: .*/, "Календарь"))).toEqual(["Календарь", "Период", "Детализация", "Маркетплейс", "Магазин", "Категория (Wildberries)", "Артикул (Ozon)"]);
+    expect(order.map((o) => (o ?? "").replace(/^Период: .*/, "Календарь"))).toEqual(["Календарь", "Детализация", "Маркетплейс", "Магазин", "Категория (Wildberries)", "Артикул (Ozon)"]);
     expect(bar.nextElementSibling?.className ?? "").not.toContain("period-bar");                 // фильтров вне панели нет
   });
 
@@ -88,11 +88,11 @@ describe("единая панель фильтров", () => {
     expect(screen.queryByLabelText("Категория (Wildberries)")).toBeNull();
   });
 
-  it("если фильтров нет — панель содержит только календарь, период, детализацию и магазин", async () => {
+  it("если фильтров нет — панель содержит только календарь, детализацию, маркетплейс и магазин", async () => {
     mockFetch(routes({ [`GET ${B}/report-filters`]: [] }));
     renderApp("/");
     const bar = await screen.findByRole("group", { name: "Фильтры отчётов" });
     await screen.findByTestId("kpi-revenue");
-    expect(bar.querySelectorAll("select")).toHaveLength(3);
+    expect(bar.querySelectorAll("select")).toHaveLength(2);          // детализация и маркетплейс; магазин — список с галочками
   });
 });
