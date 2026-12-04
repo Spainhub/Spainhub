@@ -74,7 +74,7 @@ export default function CalculationsTab() {
       <div className="mp-tabs" role="tablist" aria-label="Отчёт">
         {REPORTS.map((r) => <button key={r.id} role="tab" aria-selected={report === r.id} className={report === r.id ? "active" : ""} onClick={() => setReport(r.id)}>{r.title}</button>)}
       </div>
-      <p className="muted small">Все цифры в P&L и на дашборде считаются только по этим формулам — встроенных расчётов нет. Строки таблицы идут в том порядке, как в списке; параметры отображения
+      <p className="muted small calc-intro">Все цифры в P&L и на дашборде считаются только по этим формулам — встроенных расчётов нет. Строки таблицы идут в том порядке, как в списке; параметры отображения
         (стиль, отступ, знаки, единицы) задаются в карточке поля. Загрузка данных от этих настроек не зависит.</p>
       {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
       <div className="calc-layout">
@@ -181,8 +181,8 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
     <Card title={d.isNew ? "Новое поле" : `Поле «${draft.name}»`} className="calc-editor" actions={<Button variant="ghost" onClick={onClose}>Закрыть</Button>}>
       <div className="form-two">
         <Field label="Название"><input value={d.name} onChange={(e) => set({ name: e.target.value })} maxLength={200} placeholder="Выручка" /></Field>
-        <Field label="Код" hint="Латиница, цифры, _. Для ссылок из других формул: {код}">
-          <input value={d.code} disabled={!d.isNew} onChange={(e) => set({ code: e.target.value })} maxLength={64} placeholder="revenue" aria-invalid={d.code !== "" && !codeOk} />
+        <Field label="Код">
+          <input value={d.code} title="Латиница, цифры, _. Для ссылок из других формул: {код}" disabled={!d.isNew} onChange={(e) => set({ code: e.target.value })} maxLength={64} placeholder="revenue" aria-invalid={d.code !== "" && !codeOk} />
         </Field>
         <Field label="Вид строки"><select value={d.row_style} onChange={(e) => set({ row_style: e.target.value as RowStyle })}>{ROW_STYLES.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}</select></Field>
         {!header && <Field label="Тип значения"><select value={d.output_type} onChange={(e) => set({ output_type: e.target.value as CalcOutput })}>{OUTPUTS.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}</select></Field>}
@@ -254,7 +254,7 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
           <Field label="Отступ"><select value={d.level} onChange={(e) => set({ level: Number(e.target.value) })}>{[0, 1, 2, 3].map((n) => <option key={n} value={n}>{n === 0 ? "Без отступа" : `Уровень ${n}`}</option>)}</select></Field>
           {!header && <>
             <Field label="Знаков после запятой"><select value={d.decimals ?? ""} onChange={(e) => set({ decimals: e.target.value === "" ? null : Number(e.target.value) })}><option value="">По типу</option>{[0, 1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}</select></Field>
-            <Field label="Единица" hint="₽, шт., %"><input value={d.unit ?? ""} maxLength={16} onChange={(e) => set({ unit: e.target.value })} placeholder="по типу" /></Field>
+            <Field label="Единица"><input value={d.unit ?? ""} maxLength={16} onChange={(e) => set({ unit: e.target.value })} placeholder="₽, шт., %" /></Field>
             <Field label="Отрицательные"><select value={d.negative_style} onChange={(e) => set({ negative_style: e.target.value as NegativeStyle })}>{NEG.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}</select></Field>
             <Field label="Цвет в диаграммах"><input type="color" value={d.color ?? "#4f7cff"} onChange={(e) => set({ color: e.target.value })} aria-label="Цвет в диаграммах" /></Field>
           </>}

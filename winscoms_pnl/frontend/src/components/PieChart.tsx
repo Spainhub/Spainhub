@@ -7,7 +7,7 @@ type S = DashPie["slices"][number];
 const R = 96, C = 110;
 
 /** Круговая диаграмма: сектор = итог поля за период по выбранным магазинам. Только положительные значения; нет значений — не рисуется. */
-export default function PieChart({ data, label }: { data: DashPie; label: string }) {
+export default function PieChart({ data, label, nameHeader = "Название", valueHeader = "Значение" }: { data: DashPie; label: string; nameHeader?: string; valueHeader?: string }) {
   const uid = useId().replace(/:/g, "");
   const box = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ s: S; x: number; y: number } | null>(null);
@@ -39,11 +39,12 @@ export default function PieChart({ data, label }: { data: DashPie; label: string
             onMouseEnter={(e) => show(e, s)} onMouseMove={(e) => show(e, s)} onFocus={(e) => { const r = (e.target as SVGPathElement).getBoundingClientRect(); show({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }, s); }} onBlur={() => setTip(null)} />)}
       </svg>
       <ul className="pie-legend">
-        {slices.map((s, i) => <li key={s.code}><i className="sw" style={{ background: gradientCss(color(s, i)) }} /><span className="pie-name">{s.name}</span><span className="pie-val">{formatCell(s.value, { ...s, negative_style: "plain" }).text}</span><span className="muted small pie-share">{share(s)}</span></li>)}
+        <li className="pie-head" aria-hidden="true"><span /><span>{nameHeader}</span><span className="pie-val">{valueHeader}</span><span className="pie-share">Доля</span></li>
+        {slices.map((s, i) => <li key={s.code}><i className="sw" style={{ background: gradientCss(color(s, i)) }} /><span className="pie-name">{s.name}{s.sub && <span className="pie-sub"> {s.sub}</span>}</span><span className="pie-val">{formatCell(s.value, { ...s, negative_style: "plain" }).text}</span><span className="muted small pie-share">{share(s)}</span></li>)}
       </ul>
       {tip && (
         <div className="chart-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, (box.current?.clientWidth ?? 400) - 230), top: Math.max(0, tip.y - 12) }}>
-          <b>{tip.s.name}</b><ul><li>{formatCell(tip.s.value, { ...tip.s, negative_style: "plain" }).text} · {share(tip.s)} от суммы</li></ul>
+          <b>{tip.s.name}</b>{tip.s.sub && <span className="muted"> · {tip.s.sub}</span>}<ul><li>{formatCell(tip.s.value, { ...tip.s, negative_style: "plain" }).text} · {share(tip.s)} от суммы</li></ul>
         </div>
       )}
     </div>

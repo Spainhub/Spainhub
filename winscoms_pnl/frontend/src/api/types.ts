@@ -49,7 +49,7 @@ export interface DashChartField { code: string; name: string; color: string | nu
 export interface DashStore { id: string; name: string; marketplace: Marketplace; title: string; values: Record<string, string | null> }
 export interface DashCombo { periods: string[]; fields: { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null; line?: boolean; series: Record<string, string | null> }[] }
 export type DashPieField = { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null };
-export interface DashPie { fields?: DashPieField[]; slices: { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null; value: string }[] }
+export interface DashPie { fields?: DashPieField[]; slices: { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null; value: string; sub?: string }[] }
 export interface Dashboard {
   date_from: string; date_to: string; previous_from: string; previous_to: string; granularity: "total" | "day" | "week" | "month" | "quarter"; periods: string[];
   has_formulas: boolean; has_data: boolean; account_id?: string | null; kpis: DashKpi[]; chart_fields: DashChartField[]; stores: DashStore[];

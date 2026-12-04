@@ -5,7 +5,7 @@ import { useAuth } from "../auth/AuthContext";
 import DateRangePicker from "../components/DateRangePicker";
 import MultiSelect from "../components/MultiSelect";
 import { useAsync } from "../hooks";
-import { GRANS, presets, usePeriod, type Gran } from "./PeriodContext";
+import { GRANS, usePeriod, type Gran } from "./PeriodContext";
 
 /** Фильтр, созданный администратором в настройках расчётов: список значений поля данных. Цвет показывает маркетплейс:
  *  Wildberries — фиолетовый, Ozon — синий. Выбранное значение действует на все значения отчёта этого маркетплейса. */
@@ -40,10 +40,10 @@ function SelectFilter({ org, f }: { org: string; f: ReportFilterDef }) {
   );
 }
 
-/** Единая панель фильтров над линией. Порядок: календарь, быстрый период, детализация, магазин, затем фильтры администратора.
+/** Единая панель фильтров над линией. Порядок: календарь, детализация, магазин, затем фильтры администратора.
  *  Не помещаются в одну строку — переносятся на следующую. Подписей над полями нет, назначение задано в aria-label. */
 export default function PeriodBar({ mode = "dashboard" }: { mode?: "dashboard" | "pnl" }) {
-  const { period, problem, setPreset, setRange, setGran, stores, setStores, dashMp, setDashMp, marketplace, setMarketplace } = usePeriod();
+  const { period, problem, setRange, setGran, stores, setStores, dashMp, setDashMp, marketplace, setMarketplace } = usePeriod();
   const { orgId } = useAuth();
   const accounts = useAsync(() => api.get<SellerAccount[]>(`/orgs/${orgId}/seller-accounts`), [orgId], !!orgId);
   const filters = useAsync(() => api.get<ReportFilterDef[]>(`/orgs/${orgId}/report-filters`), [orgId], !!orgId);
@@ -51,10 +51,6 @@ export default function PeriodBar({ mode = "dashboard" }: { mode?: "dashboard" |
   return (
     <div className="period-bar" role="group" aria-label="Фильтры отчётов">
       <DateRangePicker from={period.from} to={period.to} onChange={setRange} />
-      <select aria-label="Период" value={period.preset === "custom" ? "" : period.preset} onChange={(e) => setPreset(e.target.value)}>
-        {period.preset === "custom" && <option value="" hidden>Период</option>}
-        {presets().map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-      </select>
       <select aria-label="Детализация" value={period.gran} onChange={(e) => setGran(e.target.value as Gran)}>
         {GRANS.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
       </select>

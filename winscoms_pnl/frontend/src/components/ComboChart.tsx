@@ -6,7 +6,7 @@ import { compact, periodLabel } from "../utils/format";
 import { PALETTE, gradientCss } from "./StackedBars";
 
 type F = DashCombo["fields"][number];
-const H = 300, PAD = { l: 68, r: 56, t: 24, b: 40 };
+const  PAD = { l: 68, r: 56, t: 24, b: 40 };
 const num = (v: string | null | undefined) => (v === null || v === undefined ? null : Number(v));
 
 /** Комбинированная диаграмма: столбцы с градиентной заливкой и линия поверх.
@@ -26,6 +26,7 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
   const lineColor = (f: F, i: number) => f.color ?? PALETTE[(i + 1) % PALETTE.length];       // линия — своим цветом поля
   const color = (f: F) => f.color ?? PALETTE[data.fields.indexOf(f) % PALETTE.length];
   const W = Math.max(width, periods.length * 76 + PAD.l + PAD.r);
+  const H = Math.round(Math.min(420, Math.max(280, W * 0.28)));
   const plotH = H - PAD.t - PAD.b, plotW = W - PAD.l - PAD.r;
   const barVals = bars.flatMap((f) => periods.map((p) => num(f.series[p]))).filter((v): v is number => v !== null);
   const max = Math.max(1e-9, ...barVals, 0), min = Math.min(0, ...barVals);
