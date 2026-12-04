@@ -1,11 +1,12 @@
 import { useId, useRef, useState } from "react";
+import { useWidth } from "./useWidth";
 import type { DashCombo } from "../api/types";
 import { formatCell } from "../utils/calcFormat";
 import { compact, periodLabel } from "../utils/format";
 import { PALETTE, gradientCss } from "./StackedBars";
 
 type F = DashCombo["fields"][number];
-const H = 280, PAD = { l: 68, r: 56, t: 24, b: 40 };
+const H = 300, PAD = { l: 68, r: 56, t: 24, b: 40 };
 const num = (v: string | null | undefined) => (v === null || v === undefined ? null : Number(v));
 
 /** Комбинированная диаграмма: столбцы с градиентной заливкой и линия поверх.
@@ -19,11 +20,12 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
   const bars = data.fields.filter((f) => !isLine(f));
   const pcts = data.fields.filter(isLine);
   const periods = data.periods;
+  const width = useWidth(box, periods.length);
   if (!periods.length || !data.fields.some((f) => Object.values(f.series).some((v) => v !== null))) return null;
 
   const lineColor = (f: F, i: number) => f.color ?? PALETTE[(i + 1) % PALETTE.length];       // линия — своим цветом поля
   const color = (f: F) => f.color ?? PALETTE[data.fields.indexOf(f) % PALETTE.length];
-  const W = Math.max(560, periods.length * 76 + PAD.l + PAD.r);
+  const W = Math.max(width, periods.length * 76 + PAD.l + PAD.r);
   const plotH = H - PAD.t - PAD.b, plotW = W - PAD.l - PAD.r;
   const barVals = bars.flatMap((f) => periods.map((p) => num(f.series[p]))).filter((v): v is number => v !== null);
   const max = Math.max(1e-9, ...barVals, 0), min = Math.min(0, ...barVals);
@@ -31,7 +33,7 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
   const pctVals = pcts.flatMap((f) => periods.map((p) => num(f.series[p]))).filter((v): v is number => v !== null);
   const pMax = Math.max(1e-9, ...pctVals, 0), pMin = Math.min(0, ...pctVals);
   const yr = (v: number) => PAD.t + ((pMax - v) / (pMax - pMin)) * plotH;
-  const slot = plotW / periods.length, k = Math.max(1, bars.length), bw = Math.min(40, (slot * 0.68) / k);
+  const slot = plotW / periods.length, k = Math.max(1, bars.length), bw = Math.min(64, (slot * 0.68) / k);
   const cx = (i: number) => PAD.l + slot * i + slot / 2;
 
   // линии: процентные ряды (правая шкала) или тренд первого ряда столбцов (левая шкала)
@@ -50,7 +52,7 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
 
   return (
     <div className="chart" ref={box} onMouseLeave={() => setTip(null)}>
-      <svg viewBox={`0 0 ${W} ${H}`} className="stacked combo" role="img" aria-label={label} preserveAspectRatio="xMidYMid meet">
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="stacked combo" role="img" aria-label={label}>
         <defs>
           {bars.map((f, i) => (
             <linearGradient key={f.code} id={`${id}b${i}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={color(f)} stopOpacity="0.95" /><stop offset="100%" stopColor={color(f)} stopOpacity="0.28" /></linearGradient>

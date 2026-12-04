@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { useWidth } from "./useWidth";
 import { compact } from "../utils/format";
 
 export interface Seg { key: string; label: string; color: string; value: number | null; text: string }
@@ -15,19 +16,9 @@ export default function StackedBars({ bars: all, label, empty = "Нет данн
   const uid = useId().replace(/:/g, "");
   const box = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ bar: BarItem; seg: string; x: number; y: number } | null>(null);
-  const [width, setWidth] = useState(560);
   const bars = all.filter((b) => b.segs.some((s) => s.value !== null));       // столбцы без данных не рисуем
   const has = bars.length > 0;
-  useEffect(() => {                                                          // ширина графика = ширина блока: без растяжения и пустых полей
-    const el = box.current;
-    if (!el) return;
-    const apply = () => { const w = Math.floor(el.clientWidth); if (w > 0) setWidth(w); };
-    apply();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(apply);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [has]);
+  const width = useWidth(box, has);
   if (!has) return <p className="muted chart-empty">{empty}</p>;
 
   const W = Math.max(width, bars.length * MIN_SLOT + PAD.l + PAD.r);
@@ -36,7 +27,7 @@ export default function StackedBars({ bars: all, label, empty = "Нет данн
   const max = Math.max(1e-9, ...bars.map(pos)), min = Math.min(0, ...bars.map(neg));
   const plotH = H - PAD.t - PAD.b;
   const y = (v: number) => PAD.t + ((max - v) / (max - min)) * plotH;
-  const slot = (W - PAD.l - PAD.r) / bars.length, bw = Math.min(72, slot * 0.6);
+  const slot = (W - PAD.l - PAD.r) / bars.length, bw = Math.min(96, slot * 0.6);
 
   const show = (e: { clientX: number; clientY: number }, bar: BarItem, seg: string) => {
     const r = box.current?.getBoundingClientRect();

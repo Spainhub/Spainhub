@@ -94,18 +94,18 @@ export default function Dashboard() {
             <Card title="По магазинам" className="chart-card">
               <StackedBars bars={storeBars} label="Показатели по магазинам" />
             </Card>
-            {d.periods.length > 1 && dynKpis.length > 0 && (
-              <Card title={`Динамика: ${kpi.name}`} className="chart-card">
-                <StackedBars bars={dynBars} label={`Динамика: ${kpi?.name ?? ""}`} />
-              </Card>
-            )}
-            {d.combo && (
-              <Card title="Сравнение по периодам" className="chart-card"><ComboChart data={d.combo} label="Сравнение показателей по периодам" /></Card>
-            )}
             {storePie && pieField && (
               <Card title="Доли магазинов" className="chart-card">
                 <PieChart data={storePie} label={`Доли магазинов: ${pieField.name}`} />
               </Card>
+            )}
+            {d.periods.length > 1 && dynKpis.length > 0 && (
+              <Card title="Динамика" className="chart-card span-2">
+                <StackedBars bars={dynBars} label={`Динамика: ${kpi?.name ?? ""}`} />
+              </Card>
+            )}
+            {d.combo && (
+              <Card title="Сравнение по периодам" className="chart-card span-2"><ComboChart data={d.combo} label="Сравнение показателей по периодам" /></Card>
             )}
           </div>
         </>

@@ -33,7 +33,7 @@ class ProductCost(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
     marketplace: Mapped[str] = mapped_column(String(32), server_default="wildberries")
-    nm_id: Mapped[int] = mapped_column(BigInteger)       # WB: nmId; Ozon: SKU
+    nm_id: Mapped[int | None] = mapped_column(BigInteger)  # WB: nmId; Ozon: SKU; пусто — запись по артикулу продавца (vendor_code)
     vendor_code: Mapped[str | None] = mapped_column(Text)  # WB: артикул продавца; Ozon: offer_id
     cost_per_unit: Mapped[Decimal] = mapped_column(Numeric(20, 6))
     currency: Mapped[str] = mapped_column(String(8), server_default="RUB")

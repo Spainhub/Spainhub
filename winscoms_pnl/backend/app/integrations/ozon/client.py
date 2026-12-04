@@ -234,20 +234,70 @@ class OzonClient:
             raise ParseError(f"Ответ Ozon ({what}) имеет неожиданную структуру")
         return data
 
-    def _reports(self, resp: httpx.Response) -> list[tuple[str, date, date]]:
-        """200 от /list → [(номер, с, по)]; пустой ответ — пустой список."""
-        data = self._json(resp, "список отчётов")
-        raw = data.get("reports")
-        if raw is None:
-            return []
-        if not isinstance(raw, list):
-            raise ParseError("Ответ Ozon (список отчётов) имеет неожиданную структуру")
-        out = []
-        for r in raw:
+    _NUM_KEYS = ("number", "report_number", "reportnumber", "num", "id", "report_id")
+    _FROM_KEYS = ("from", "report_from", "date_from", "datefrom", "period_from", "start", "start_date", "period_start", "begin", "since")
+    _TO_KEYS = ("to", "report_to", "date_to", "dateto", "period_to", "end", "end_date", "period_end", "until")
+    _LISTS = ("reports", "report_list", "items", "list", "result", "data")
+
+    @staticmethod
+    def _find(r: dict, names: tuple[str, ...]):
+        """Значение по любому из имён ключа (без учёта регистра, на верхнем уровне и во вложенных объектах period/report)."""
+        flat: dict[str, object] = {}
+        for k, v in r.items():
+            if isinstance(v, dict):
+                for k2, v2 in v.items():
+                    flat.setdefault(str(k2).lower(), v2)
+        flat.update({str(k).lower(): v for k, v in r.items() if not isinstance(v, dict)})
+        for n in names:
+            if flat.get(n) not in (None, ""):
+                return flat[n]
+        return None
+
+    @staticmethod
+    def _to_date(v) -> date | None:
+        if v is None or isinstance(v, bool):
+            return None
+        s = str(v).strip()
+        for fmt in (None, "%d.%m.%Y", "%d/%m/%Y"):
             try:
-                out.append((str(r["number"]), date.fromisoformat(str(r["from"])[:10]), date.fromisoformat(str(r["to"])[:10])))
-            except (KeyError, TypeError, ValueError) as e:
-                raise ParseError("В списке отчётов Ozon нет корректных number / from / to") from e
+                return date.fromisoformat(s[:10]) if fmt is None else datetime.strptime(s[:10], fmt).date()
+            except ValueError:
+                continue
+        return None
+
+    def _reports(self, resp: httpx.Response) -> list[tuple[str, date, date]]:
+        """200 от /list → [(номер, с, по)]. Устойчиво к вариантам имён ключей и вложенности; запись без номера или периода пропускается
+        (не роняет загрузку остальных). Если ни одна запись не разобрана — ошибка с перечнем реально пришедших ключей."""
+        data = self._json(resp, "список отчётов")
+        raw = None
+        for key in self._LISTS:
+            if isinstance(data.get(key), list):
+                raw = data[key]
+                break
+            if isinstance(data.get(key), dict) and isinstance(data[key].get("reports"), list):
+                raw = data[key]["reports"]
+                break
+        if raw is None:
+            if any(k in data for k in self._LISTS) and all(data.get(k) in (None, [], {}) for k in self._LISTS if k in data):
+                return []
+            if not data:
+                return []
+            raise ParseError(f"Ответ Ozon (список отчётов) имеет неожиданную структуру: ключи {sorted(map(str, data))[:10]}")
+        out, bad, keys = [], 0, set()
+        for r in raw:
+            if not isinstance(r, dict):
+                bad += 1
+                continue
+            keys.update(map(str, r))
+            number, d1, d2 = self._find(r, self._NUM_KEYS), self._to_date(self._find(r, self._FROM_KEYS)), self._to_date(self._find(r, self._TO_KEYS))
+            if number is None or d1 is None or d2 is None or d2 < d1:
+                bad += 1
+                continue
+            out.append((str(number), d1, d2))
+        if bad:
+            log.warning("ozon report list: skipped entries", extra={"ctx": {"skipped": bad, "total": len(raw), "keys": sorted(keys)[:20]}})
+        if raw and not out:
+            raise ParseError(f"В списке отчётов Ozon нет корректных number / from / to (пришли поля: {', '.join(sorted(keys)[:12]) or 'нет'})")
         return out
 
     @staticmethod
