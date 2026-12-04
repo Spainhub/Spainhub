@@ -451,3 +451,40 @@ async def test_dashboard_multi_store_marketplace_filter_and_combo_line(world, ma
     assert (await c.get(url, params={**q, "account_ids": "not-a-uuid"})).status_code == 422
     ex = await c.get(f"/api/v1/orgs/{org}/reports/calculations", params={**q, "marketplace": "wildberries", "account_ids": f"{s2},{s3}"})
     assert ex.json()["fields"][0]["values"]["total"] == "11.00"
+
+
+async def test_cogs_by_seller_article_in_formulas_and_costs_api(world, maker):
+    org = world["a"]["id"]
+    c, h = world["ua"]
+    q = {"marketplace": "wildberries", "date_from": "2026-07-01", "date_to": "2026-07-31", "granularity": "total"}
+    await seed(maker, org, "wildberries", [P(100, 2), P(50, 3), P(70, 1)], name="WB")
+    async with maker() as db:                                          # артикулы и количество у нормализованных строк
+        await set_rls_context(db, platform_admin=True)
+        ids = (await db.execute(text("SELECT id FROM financial_transactions WHERE organization_id = :o ORDER BY id"), {"o": org})).scalars().all()
+        for i, (code, qty) in zip(ids, [("ART-1", 2), ("ART-1", 3), ("ART-2", 1)]):
+            await db.execute(text("UPDATE financial_transactions SET vendor_code = :c, quantity = :q WHERE id = :i"), {"c": code, "q": qty, "i": i})
+        await db.commit()
+    await define2(world, "cogs", "SUM([_cost] * [quantity])", name="Себестоимость", output_type="currency")
+    url = f"/api/v1/orgs/{org}/costs"
+    items = (await c.get(f"{url}/items")).json()
+    assert {(i["vendor_code"], i["sold_qty"], i["covered"]) for i in items} == {("ART-1", 5, False), ("ART-2", 1, False)}    # не покрытые — первыми
+    f, _ = await values(world, world["a"], **{})
+    assert f["cogs"]["values"]["total"] in (None, "0.00")                                                                  # цен нет — вклад нулевой
+    r = await c.put(f"{url}/items", headers=h, json={"marketplace": "wildberries", "vendor_code": "ART-1", "cost_per_unit": "10.50"})
+    assert r.status_code == 200
+    assert (await c.put(f"{url}/items", headers=h, json={"marketplace": "wildberries", "vendor_code": "ART-1", "cost_per_unit": "11"})).json()["id"] == r.json()["id"]   # та же запись обновляется
+    f, _ = await values(world, world["a"])
+    assert f["cogs"]["values"]["total"] == "55.00"                                                                       # 5 шт. × 11
+    await c.put(f"{url}/items", headers=h, json={"marketplace": "wildberries", "vendor_code": "ART-2", "cost_per_unit": "4", "valid_from": "2026-08-01"})
+    f, _ = await values(world, world["a"])
+    assert f["cogs"]["values"]["total"] == "55.00"                                                                       # цена ART-2 действует с августа — на июль не влияет
+    await c.put(f"{url}/items", headers=h, json={"marketplace": "wildberries", "vendor_code": "ART-2", "cost_per_unit": "4"})
+    f, _ = await values(world, world["a"])
+    assert f["cogs"]["values"]["total"] == "59.00"
+    items = (await c.get(f"{url}/items", params={"only_missing": "true"})).json()
+    assert items == []
+    assert (await c.put(f"{url}/items", headers=h, json={"marketplace": "wildberries", "vendor_code": "X", "cost_per_unit": "-1"})).status_code == 422
+    # чужая организация не видит и не меняет
+    other = world["b"]["id"]
+    assert (await c.get(f"/api/v1/orgs/{other}/costs/items")).status_code in (403, 404)
+    assert (await c.delete(f"{url}/{r.json()['id']}", headers=h)).status_code == 204

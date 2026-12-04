@@ -64,7 +64,7 @@ describe("дашборд: ключевые показатели и диагра�
     renderApp("/");
     expect(await screen.findByRole("img", { name: "Динамика: Выручка" })).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Показатель динамики" })).toBeNull();
-    const card = screen.getByText("Динамика: Выручка").closest("section")!;
+    const card = screen.getByText("Динамика", { exact: true }).closest("section")!;
     expect(within(card).queryByRole("button")).toBeNull();                                           // переключателей нет
     expect(within(card).queryByRole("combobox")).toBeNull();
   });

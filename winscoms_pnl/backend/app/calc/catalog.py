@@ -15,6 +15,9 @@ REPORTS = {"wildberries": "Wildberries", "ozon": "Ozon"}
 SAMPLE_ROWS = 300
 
 
+COST_FIELD = FieldInfo("_cost", "Себестоимость единицы (раздел «Себестоимость»)", NUMERIC)
+
+
 def _wb() -> dict[str, FieldInfo]:
     num = ("reportType rrdId giId dlvPrc nmId quantity retailPrice retailAmount salePercent commissionPercent shkId retailPriceWithDisc "
            "deliveryAmount returnAmount deliveryService productDiscountForReport sellerPromo spp kvwBase kvw supRatingUp isKgvpV2 "
@@ -28,6 +31,7 @@ def _wb() -> dict[str, FieldInfo]:
     out = {k: FieldInfo(k, k, NUMERIC) for k in num}
     out.update({k: FieldInfo(k, k, DATE) for k in date})
     out.update({k: FieldInfo(k, k, STRING) for k in txt})
+    out["_cost"] = COST_FIELD
     return out
 
 
@@ -40,6 +44,7 @@ def _ozon() -> dict[str, FieldInfo]:
         "item.name": FieldInfo("item.name", "Название", STRING), "item.barcode": FieldInfo("item.barcode", "Штрихкод", STRING),
         "seller_price_per_instance": FieldInfo("seller_price_per_instance", "Цена продавца (со скидкой)", NUMERIC),
         "commission_ratio": FieldInfo("commission_ratio", "Доля комиссии", NUMERIC),
+        "_cost": COST_FIELD,
     }
     parts = {"amount": "Сумма", "bonus": "Бонус", "commission": "Комиссия", "compensation": "Компенсация", "price_per_instance": "Цена за единицу",
              "quantity": "Количество", "standard_fee": "Стандартная комиссия", "bank_coinvestment": "Соинвестирование банка",

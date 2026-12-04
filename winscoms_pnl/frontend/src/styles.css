@@ -448,3 +448,13 @@ input.flt-text::placeholder { color: inherit; opacity: .6; }
 .fold-gap { display: inline-block; width: 20px; }
 .multi { position: relative; } .multi-btn { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 180px; height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font: inherit; cursor: pointer; text-align: left; }
 .multi-pop { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; min-width: 100%; max-height: 280px; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; box-shadow: 0 6px 20px rgba(0,0,0,.12); display: flex; flex-direction: column; gap: 6px; white-space: nowrap; }
+
+/* Раскладка дашборда: ряд 1 — «По магазинам» и «Доли магазинов», ряды 2–3 — «Динамика» и «Сравнение» на всю ширину; на узких экранах — в одну колонку */
+.dash-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dash-charts .span-2 { grid-column: 1 / -1; }
+@media (max-width: 860px) { .dash-charts { grid-template-columns: minmax(0, 1fr); } }
+/* Адаптивность: контент занимает всю ширину окна (без пустого поля справа на широких экранах); таблицы и диаграммы растягиваются */
+.content { max-width: none; } .table-wrap, .rep-wrap { width: 100%; } table.rep { min-width: 100%; }
+.stacked, .pie-svg { max-width: 100%; }
+.cost-input { width: 120px; text-align: right; } .cost-name { max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+.cost-new { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .cost-new input { min-width: 180px; }
+.field-error { color: var(--err); font-size: 12px; } 

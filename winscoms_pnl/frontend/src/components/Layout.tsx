@@ -11,13 +11,14 @@ const ICON = {
   chart: I("M4 20V10M10 20V4M16 20v-7M22 20H2"),
   plug: I("M9 2v6M15 2v6M7 8h10v4a5 5 0 0 1-10 0V8zM12 17v5"),
   wallet: I("M3 7h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zM3 7l3-3h11M16 14h2"),
+  tag: I("M3 12V4h8l10 10-8 8L3 12zM7.5 8.5h.01"),
   gear: I("M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.3 1a7 7 0 0 0-1.7-1L14.5 3h-4l-.4 3a7 7 0 0 0-1.7 1l-2.3-1-2 3.4 2 1.5a7 7 0 0 0 0 2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 1.7 1l.4 3h4l.4-3a7 7 0 0 0 1.7-1l2.3 1 2-3.4-2-1.5c.1-.3.1-.7.1-1z"),
   logs: I("M4 6h16M4 12h16M4 18h10"),
   shield: I("M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"),
 };
 const GROUPS = [
   { title: "Отчёты", items: [{ to: "/", label: "Дашборд", end: true, icon: ICON.home }, { to: "/pnl", label: "P&L отчёт", icon: ICON.chart }] },
-  { title: "Данные", items: [{ to: "/connections", label: "Подключения", icon: ICON.plug }, { to: "/expenses", label: "Расходы и корректировки", icon: ICON.wallet }] },
+  { title: "Данные", items: [{ to: "/connections", label: "Подключения", icon: ICON.plug }, { to: "/costs", label: "Себестоимость", icon: ICON.tag }, { to: "/expenses", label: "Расходы и корректировки", icon: ICON.wallet }] },
   { title: "Управление", items: [{ to: "/settings", label: "Настройки", icon: ICON.gear }] },
 ];
 

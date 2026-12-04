@@ -2,6 +2,7 @@ import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
+from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -59,6 +60,70 @@ async def costs_import(
     n = await costs.import_costs(db, oc.org_id, oc.auth.user.id, rows, currency)
     audit.record(db, "costs.imported", actor=oc.auth.user.id, org=oc.org_id, ip=client_ip(request), rows=n, skipped=skipped)
     return {"imported": n, "skipped_blank": skipped}
+
+
+COST_START = date(2000, 1, 1)           # «действует с начала», если дата не указана
+
+
+class CostItemIn(BaseModel):
+    marketplace: str = Field(pattern="^(wildberries|ozon)$")
+    vendor_code: str = Field(min_length=1, max_length=200)          # артикул продавца (WB: vendorCode, Ozon: offer_id)
+    cost_per_unit: Decimal = Field(ge=0, max_digits=20, decimal_places=6)
+    valid_from: date | None = None
+
+
+@router.get("/costs/items")
+async def cost_items(marketplace: str | None = Query(None, pattern="^(wildberries|ozon)$"), q: str = Query("", max_length=100),
+                     only_missing: bool = False, limit: int = Query(300, ge=1, le=1000), offset: int = Query(0, ge=0),
+                     oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session)):
+    """Артикулы продавца из загруженных продаж ∪ введённая себестоимость: текущая цена, с какой даты, сколько продано, покрыт ли артикул."""
+    rows = (await db.execute(text("""
+        WITH art AS (SELECT ft.marketplace, ft.vendor_code AS code, max(ft.nm_id) AS nm_id, max(ft.product_name) AS name, sum(ft.quantity) AS qty
+                     FROM financial_transactions ft WHERE ft.organization_id = :org AND ft.vendor_code IS NOT NULL AND ft.category = 'sale'
+                     GROUP BY 1, 2),
+        cst AS (SELECT DISTINCT ON (pc.marketplace, coalesce(pc.vendor_code, pc.nm_id::text)) pc.id, pc.marketplace, coalesce(pc.vendor_code, pc.nm_id::text) AS code,
+                       pc.nm_id, pc.cost_per_unit, pc.valid_from
+                FROM product_costs pc WHERE pc.organization_id = :org ORDER BY pc.marketplace, coalesce(pc.vendor_code, pc.nm_id::text), pc.valid_from DESC)
+        SELECT coalesce(a.marketplace, c.marketplace) AS marketplace, coalesce(a.code, c.code) AS vendor_code, coalesce(a.nm_id, c.nm_id) AS nm_id, a.name,
+               coalesce(a.qty, 0) AS sold_qty, c.id AS cost_id, c.cost_per_unit::text AS cost_per_unit, c.valid_from
+        FROM art a FULL OUTER JOIN cst c ON c.marketplace = a.marketplace AND c.code = a.code
+        WHERE (CAST(:mp AS text) IS NULL OR coalesce(a.marketplace, c.marketplace) = :mp)
+          AND (:q = '' OR coalesce(a.code, c.code) ILIKE '%' || :q || '%' OR coalesce(a.name, '') ILIKE '%' || :q || '%')
+          AND (NOT :missing OR c.id IS NULL)
+        ORDER BY (c.id IS NULL) DESC, coalesce(a.qty, 0) DESC, 2 LIMIT :lim OFFSET :off"""),
+        {"org": oc.org_id, "mp": marketplace, "q": q.strip(), "missing": only_missing, "lim": limit, "off": offset})).mappings().all()
+    return [{**dict(r), "covered": r["cost_id"] is not None} for r in rows]
+
+
+@router.put("/costs/items")
+async def put_cost_item(body: CostItemIn, request: Request, oc: OrgContext = Depends(_writer), db: AsyncSession = Depends(get_session)):
+    """Ввести/изменить себестоимость единицы по артикулу продавца с даты valid_from (пусто — с начала). Прошлые даты не пересчитываются: у каждой записи свой период."""
+    vf = body.valid_from or COST_START
+    code = body.vendor_code.strip()
+    if not code:
+        raise HTTPException(422, "Укажите артикул продавца")
+    row = (await db.execute(select(ProductCost).where(
+        ProductCost.organization_id == oc.org_id, ProductCost.marketplace == body.marketplace, ProductCost.vendor_code == code,
+        ProductCost.nm_id.is_(None), ProductCost.currency == "RUB", ProductCost.valid_from == vf))).scalar_one_or_none()
+    if row is None:
+        row = ProductCost(organization_id=oc.org_id, marketplace=body.marketplace, vendor_code=code, nm_id=None, currency="RUB", valid_from=vf,
+                          cost_per_unit=body.cost_per_unit, created_by=oc.auth.user.id)
+        db.add(row)
+    else:
+        row.cost_per_unit, row.created_by = body.cost_per_unit, oc.auth.user.id
+    audit.record(db, "cost.saved", actor=oc.auth.user.id, org=oc.org_id, ip=client_ip(request), marketplace=body.marketplace, vendor_code=code)
+    await db.flush()
+    return CostOut.model_validate(row)
+
+
+@router.delete("/costs/{cost_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_cost(cost_id: int, request: Request, oc: OrgContext = Depends(_writer), db: AsyncSession = Depends(get_session)):
+    row = (await db.execute(select(ProductCost).where(ProductCost.id == cost_id, ProductCost.organization_id == oc.org_id))).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(404, "Запись не найдена")
+    await db.delete(row)
+    audit.record(db, "cost.deleted", actor=oc.auth.user.id, org=oc.org_id, ip=client_ip(request), marketplace=row.marketplace, vendor_code=row.vendor_code)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/costs", response_model=list[CostOut])

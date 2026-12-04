@@ -36,11 +36,22 @@ def _path(key: str) -> list[str]:
     return key.split(".")
 
 
+COST_KEY = "_cost"
+# Себестоимость единицы из раздела «Себестоимость»: по артикулу продавца (приоритет) или nmId/SKU; действует запись с наибольшей valid_from не позже даты строки.
+_COST_SQL = ("(SELECT pc.cost_per_unit FROM product_costs pc WHERE pc.organization_id = ft.organization_id AND pc.marketplace = ft.marketplace "
+             "AND ((ft.vendor_code IS NOT NULL AND pc.vendor_code = ft.vendor_code) OR (ft.nm_id IS NOT NULL AND pc.nm_id = ft.nm_id)) "
+             "AND pc.valid_from <= ft.entry_date ORDER BY (pc.vendor_code IS NOT DISTINCT FROM ft.vendor_code) DESC, pc.valid_from DESC LIMIT 1)")
+
+
 def _text(ctx: Ctx, key: str) -> str:
+    if key == COST_KEY:
+        return f"CAST({_COST_SQL} AS text)"
     return f"(r.payload #>> CAST({ctx.p(_path(key))} AS text[]))"
 
 
 def _num(ctx: Ctx, key: str) -> str:
+    if key == COST_KEY:
+        return _COST_SQL
     t = _text(ctx, key)
     return f"(CASE WHEN {t} ~ {_NUM_RE} THEN CAST(replace({t}, ',', '.') AS numeric) END)"
 

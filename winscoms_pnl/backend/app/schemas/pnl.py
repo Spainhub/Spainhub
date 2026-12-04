@@ -48,7 +48,7 @@ class CostOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     marketplace: str
-    nm_id: int
+    nm_id: int | None
     vendor_code: str | None
     cost_per_unit: Decimal
     currency: str

@@ -370,3 +370,31 @@ async def test_report_still_forming_is_retried_later_and_succeeds(maker, org):
     await run(maker, runner(srv), start=T0 + timedelta(days=1))
     j2, _, raw, _ = await state(maker, org, acc, job)
     assert j2.status == "succeeded" and any(e == MONTH_ENDPOINT for e, _ in raw)
+
+
+# ------------------------------- устойчивый разбор списка отчётов -------------------------------
+import httpx  # noqa: E402
+
+
+def _list(body):
+    return Ozon().client()._reports(httpx.Response(200, json=body))
+
+
+@pytest.mark.parametrize("body", [
+    {"reports": [{"number": "R-1", "from": "2026-11-01", "to": "2026-11-30"}]},
+    {"result": {"reports": [{"number": 5, "from": "2026-11-01T00:00:00Z", "to": "2026-11-30T23:59:59Z"}]}},
+    {"reports": [{"report_number": "R-1", "report_from": "2026-11-01", "report_to": "2026-11-30"}]},
+    {"reports": [{"number": "R-1", "period": {"from": "01.11.2026", "to": "30.11.2026"}}]},
+    {"reports": [{"Number": "R-1", "DateFrom": "2026-11-01", "DateTo": "2026-11-30"}]},
+])
+def test_report_list_accepts_key_and_date_variants(body):
+    (n, d1, d2), = _list(body)
+    assert n in ("R-1", "5") and d1 == date(2026, 11, 1) and d2 == date(2026, 11, 30)
+
+
+def test_report_list_skips_broken_entries_and_reports_keys_when_none_valid():
+    ok = {"number": "R-1", "from": "2026-11-01", "to": "2026-11-30"}
+    assert [r[0] for r in _list({"reports": [{"foo": 1}, ok, "x", {"number": "R-2", "from": "bad", "to": "2026-11-02"}]})] == ["R-1"]   # битые пропущены
+    assert _list({"reports": []}) == [] and _list({}) == [] and _list({"reports": None}) == []
+    with pytest.raises(Exception, match="пришли поля: foo"):
+        _list({"reports": [{"foo": 1}]})
