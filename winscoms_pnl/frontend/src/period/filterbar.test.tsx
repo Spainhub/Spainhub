@@ -44,7 +44,7 @@ describe("единая панель фильтров", () => {
     const bar = await screen.findByRole("group", { name: "Фильтры отчётов" });
     await within(bar).findByLabelText("Категория (Wildberries)");
     const order = Array.from(bar.children).map((e) => e.getAttribute("aria-label") ?? e.querySelector("[aria-label]")?.getAttribute("aria-label") ?? e.textContent);
-    expect(order.map((o) => (o ?? "").replace(/^Период: .*/, "Календарь"))).toEqual(["Календарь", "Период", "Детализация", "Магазин", "Категория (Wildberries)", "Артикул (Ozon)"]);
+    expect(order.map((o) => (o ?? "").replace(/^Период: .*/, "Календарь"))).toEqual(["Календарь", "Период", "Детализация", "Маркетплейс", "Магазин", "Категория (Wildberries)", "Артикул (Ozon)"]);
     expect(bar.nextElementSibling?.className ?? "").not.toContain("period-bar");                 // фильтров вне панели нет
   });
 

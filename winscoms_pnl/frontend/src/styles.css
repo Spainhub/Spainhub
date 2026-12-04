@@ -446,3 +446,5 @@ input.flt-text::placeholder { color: inherit; opacity: .6; }
 .rep-tools { display: flex; gap: 8px; margin: 0 0 8px; }
 .fold { border: 0; background: none; padding: 0; width: 18px; margin-right: 2px; cursor: pointer; color: var(--muted); font-size: 13px; line-height: 1; } .fold:hover { color: var(--text, #111); }
 .fold-gap { display: inline-block; width: 20px; }
+.multi { position: relative; } .multi-btn { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 180px; height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font: inherit; cursor: pointer; text-align: left; }
+.multi-pop { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; min-width: 100%; max-height: 280px; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; box-shadow: 0 6px 20px rgba(0,0,0,.12); display: flex; flex-direction: column; gap: 6px; white-space: nowrap; }

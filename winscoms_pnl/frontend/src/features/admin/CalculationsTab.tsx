@@ -38,16 +38,16 @@ const FILTER_OPS: { id: FilterOp; title: string; hint: string }[] = [
 interface Draft extends CalcDisplay { filters: CalcFilter[]; code: string; name: string; expression: string; is_active: boolean; isNew: boolean; version?: number }
 const blank: Draft = {
   code: "", name: "", expression: "", output_type: "number", is_active: true, isNew: true, row_style: "normal", level: 0, decimals: null, unit: null,
-  negative_style: "red", show_total: true, description: null, color: null, on_dashboard: false, in_chart: false, in_combo: false, in_pie: false, filters: [],
+  negative_style: "red", show_total: true, description: null, color: null, on_dashboard: false, in_chart: false, in_combo: false, combo_line: false, in_pie: false, filters: [],
 };
 const fromDef = (d: CalcDef, isNew = false): Draft => ({
   code: isNew ? `${d.code}_copy` : d.code, name: isNew ? `${d.name} (копия)` : d.name, expression: d.expression, output_type: d.output_type, is_active: d.is_active, isNew, version: isNew ? undefined : d.version,
   row_style: d.row_style, level: d.level, decimals: d.decimals, unit: d.unit, negative_style: d.negative_style, show_total: d.show_total, description: d.description, color: d.color,
-  on_dashboard: d.on_dashboard, in_chart: d.in_chart, in_combo: d.in_combo, in_pie: d.in_pie, filters: (d.filters ?? []).map((f) => ({ ...f })),
+  on_dashboard: d.on_dashboard, in_chart: d.in_chart, in_combo: d.in_combo, combo_line: d.combo_line, in_pie: d.in_pie, filters: (d.filters ?? []).map((f) => ({ ...f })),
 });
 const displayOf = (d: Draft): CalcDisplay => ({
   output_type: d.output_type, row_style: d.row_style, level: d.level, decimals: d.decimals, unit: d.unit?.trim() || null, negative_style: d.negative_style,
-  show_total: d.show_total, description: d.description?.trim() || null, color: d.color, on_dashboard: d.on_dashboard, in_chart: d.in_chart, in_combo: d.in_combo, in_pie: d.in_pie,
+  show_total: d.show_total, description: d.description?.trim() || null, color: d.color, on_dashboard: d.on_dashboard, in_chart: d.in_chart, in_combo: d.in_combo, combo_line: d.combo_line, in_pie: d.in_pie,
 });
 
 export default function CalculationsTab() {
@@ -266,6 +266,7 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
             <label className="check"><input type="checkbox" checked={d.show_total} onChange={(e) => set({ show_total: e.target.checked })} /> Колонка «Итого»</label>
             <label className="check"><input type="checkbox" checked={d.on_dashboard} onChange={(e) => set({ on_dashboard: e.target.checked })} /> Добавить значение в виджет</label>
             <label className="check"><input type="checkbox" checked={d.in_combo} onChange={(e) => set({ in_combo: e.target.checked })} /> Добавить в диаграмму сравнения</label>
+            {d.in_combo && <label className="check"><input type="checkbox" checked={d.combo_line} onChange={(e) => set({ combo_line: e.target.checked })} /> Сравниваемый показатель — линией (иначе столбцами)</label>}
             <label className="check"><input type="checkbox" checked={d.in_pie} onChange={(e) => set({ in_pie: e.target.checked })} /> Добавить в круговую диаграмму</label>
             <label className="check"><input type="checkbox" checked={d.in_chart} onChange={(e) => set({ in_chart: e.target.checked })} /> Добавить в диаграмму «по магазинам»</label>
           </>}

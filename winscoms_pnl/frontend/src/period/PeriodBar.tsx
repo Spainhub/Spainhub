@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
-import type { ReportFilterDef, SellerAccount } from "../api/types";
+import type { Marketplace, ReportFilterDef, SellerAccount } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import DateRangePicker from "../components/DateRangePicker";
+import MultiSelect from "../components/MultiSelect";
 import { useAsync } from "../hooks";
 import { GRANS, presets, usePeriod, type Gran } from "./PeriodContext";
 
@@ -42,7 +43,7 @@ function SelectFilter({ org, f }: { org: string; f: ReportFilterDef }) {
 /** Единая панель фильтров над линией. Порядок: календарь, быстрый период, детализация, магазин, затем фильтры администратора.
  *  Не помещаются в одну строку — переносятся на следующую. Подписей над полями нет, назначение задано в aria-label. */
 export default function PeriodBar({ mode = "dashboard" }: { mode?: "dashboard" | "pnl" }) {
-  const { period, problem, setPreset, setRange, setGran, store, setStore, marketplace } = usePeriod();
+  const { period, problem, setPreset, setRange, setGran, stores, setStores, dashMp, setDashMp, marketplace, setMarketplace } = usePeriod();
   const { orgId } = useAuth();
   const accounts = useAsync(() => api.get<SellerAccount[]>(`/orgs/${orgId}/seller-accounts`), [orgId], !!orgId);
   const filters = useAsync(() => api.get<ReportFilterDef[]>(`/orgs/${orgId}/report-filters`), [orgId], !!orgId);
@@ -57,10 +58,17 @@ export default function PeriodBar({ mode = "dashboard" }: { mode?: "dashboard" |
       <select aria-label="Детализация" value={period.gran} onChange={(e) => setGran(e.target.value as Gran)}>
         {GRANS.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
       </select>
-      <select aria-label="Магазин" value={store} onChange={(e) => setStore(e.target.value)}>
-        <option value="">Все магазины</option>
-        {(accounts.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-      </select>
+      {mode === "dashboard" ? (
+        <select aria-label="Маркетплейс" value={dashMp} onChange={(e) => { setDashMp(e.target.value as "" | Marketplace); setStores([]); }}>
+          <option value="">Все маркетплейсы</option><option value="wildberries">Wildberries</option><option value="ozon">Ozon</option>
+        </select>
+      ) : (
+        <select aria-label="Маркетплейс" value={marketplace} onChange={(e) => setMarketplace(e.target.value as Marketplace)}>
+          <option value="wildberries">Wildberries</option><option value="ozon">Ozon</option>
+        </select>
+      )}
+      <MultiSelect label="Магазин" allLabel="Все магазины" value={stores} onChange={setStores}
+        options={(accounts.data ?? []).filter((a) => (mode === "dashboard" ? !dashMp || a.marketplace === dashMp : a.marketplace === marketplace)).map((a) => ({ id: a.id, label: a.name }))} />
       {orgId && shown.map((f) => <AdminFilter key={f.id} org={orgId} f={f} />)}
       {problem && <span className="period-problem" role="alert">{problem}</span>}
     </div>

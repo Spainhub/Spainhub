@@ -33,6 +33,7 @@ class CalculationField(Base):
     on_dashboard: Mapped[bool] = mapped_column(Boolean, server_default=text("false")) # ключевой показатель дашборда
     in_chart: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))     # сегмент столбцов «по магазинам»
     in_combo: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))     # комбинированная диаграмма (столбцы + линия)
+    combo_line: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))   # в диаграмме сравнения — линия (сравниваемый показатель)
     in_pie: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))       # круговая диаграмма
     filters: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))  # условия отбора строк данных: [{field, op, value}]
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))

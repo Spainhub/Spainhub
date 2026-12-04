@@ -32,6 +32,7 @@ class DisplayIn(BaseModel):
     on_dashboard: bool = False                 # значение в виджете дашборда
     in_chart: bool = False                     # сегмент диаграммы «по магазинам»
     in_combo: bool = False                     # комбинированная диаграмма (столбцы + линия)
+    combo_line: bool = False                   # в диаграмме сравнения — линия, а не столбцы
     in_pie: bool = False                       # круговая диаграмма
 
 
@@ -108,6 +109,7 @@ class DefOut(BaseModel):
     on_dashboard: bool
     in_chart: bool
     in_combo: bool
+    combo_line: bool
     in_pie: bool
     filters: list
 
@@ -233,31 +235,41 @@ async def versions(report: str, code: str, _: AuthContext = Depends(require_plat
     return await svc.versions(db, report, code)
 
 
+def parse_accounts(account_id: uuid.UUID | None, account_ids: str | None) -> list[uuid.UUID] | None:
+    """Выбранные магазины: account_ids — список через запятую (несколько), account_id — один (прежний параметр). Пусто — все."""
+    ids = [account_id] if account_id else []
+    try:
+        ids += [uuid.UUID(x) for x in (account_ids or "").split(",") if x.strip()]
+    except ValueError:
+        raise HTTPException(422, "account_ids: список идентификаторов магазинов через запятую")
+    return list(dict.fromkeys(ids)) or None
+
+
 @org_router.get("/reports/calculations")
 async def calculated_values(
     marketplace: str, date_from: date, date_to: date, granularity: str = Query("month", pattern="^(total|day|week|month|quarter)$"),
-    account_id: uuid.UUID | None = None, filters: str | None = Query(None, max_length=4000),
+    account_id: uuid.UUID | None = None, account_ids: str | None = Query(None, max_length=1000), filters: str | None = Query(None, max_length=4000),
     oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session),
 ):
     """Значения расчётных полей выбранного отчёта (маркетплейса) для организации — читается в P&L и на дашборде."""
     if date_to < date_from:
         raise HTTPException(422, "date_to раньше date_from")
     svc.check_report(marketplace)
-    return await svc.evaluate(db, org_id=oc.org_id, report=marketplace, d1=date_from, d2=date_to, granularity=granularity, account_id=account_id,
+    return await svc.evaluate(db, org_id=oc.org_id, report=marketplace, d1=date_from, d2=date_to, granularity=granularity, account_id=parse_accounts(account_id, account_ids),
                               row_filters=await rfs.selected(db, filters))
 
 
 @org_router.get("/reports/calculations/export")
 async def export_calculated_values(
     marketplace: str, date_from: date, date_to: date, granularity: str = Query("month", pattern="^(total|day|week|month|quarter)$"),
-    account_id: uuid.UUID | None = None, filters: str | None = Query(None, max_length=4000),
+    account_id: uuid.UUID | None = None, account_ids: str | None = Query(None, max_length=1000), filters: str | None = Query(None, max_length=4000),
     oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session),
 ):
     """Тот же отчёт P&L, что на экране, — файлом Excel (.xlsx). Параметры и права те же, что у просмотра."""
     if date_to < date_from:
         raise HTTPException(422, "date_to раньше date_from")
     svc.check_report(marketplace)
-    data = await svc.evaluate(db, org_id=oc.org_id, report=marketplace, d1=date_from, d2=date_to, granularity=granularity, account_id=account_id,
+    data = await svc.evaluate(db, org_id=oc.org_id, report=marketplace, d1=date_from, d2=date_to, granularity=granularity, account_id=parse_accounts(account_id, account_ids),
                               row_filters=await rfs.selected(db, filters))
     body = build_pnl_xlsx(data, title=f"P&L {rfs.titles().get(marketplace, marketplace)}")
     name = f"pnl_{marketplace}_{date_from.isoformat()}_{date_to.isoformat()}.xlsx"
@@ -268,14 +280,15 @@ async def export_calculated_values(
 @org_router.get("/reports/dashboard")
 async def dashboard(
     date_from: date, date_to: date, granularity: str = Query("month", pattern="^(total|day|week|month|quarter)$"),
-    account_id: uuid.UUID | None = None, filters: str | None = Query(None, max_length=4000),
+    account_id: uuid.UUID | None = None, account_ids: str | None = Query(None, max_length=1000), marketplace: str | None = None,
+    filters: str | None = Query(None, max_length=4000),
     oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session),
 ):
     """Дашборд: ключевые показатели, значения по магазинам и динамика — только по формулам администратора."""
     if date_to < date_from:
         raise HTTPException(422, "date_to раньше date_from")
-    return await dash.build_dashboard(db, org_id=oc.org_id, d1=date_from, d2=date_to, granularity=granularity, account_id=account_id,
-                                      row_filters=await rfs.selected(db, filters))
+    return await dash.build_dashboard(db, org_id=oc.org_id, d1=date_from, d2=date_to, granularity=granularity, account_id=parse_accounts(account_id, account_ids),
+                                      marketplace=marketplace or None, row_filters=await rfs.selected(db, filters))
 
 
 @org_router.get("/report-filters")
