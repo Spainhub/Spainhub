@@ -187,6 +187,6 @@ def build_query(ctx: Ctx, items: list[tuple], *, granularity: str, with_account:
     bucket = {"day": "to_char(ft.entry_date, 'YYYY-MM-DD')", "week": "to_char(ft.entry_date, 'IYYY-\"W\"IW')",
               "month": "to_char(ft.entry_date, 'YYYY-MM')", "quarter": "to_char(ft.entry_date, 'YYYY-\"Q\"Q')", "total": "'total'"}[granularity]
     cols = ", ".join(f"{top_sql(ctx, ast, mode, 0, flt)} AS v{i}" for i, (_, ast, mode, flt) in enumerate(items))
-    acc = " AND ft.seller_account_id = :acc" if with_account else ""
+    acc = " AND ft.seller_account_id = ANY(CAST(:acc AS uuid[]))" if with_account else ""
     return (f"SELECT {bucket} AS b, {cols} FROM raw_records r JOIN financial_transactions ft ON ft.raw_record_id = r.id "
             f"WHERE ft.organization_id = :org AND ft.marketplace = :mp AND ft.entry_date BETWEEN :d1 AND :d2{acc} GROUP BY 1 ORDER BY 1")

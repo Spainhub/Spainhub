@@ -27,7 +27,7 @@ _cache: dict[str, tuple[float, dict[str, FieldInfo]]] = {}
 
 
 DISPLAY_DEFAULTS = {"row_style": "normal", "level": 0, "decimals": None, "unit": None, "negative_style": "red", "show_total": True,
-                    "description": None, "color": None, "on_dashboard": False, "in_chart": False, "in_combo": False, "in_pie": False}
+                    "description": None, "color": None, "on_dashboard": False, "in_chart": False, "in_combo": False, "combo_line": False, "in_pie": False}
 ROW_STYLES = ("normal", "subtotal", "header", "memo")
 NEGATIVE_STYLES = ("red", "parens", "plain")
 
@@ -47,10 +47,10 @@ def clean_display(raw: dict | None) -> dict:
     d["description"] = (d["description"] or "").strip()[:500] or None
     if d["color"] is not None and not re.fullmatch(r"#[0-9a-fA-F]{6}", d["color"] or ""):
         raise HTTPException(422, "Цвет — в формате #rrggbb")
-    for k in ("show_total", "on_dashboard", "in_chart", "in_combo", "in_pie"):
+    for k in ("show_total", "on_dashboard", "in_chart", "in_combo", "combo_line", "in_pie"):
         d[k] = bool(d[k])
     if d["row_style"] == "header":                                  # заголовок раздела — без значений
-        d.update(on_dashboard=False, in_chart=False, in_combo=False, in_pie=False, show_total=False)
+        d.update(on_dashboard=False, in_chart=False, in_combo=False, combo_line=False, in_pie=False, show_total=False)
     return d
 
 
@@ -300,7 +300,7 @@ async def _run(db: AsyncSession, report: str, items, defs, params: dict, granula
 
 
 async def evaluate(db: AsyncSession, *, org_id: uuid.UUID, report: str, d1: date, d2: date, granularity: str,
-                   account_id: uuid.UUID | None = None, codes: tuple[str, ...] | None = None,
+                   account_id: uuid.UUID | list[uuid.UUID] | None = None, codes: tuple[str, ...] | None = None,
                    extra: tuple[str, str, str] | None = None, extra_filters: list | None = None, row_filters: list | None = None) -> dict:
     """Значения активных расчётных полей отчёта по периодам. extra=(код, формула, тип) — несохранённое поле для предпросмотра.
 
@@ -329,8 +329,9 @@ async def evaluate(db: AsyncSession, *, org_id: uuid.UUID, report: str, d1: date
         meta = [m for m in meta if m["code"] in codes]
     want = [m["code"] for m in meta if m["code"] in compiled]
     items = [(c, *compiled[c]) for c in want]
-    params = {"org": org_id, "mp": report, "d1": d1, "d2": d2, "acc": account_id}
-    with_acc = account_id is not None
+    acc_ids = [account_id] if isinstance(account_id, uuid.UUID) else (list(account_id) if account_id is not None else None)   # один магазин, несколько или все
+    params = {"org": org_id, "mp": report, "d1": d1, "d2": d2, "acc": acc_ids}
+    with_acc = acc_ids is not None
     rf = [f for f in (row_filters or []) if f.get("report") in (None, report)]      # фильтр WB не действует на Ozon и наоборот
 
     async def compute(gran: str) -> dict[str, dict]:

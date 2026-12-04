@@ -387,7 +387,7 @@ async def test_dashboard_store_filter_combo_and_pie(world, maker):
     await define2(world, "margin", "SUM([forPay]) / ([retailPriceWithDisc] * [quantity]) * 100", name="Маржа", output_type="percent", in_combo=True)
     await define2(world, "neg", "0 - SUM([forPay])", name="Минус", in_pie=True)
     d = (await c.get(url, params=q)).json()
-    assert d["account_id"] is None and len(d["stores"]) == 2                                   # по умолчанию — все магазины
+    assert d["account_ids"] == [] and len(d["stores"]) == 2                                   # по умолчанию — все магазины
     assert {x["code"]: x["total"] for x in d["kpis"]} == {"revenue": "260.00"}
     combo = {f["code"]: f for f in d["combo"]["fields"]}
     assert set(combo) == {"revenue", "payout", "margin"} and combo["revenue"]["series"]["2026-07"] == "260.00"
@@ -395,7 +395,7 @@ async def test_dashboard_store_filter_combo_and_pie(world, maker):
     assert {s["code"]: s["value"] for s in d["pie"]["slices"]} == {"revenue": "260.00", "payout": "195.00"}   # отрицательное в круговую не попадает
     # один магазин
     d1 = (await c.get(url, params={**q, "account_id": str(s2)})).json()
-    assert d1["account_id"] == str(s2) and [s["name"] for s in d1["stores"]] == ["WB-2"]
+    assert d1["account_ids"] == [str(s2)] and [s["name"] for s in d1["stores"]] == ["WB-2"]
     assert d1["kpis"][0]["total"] == "10.00" and {s["code"]: s["value"] for s in d1["pie"]["slices"]} == {"revenue": "10.00", "payout": "5.00"}
     assert (await c.get(url, params={**q, "account_id": str(uuid.uuid4())})).status_code == 404
     # другая организация не видит чужой магазин
@@ -427,3 +427,27 @@ async def test_export_xlsx_has_numbers_not_text_and_respects_org(world, maker):
     other = world["b"]["id"]                                 # чужая организация недоступна
     assert (await c.get(f"/api/v1/orgs/{other}/reports/calculations/export", params=q)).status_code in (403, 404)
     assert (await c.get(f"/api/v1/orgs/{org}/reports/calculations/export", params={**q, "marketplace": "nope"})).status_code in (404, 422)
+
+
+async def test_dashboard_multi_store_marketplace_filter_and_combo_line(world, maker):
+    org = world["a"]["id"]
+    c, h = world["ua"]
+    q = {"date_from": "2026-07-01", "date_to": "2026-07-31", "granularity": "month"}
+    url = f"/api/v1/orgs/{org}/reports/dashboard"
+    s1 = await seed(maker, org, "wildberries", [P(100, 1)], name="WB-1")
+    s2 = await seed(maker, org, "wildberries", [P(10, 1)], name="WB-2")
+    s3 = await seed(maker, org, "wildberries", [P(1, 1)], name="WB-3")
+    await seed(maker, org, "ozon", [{"_d": date(2026, 7, 5), "x": 1}], name="OZ-1")
+    await define2(world, "revenue", "[retailPriceWithDisc] * [quantity]", name="Выручка", on_dashboard=True, in_chart=True, in_combo=True)
+    await define2(world, "cnt", "COUNT([quantity])", name="Строк", in_combo=True, combo_line=True)
+    r = (await c.get(url, params={**q, "marketplace": "wildberries"})).json()
+    assert [x["name"] for x in r["stores"]] == ["WB-1", "WB-2", "WB-3"] and r["kpis"][0]["total"] == "111.00"      # фильтр маркетплейса
+    two = (await c.get(url, params={**q, "account_ids": f"{s1},{s3}"})).json()
+    assert [x["name"] for x in two["stores"]] == ["WB-1", "WB-3"]                                                   # столбцов — по числу выбранных
+    assert two["kpis"][0]["total"] == "101.00" and two["kpis"][0]["series"]["2026-07"] == "101.00"                  # динамика — агрегат выбранных
+    fields = {f["code"]: f for f in two["combo"]["fields"]}
+    assert fields["cnt"]["line"] is True and fields["revenue"]["line"] is False                                     # сравниваемый показатель — линией
+    assert (await c.get(url, params={**q, "marketplace": "nope"})).status_code == 422
+    assert (await c.get(url, params={**q, "account_ids": "not-a-uuid"})).status_code == 422
+    ex = await c.get(f"/api/v1/orgs/{org}/reports/calculations", params={**q, "marketplace": "wildberries", "account_ids": f"{s2},{s3}"})
+    assert ex.json()["fields"][0]["values"]["total"] == "11.00"

@@ -17,7 +17,7 @@ from app.calc.catalog import REPORTS
 from app.models import SellerAccount
 from app.services import calculations as calc
 
-_FLAGS = ("on_dashboard", "in_chart", "in_combo", "in_pie")
+_FLAGS = ("on_dashboard", "in_chart", "in_combo", "in_pie")      # combo_line — не самостоятельный флаг, а вид поля в диаграмме сравнения
 
 
 def _sum(values: list[str | None], decimals: int | None, output_type: str) -> str | None:
@@ -32,15 +32,21 @@ def _look(f: dict, **extra) -> dict:
     return {"code": f["code"], "name": f["name"], "color": f["color"], "unit": f["unit"], "output_type": f["output_type"], "decimals": f["decimals"], **extra}
 
 
-async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: date, granularity: str, account_id: uuid.UUID | None = None, row_filters: list | None = None) -> dict:
+async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: date, granularity: str, account_id: uuid.UUID | list[uuid.UUID] | None = None, marketplace: str | None = None,
+                          row_filters: list | None = None) -> dict:
     accounts = list((await db.execute(select(SellerAccount).where(
         SellerAccount.organization_id == org_id, SellerAccount.status != "disconnected").order_by(SellerAccount.created_at))).scalars())
     if not accounts:
         raise HTTPException(409, "Нет подключённых магазинов. Подключите маркетплейс в разделе «Подключения».")
-    if account_id is not None:
-        accounts = [a for a in accounts if a.id == account_id]
-        if not accounts:
-            raise HTTPException(404, "Магазин не найден")
+    picked = [account_id] if isinstance(account_id, uuid.UUID) else (list(account_id) if account_id else [])
+    if marketplace is not None:
+        if marketplace not in REPORTS:
+            raise HTTPException(422, "Неизвестный маркетплейс")
+        accounts = [a for a in accounts if a.marketplace == marketplace]
+    if picked:
+        accounts = [a for a in accounts if a.id in picked]
+    if (picked or marketplace is not None) and not accounts:
+        raise HTTPException(404, "Магазин не найден")
     prev_len = (d2 - d1).days + 1
     p1, p2 = d1 - timedelta(days=prev_len), d1 - timedelta(days=1)
 
@@ -61,6 +67,7 @@ async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: 
         has_formulas = True
         by_code = {d.code: d for d in defs}
         codes = tuple(by_code)
+        account_id = [a.id for a in mp_accounts] if (picked or marketplace is not None) else None     # агрегат по выбранным магазинам этого маркетплейса
         cur = await calc.evaluate(db, org_id=org_id, report=mp, d1=d1, d2=d2, granularity=granularity, account_id=account_id, codes=codes, row_filters=row_filters)
         before = await calc.evaluate(db, org_id=org_id, report=mp, d1=p1, d2=p2, granularity="total", account_id=account_id, codes=codes, row_filters=row_filters)
         periods = cur["periods"] or periods
@@ -77,7 +84,7 @@ async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: 
             if d.in_chart:
                 chart.setdefault(f["code"], {**_look(f), "position": d.position})
             if d.in_combo:
-                c = combo.setdefault(f["code"], {**_look(f), "position": d.position, "by_mp": {}})
+                c = combo.setdefault(f["code"], {**_look(f), "position": d.position, "by_mp": {}, "line": bool(d.combo_line) or f["output_type"] == "percent"})
                 c["by_mp"][mp] = {p: f["values"].get(p) for p in cur["periods"]}
             if d.in_pie:
                 pc = pie.setdefault(f["code"], {**_look(f), "position": d.position, "values": []})
@@ -119,7 +126,7 @@ async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: 
             slices.append({**{k: v for k, v in pc.items() if k not in ("values", "position")}, "value": total})
     return {
         "date_from": d1.isoformat(), "date_to": d2.isoformat(), "previous_from": p1.isoformat(), "previous_to": p2.isoformat(),
-        "granularity": granularity, "periods": periods, "has_formulas": has_formulas, "account_id": str(account_id) if account_id else None,
+        "granularity": granularity, "periods": periods, "has_formulas": has_formulas, "account_ids": [str(x) for x in picked], "marketplace": marketplace,
         "has_data": any(v is not None for k in kpis for v in [k["total"], *(m["value"] for m in k["by_marketplace"])]) or bool(slices),
         "kpis": kpis, "chart_fields": chart_fields, "stores": stores,
         "combo": {"periods": periods, "fields": combo_fields} if combo_fields and periods else None,

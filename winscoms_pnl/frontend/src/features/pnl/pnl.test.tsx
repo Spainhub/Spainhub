@@ -67,28 +67,26 @@ describe("P&L: таблица только из формул", () => {
     expect(screen.queryByText("Продажи по цене продажи")).toBeNull();
     const last = calls.filter((c) => c.url.pathname.endsWith("/reports/calculations")).at(-1)!.url.searchParams;
     expect(last.get("marketplace")).toBe("ozon");
-    await userEvent.selectOptions(screen.getByLabelText("Детализация"), "day");
-    await waitFor(() => expect(calls.filter((c) => c.url.pathname.endsWith("/reports/calculations")).at(-1)!.url.searchParams.get("granularity")).toBe("day"));
-    await userEvent.selectOptions(screen.getByLabelText("Период"), "last");
-    await waitFor(() => {
-      const s = calls.filter((c) => c.url.pathname.endsWith("/reports/calculations")).at(-1)!.url.searchParams;
-      expect(s.get("date_from")!.endsWith("-01")).toBe(true);
-    });
+    await userEvent.selectOptions(screen.getByLabelText("Детализация"), "week");
+    await waitFor(() => expect(calls.filter((c) => c.url.pathname.endsWith("/reports/calculations")).at(-1)!.url.searchParams.get("granularity")).toBe("week"));
+    expect(calls.filter((c) => c.url.pathname.endsWith("/reports/calculations")).at(-1)!.url.searchParams.get("date_from")!.endsWith("-01")).toBe(true);   // «Последние 3 месяца» — с 1-го числа
   });
 
-  it("магазин выбирается в общей панели фильтров над линией; магазин другого маркетплейса переключает вкладку", async () => {
-    const two = [...accounts, { ...accounts[0], id: "a3", name: "WB второй" }];
+  it("магазины выбираются списком с галочками (несколько) в общей панели; выбор ограничен текущим маркетплейсом", async () => {
+    const two = [...accounts, { ...accounts[0], id: "a3", name: "WB второй" }, { ...accounts[0], id: "a4", name: "WB третий" }];
     const { calls } = mockFetch(base({ [CALC]: DATA }, two));
     renderApp("/pnl");
     const bar = await screen.findByRole("group", { name: "Фильтры отчётов" });
-    expect(within(bar).getByLabelText("Магазин")).toBeInTheDocument();                           // в панели, а не внутри страницы
-    expect(screen.getByRole("tablist", { name: "Маркетплейс" }).parentElement!.querySelector("select")).toBeNull();
-    await userEvent.selectOptions(within(bar).getByLabelText("Магазин"), "a3");
-    await waitFor(() => expect(calls.filter((c) => c.url.pathname.endsWith("/reports/calculations")).at(-1)!.url.searchParams.get("account_id")).toBe("a3"));
-    await userEvent.selectOptions(within(bar).getByLabelText("Магазин"), "a2");                  // Ozon-магазин
+    const last = () => calls.filter((c) => c.url.pathname.endsWith("/reports/calculations")).at(-1)!.url.searchParams;
+    await userEvent.click(within(bar).getByRole("button", { name: "Магазин" }));
+    expect(within(bar).queryByLabelText("Ozon магазин")).toBeNull();                              // Ozon-магазинов в списке WB нет
+    await userEvent.click(within(bar).getByLabelText("WB магазин"));
+    await userEvent.click(within(bar).getByLabelText("WB второй"));
+    await waitFor(() => expect(last().get("account_ids")!.split(",").sort()).toEqual(["a1", "a3"]));
+    await userEvent.click(within(bar).getByLabelText("Все магазины"));
+    await waitFor(() => expect(last().get("account_ids")).toBeNull());
+    await userEvent.selectOptions(within(bar).getByLabelText("Маркетплейс"), "ozon");             // фильтр маркетплейса = вкладка
     await waitFor(() => expect(screen.getByRole("tab", { name: /Ozon/ })).toHaveAttribute("aria-selected", "true"));
-    await userEvent.click(screen.getByRole("tab", { name: /Wildberries/ }));                    // вернулись на WB — выбор магазина Ozon сбрасывается
-    await waitFor(() => expect((within(bar).getByLabelText("Магазин") as HTMLSelectElement).value).toBe(""));
   });
 
   it("состояния: нет магазинов маркетплейса, нет расчётов (админу — ссылка), ошибка API", async () => {

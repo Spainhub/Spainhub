@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import type { DashKpi, Dashboard as Dash } from "../../api/types";
@@ -42,9 +42,9 @@ export function Kpi({ k, prevLabel }: { k: DashKpi; prevLabel: string }) {
 export default function Dashboard() {
   const { orgId, me } = useAuth();
   const org = orgId!;
-  const { period, valid, store, filtersJson } = usePeriod();
-  const q = useAsync(() => api.get<Dash>(`/orgs/${org}/reports/dashboard`, { date_from: period.from, date_to: period.to, granularity: period.gran, account_id: store || undefined, filters: filtersJson }),
-    [org, period.from, period.to, period.gran, store, filtersJson], valid);
+  const { period, valid, stores, dashMp, filtersJson } = usePeriod();
+  const q = useAsync(() => api.get<Dash>(`/orgs/${org}/reports/dashboard`, { date_from: period.from, date_to: period.to, granularity: period.gran, account_ids: stores.length ? stores.join(",") : undefined, marketplace: dashMp || undefined, filters: filtersJson }),
+    [org, period.from, period.to, period.gran, stores, dashMp, filtersJson], valid);
   const d = valid ? q.data : null;
   const noAccounts = q.errorStatus === 409;
   const dynKpis = useMemo(() => (d?.kpis ?? []).filter((k) => k.output_type !== "percent"), [d]);
@@ -58,8 +58,7 @@ export default function Dashboard() {
   }, [d]);
 
   const pieFields = useMemo(() => d?.pie?.fields ?? [], [d]);
-  const [pieCode, setPieCode] = useState("");
-  const pieField = pieFields.find((f) => f.code === pieCode) ?? pieFields[0];
+  const pieField = pieFields[0];                                     // показатель круговой — первое поле с отметкой «круговая» (порядок задаёт администратор)
   const storePie: Dash["pie"] = useMemo(() => {                    // круговая: доля каждого магазина в итоге выбранного показателя
     if (!d || !pieField) return null;
     const slices = d.stores.map((s, i) => ({ code: s.id, name: s.name, color: PALETTE[i % PALETTE.length], unit: pieField.unit, output_type: pieField.output_type, decimals: pieField.decimals, value: s.values[pieField.code] ?? "0" }));
@@ -71,7 +70,7 @@ export default function Dashboard() {
     if (!d || !kpi) return [];
     return d.periods.map((p) => ({
       id: p, label: periodLabel(p),
-      segs: kpi.by_marketplace.map((m) => ({ key: m.marketplace, label: m.title, color: MP_COLORS[m.marketplace] ?? "#888", value: num(kpi.series_by_marketplace[m.marketplace]?.[p]), text: formatCell(kpi.series_by_marketplace[m.marketplace]?.[p], { ...kpi, negative_style: "plain" }).text })),
+      segs: [{ key: kpi.code, label: kpi.name, color: kpi.color ?? PALETTE[0], value: num(kpi.series[p]), text: formatCell(kpi.series[p], { ...kpi, negative_style: "plain" }).text }],      // агрегат по выбранным магазинам
     }));
   }, [d, kpi]);
 
@@ -105,11 +104,6 @@ export default function Dashboard() {
             )}
             {storePie && pieField && (
               <Card title="Доли магазинов" className="chart-card">
-                {pieFields.length > 1 && (
-                  <select className="pie-field" aria-label="Показатель круговой диаграммы" value={pieField.code} onChange={(e) => setPieCode(e.target.value)}>
-                    {pieFields.map((f) => <option key={f.code} value={f.code}>{f.name}</option>)}
-                  </select>
-                )}
                 <PieChart data={storePie} label={`Доли магазинов: ${pieField.name}`} />
               </Card>
             )}

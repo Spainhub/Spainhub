@@ -15,11 +15,13 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
   const id = useId().replace(/:/g, "");
   const box = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ i: number; x: number; y: number } | null>(null);
-  const bars = data.fields.filter((f) => f.output_type !== "percent");
-  const pcts = data.fields.filter((f) => f.output_type === "percent");
+  const isLine = (f: F) => f.line ?? f.output_type === "percent";         // линия — сравниваемый показатель (задаёт администратор); проценты — всегда линией
+  const bars = data.fields.filter((f) => !isLine(f));
+  const pcts = data.fields.filter(isLine);
   const periods = data.periods;
   if (!periods.length || !data.fields.some((f) => Object.values(f.series).some((v) => v !== null))) return null;
 
+  const lineColor = (f: F, i: number) => f.color ?? PALETTE[(i + 1) % PALETTE.length];       // линия — своим цветом поля
   const color = (f: F) => f.color ?? PALETTE[data.fields.indexOf(f) % PALETTE.length];
   const W = Math.max(560, periods.length * 76 + PAD.l + PAD.r);
   const plotH = H - PAD.t - PAD.b, plotW = W - PAD.l - PAD.r;
@@ -33,9 +35,7 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
   const cx = (i: number) => PAD.l + slot * i + slot / 2;
 
   // линии: процентные ряды (правая шкала) или тренд первого ряда столбцов (левая шкала)
-  const lines = pcts.length
-    ? pcts.map((f) => ({ f, pts: periods.map((p, i) => ({ i, v: num(f.series[p]) })).filter((q) => q.v !== null).map((q) => ({ x: cx(q.i), y: yr(q.v as number) })) }))
-    : bars.slice(0, 1).map((f) => ({ f, pts: periods.map((p, i) => ({ i, v: num(f.series[p]) })).filter((q) => q.v !== null).map((q) => ({ x: cx(q.i) + (bars.length > 1 ? 0 : 0), y: y(q.v as number) })) }));
+  const lines = pcts.map((f) => ({ f, pts: periods.map((p, i) => ({ i, v: num(f.series[p]) })).filter((q) => q.v !== null).map((q) => ({ x: cx(q.i), y: yr(q.v as number) })) }));
   const path = (pts: { x: number; y: number }[]) => {            // плавная кривая (Catmull-Rom → Bezier)
     if (pts.length < 2) return "";
     return pts.map((p, i) => {
@@ -55,14 +55,11 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
           {bars.map((f, i) => (
             <linearGradient key={f.code} id={`${id}b${i}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={color(f)} stopOpacity="0.95" /><stop offset="100%" stopColor={color(f)} stopOpacity="0.28" /></linearGradient>
           ))}
-          {lines.map((l, i) => (
-            <linearGradient key={l.f.code} id={`${id}l${i}`} x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stopColor={PALETTE[(i + 1) % PALETTE.length]} /><stop offset="55%" stopColor={PALETTE[(i + 4) % PALETTE.length]} /><stop offset="100%" stopColor={PALETTE[(i + 2) % PALETTE.length]} /></linearGradient>
-          ))}
         </defs>
         {ticks.map((t) => (
           <g key={t}><line x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} className="gb-axis" strokeDasharray={t === 0 ? undefined : "3 3"} /><text x={PAD.l - 8} y={y(t) + 4} textAnchor="end" className="gb-val">{compact(t)}</text></g>
         ))}
-        {pcts.length > 0 && [pMin, (pMin + pMax) / 2, pMax].map((t) => <text key={t} x={W - PAD.r + 8} y={yr(t) + 4} className="gb-val">{t.toFixed(0)}%</text>)}
+        {pcts.length > 0 && [pMin, (pMin + pMax) / 2, pMax].map((t) => <text key={t} x={W - PAD.r + 8} y={yr(t) + 4} className="gb-val">{pcts.every((f) => f.output_type === "percent") ? `${t.toFixed(0)}%` : compact(t)}</text>)}
         {periods.map((p, i) => (
           <g key={p}>
             {bars.map((f, j) => {
@@ -78,14 +75,14 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
         ))}
         {lines.map((l, i) => (
           <g key={l.f.code} pointerEvents="none">
-            <path d={path(l.pts)} fill="none" stroke={`url(#${id}l${i})`} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-            {l.pts.map((p, n) => <circle key={n} cx={p.x} cy={p.y} r="4" fill="#fff" stroke={PALETTE[(i + 4) % PALETTE.length]} strokeWidth="2" />)}
+            <path d={path(l.pts)} fill="none" stroke={lineColor(l.f, i)} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+            {l.pts.map((p, n) => <circle key={n} cx={p.x} cy={p.y} r="4" fill="#fff" stroke={lineColor(l.f, i)} strokeWidth="2" />)}
           </g>
         ))}
       </svg>
       <ul className="legend-list">
         {bars.map((f) => <li key={f.code}><i className="sw" style={{ background: gradientCss(color(f)) }} />{f.name}</li>)}
-        {lines.map((l, i) => <li key={l.f.code}><i className="sw line" style={{ background: `linear-gradient(90deg, ${PALETTE[(i + 1) % PALETTE.length]}, ${PALETTE[(i + 2) % PALETTE.length]})` }} />{pcts.length ? `${l.f.name} (правая шкала)` : `Тренд: ${l.f.name}`}</li>)}
+        {lines.map((l, i) => <li key={l.f.code}><i className="sw line" style={{ background: lineColor(l.f, i) }} />{`${l.f.name} (линия, правая шкала)`}</li>)}
       </ul>
       {tip && (
         <div className="chart-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, (box.current?.clientWidth ?? 600) - 240), top: Math.max(0, tip.y - 12) }}>

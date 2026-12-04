@@ -124,7 +124,7 @@ describe("общий фильтр периода", () => {
     const bar = screen.getByRole("group", { name: "Фильтры отчётов" });
     for (const t of ["С", "По", "Детализация", "Период"]) expect(within(bar).queryByText(t)).toBeNull();       // видимых подписей нет
     const preset = screen.getByLabelText("Период") as HTMLSelectElement;
-    expect(within(preset).getAllByRole("option").map((o) => o.textContent)).toEqual(["Текущий месяц", "Прошлый месяц", "Последние 3 месяца", "С начала года"]);
+    expect(within(preset).getAllByRole("option").map((o) => o.textContent)).toEqual(["Последние 3 месяца"]);          // «Текущий месяц», «Прошлый месяц», «С начала года» убраны
     expect(screen.queryByRole("option", { name: "30 дней" })).toBeNull();
   });
 
@@ -185,7 +185,6 @@ describe("общий фильтр периода", () => {
     }));
     const first = renderApp("/");
     await screen.findByTestId("kpi-revenue");
-    await userEvent.selectOptions(screen.getByLabelText("Период"), "last");
     await userEvent.selectOptions(screen.getByLabelText("Детализация"), "quarter");
     await waitFor(() => expect(calls.at(-1)!.searchParams.get("granularity")).toBe("quarter"));
     const lastMonthFrom = calls.at(-1)!.searchParams.get("date_from");
@@ -197,7 +196,7 @@ describe("общий фильтр периода", () => {
       expect(p.get("date_from")).toBe(lastMonthFrom);
       expect(p.get("granularity")).toBe("quarter");
     });
-    expect(screen.getByLabelText("Период")).toHaveValue("last");
+    expect(screen.getByLabelText("Период")).toHaveValue("3m");
     expect(screen.getByLabelText("Магазин")).toBeInTheDocument();                              // магазин — в той же общей панели и на P&L
   });
 });
@@ -205,17 +204,21 @@ describe("общий фильтр периода", () => {
 describe("дашборд: магазин, комбинированная и круговая диаграммы", () => {
   const ACCS_2 = [acc({ id: "s1", name: "WB основной" }), acc({ id: "s3", marketplace: "ozon", name: "Ozon магазин" })];
 
-  it("фильтр «Магазин»: по умолчанию все; выбор магазина запрашивает данные только по нему", async () => {
+  it("фильтр «Магазин»: несколько магазинов; «Маркетплейс» — агрегат по маркетплейсу", async () => {
     const calls: URL[] = [];
-    mockFetch(base({ [ACCS]: ACCS_2, [DASH]: (u: URL) => { calls.push(u); return dashboard(); } }));
+    mockFetch(base({ [ACCS]: [...ACCS_2, acc({ id: "s2", name: "WB второй" })], [DASH]: (u: URL) => { calls.push(u); return dashboard(); } }));
     renderApp("/");
     await screen.findByTestId("kpi-revenue");
-    const sel = screen.getByLabelText("Магазин") as HTMLSelectElement;
-    expect(sel.value).toBe("");
-    expect(within(sel).getAllByRole("option").map((o) => o.textContent)).toEqual(["Все магазины", "WB основной", "Ozon магазин"]);
-    expect(calls[0].searchParams.get("account_id")).toBeNull();
-    await userEvent.selectOptions(sel, "s3");
-    await waitFor(() => expect(calls.at(-1)!.searchParams.get("account_id")).toBe("s3"));
+    expect(calls[0].searchParams.get("account_ids")).toBeNull();
+    expect(calls[0].searchParams.get("marketplace")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Магазин" }));
+    expect(screen.getByLabelText("Все магазины")).toBeChecked();
+    await userEvent.click(screen.getByLabelText("WB основной"));
+    await userEvent.click(screen.getByLabelText("Ozon магазин"));
+    await waitFor(() => expect(calls.at(-1)!.searchParams.get("account_ids")!.split(",").sort()).toEqual(["s1", "s3"]));          // 2 из 3
+    await userEvent.selectOptions(screen.getByLabelText("Маркетплейс"), "ozon");                  // сменили маркетплейс — выбор магазинов сброшен
+    await waitFor(() => expect(calls.at(-1)!.searchParams.get("marketplace")).toBe("ozon"));
+    expect(calls.at(-1)!.searchParams.get("account_ids")).toBeNull();
   });
 
   const COMBO = { periods: ["2026-06", "2026-07"], fields: [
@@ -231,9 +234,9 @@ describe("дашборд: магазин, комбинированная и кр
     mockFetch(base({ [DASH]: dashboard({ combo: COMBO, pie: PIE }) }));
     renderApp("/");
     const combo = await screen.findByRole("img", { name: "Сравнение показателей по периодам" });
-    expect(combo.querySelectorAll("linearGradient").length).toBeGreaterThanOrEqual(2);          // градиент столбцов и линии
+    expect(combo.querySelectorAll("linearGradient").length).toBeGreaterThanOrEqual(1);          // градиент столбцов
     expect(combo.querySelectorAll("rect[fill^='url(#']").length).toBe(2);                       // столбцы выручки за два периода
-    expect(combo.querySelector("path[stroke^='url(#']")).not.toBeNull();                        // линия с градиентной обводкой
+    expect(combo.querySelector("path[stroke^='#']")).not.toBeNull();                            // линия сравниваемого показателя — своим цветом
     await userEvent.hover(combo.querySelectorAll("rect[tabindex='0']")[1]);
     await waitFor(() => expect(document.querySelector(".chart-tip")).not.toBeNull());
     expect(document.querySelector(".chart-tip")).toHaveTextContent("Выручка: 150 000");
@@ -242,9 +245,7 @@ describe("дашборд: магазин, комбинированная и кр
     expect(pie.querySelectorAll("path.seg")).toHaveLength(3);                                   // сектор = магазин
     expect(screen.getByText("80,9%")).toBeInTheDocument();                                      // 100000 из 123600
     expect(within(document.querySelector(".pie") as HTMLElement).getByText("WB основной")).toBeInTheDocument();
-    await userEvent.selectOptions(screen.getByLabelText("Показатель круговой диаграммы"), "costs");   // другой показатель — те же магазины
-    expect(await screen.findByRole("img", { name: "Доли магазинов: Расходы" })).toBeInTheDocument();
-    expect(screen.getByText("85,7%")).toBeInTheDocument();                                      // 30000 из 35000 (у Ozon расходов нет)
+    expect(screen.queryByLabelText("Показатель круговой диаграммы")).toBeNull();                 // отдельного фильтра у круговой нет — магазины выбираются в общей панели
   });
 
   it("если значений нет — диаграммы не отображаются", async () => {
@@ -262,6 +263,21 @@ describe("дашборд: магазин, комбинированная и кр
     renderApp("/");
     const dyn = await screen.findByRole("img", { name: /Динамика/ });
     expect(dyn.querySelectorAll("g[data-bar]").length).toBe(2);                              // в фикстуре данные есть только за 2026-06/07
+  });
+
+  it("динамика — один агрегированный столбец на период; сравнение: линия задаётся полем, а не процентом", async () => {
+    const combo = { periods: ["2026-06", "2026-07"], fields: [
+      { code: "revenue", name: "Выручка", color: "#336699", unit: null, output_type: "currency" as const, decimals: 0, line: false, series: { "2026-06": "100", "2026-07": "150" } },
+      { code: "orders", name: "Заказы", color: "#e03131", unit: null, output_type: "integer" as const, decimals: 0, line: true, series: { "2026-06": "10", "2026-07": "30" } },
+    ] };
+    mockFetch(base({ [DASH]: dashboard({ combo }) }));
+    renderApp("/");
+    const dyn = await screen.findByRole("img", { name: /Динамика/ });
+    expect(dyn.querySelectorAll("g[data-bar]")).toHaveLength(2);
+    expect(dyn.querySelectorAll("g[data-bar]:first-of-type rect.seg")).toHaveLength(1);        // один сегмент — сумма по выбранным магазинам
+    const cmb = await screen.findByRole("img", { name: "Сравнение показателей по периодам" });
+    expect(cmb.querySelectorAll("rect[fill^='url(#']")).toHaveLength(2);                        // столбцы — только выручка
+    expect(cmb.querySelector("path[stroke='#e03131']")).not.toBeNull();                         // линия «Заказы» — цветом поля
   });
 
   it("недельные и квартальные периоды подписаны понятно", async () => {
