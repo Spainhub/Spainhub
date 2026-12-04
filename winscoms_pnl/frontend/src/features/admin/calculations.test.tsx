@@ -224,3 +224,35 @@ describe("вкладка «Расчёты»", () => {
     expect(await screen.findByText("Фильтров пока нет.")).toBeInTheDocument();                       // у Ozon свой список
   });
 });
+
+describe("вкладка «COGS» — единая метрика", () => {
+  const COGS = { name: "Себестоимость (COGS)", output_type: "currency", is_active: true, display: { ...display(), unit: "₽" }, expressions: { wildberries: 'SUMIFS([_cost] * [quantity], [docTypeName], "Продажа")', ozon: "SUM([_cost] * [delivery_commission.quantity])" }, versions: { wildberries: 1, ozon: 1 } };
+
+  it("рядом с Wildberries и Ozon; одно название/отображение и по формуле на маркетплейс сохраняются одним запросом", async () => {
+    const { calls } = mockFetch({ ...routes(), [`GET ${A}/cogs`]: COGS, [`PUT ${A}/cogs`]: { ...COGS, name: "COGS" } });
+    await openTab();
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(expect.arrayContaining(["Wildberries", "Ozon", "COGS"]));
+    await userEvent.click(screen.getByRole("tab", { name: "COGS" }));
+    await screen.findByText("Единая метрика COGS");
+    expect(calls.some((c) => c.url.pathname.endsWith("/cogs/definitions"))).toBe(false);          // обычный редактор полей не запрашивается
+    expect((screen.getByLabelText("Формула COGS Ozon") as HTMLTextAreaElement).value).toContain("delivery_commission.quantity");
+    await userEvent.clear(screen.getByDisplayValue("Себестоимость (COGS)"));
+    await userEvent.type(screen.getByLabelText("Название"), "COGS");
+    await userEvent.click(screen.getByLabelText("Добавить значение в виджет"));
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить для всех маркетплейсов" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PUT" && c.url.pathname.endsWith("/cogs"))).toBe(true));
+    const body = JSON.parse(String(calls.find((c) => c.method === "PUT")!.init?.body));
+    expect(body.name).toBe("COGS");
+    expect(body.on_dashboard).toBe(true);
+    expect(Object.keys(body.expressions).sort()).toEqual(["ozon", "wildberries"]);
+    expect(await screen.findByText(/COGS сохранён для всех маркетплейсов/)).toBeInTheDocument();
+  });
+
+  it("в списке строк отчёта поле cogs помечено «общее» и ведёт на вкладку COGS", async () => {
+    mockFetch({ ...routes([def({ code: "cogs", name: "Себестоимость (COGS)" })]), [`GET ${A}/cogs`]: COGS });
+    await openTab();
+    expect(await screen.findByText("общее · вкладка COGS")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Себестоимость (COGS)" }));
+    expect(await screen.findByText("Единая метрика COGS")).toBeInTheDocument();
+  });
+});

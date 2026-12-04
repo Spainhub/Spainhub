@@ -26,7 +26,12 @@ export function Kpi({ k, prevLabel }: { k: DashKpi; prevLabel: string }) {
       <div className="kpi-title">{k.name}</div>
       <div className={`kpi-value ${shown.negative ? "neg" : ""} ${k.total === null ? "muted" : ""}`}>{shown.text}</div>
       {k.total === null && k.by_marketplace.some((m) => m.value !== null) && <div className="kpi-note">{k.by_marketplace.filter((m) => m.value !== null).map((m) => `${m.title}: ${formatCell(m.value, k).text}`).join(" · ")}</div>}
-      {pc !== null && !/^-?0\.0+$/.test(pc) && <div className="kpi-delta">{isNegative(pc) ? "▼" : "▲"} {formatPercent(pc.replace("-", ""))}</div>}
+      {pc !== null && !/^-?0\.0+$/.test(pc) && (
+        <div className={`kpi-delta ${isNegative(pc) ? "down" : "up"}`} title="Изменение к предыдущему периоду">
+          <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true" focusable="false"><path d={isNegative(pc) ? "M5 9 1 2h8z" : "M5 1l4 7H1z"} fill="currentColor" /></svg>
+          <span>{formatPercent(pc.replace("-", ""))}</span><span className="sr-only">{isNegative(pc) ? " снижение" : " рост"}</span>
+        </div>
+      )}
       <div className="tip" role="tooltip">
         {k.description && <p>{k.description}</p>}
         <table><tbody>
@@ -101,7 +106,7 @@ export default function Dashboard() {
             )}
             {d.periods.length > 1 && dynKpis.length > 0 && (
               <Card title="Динамика" className="chart-card span-2">
-                <StackedBars bars={dynBars} label={`Динамика: ${kpi?.name ?? ""}`} />
+                <StackedBars bars={dynBars} label={`Динамика: ${kpi?.name ?? ""}`} zoomable />
               </Card>
             )}
             {d.combo && (
