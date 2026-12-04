@@ -24,6 +24,7 @@ export function Kpi({ k, prevLabel }: { k: DashKpi; prevLabel: string }) {
   return (
     <div className="kpi has-tip" tabIndex={0} data-testid={`kpi-${k.code}`}>
       <div className="kpi-title">{k.name}</div>
+      <div className="kpi-row">
       <div className={`kpi-value ${shown.negative ? "neg" : ""} ${k.total === null ? "muted" : ""}`}>{shown.text}</div>
       {k.total === null && k.by_marketplace.some((m) => m.value !== null) && <div className="kpi-note">{k.by_marketplace.filter((m) => m.value !== null).map((m) => `${m.title}: ${formatCell(m.value, k).text}`).join(" · ")}</div>}
       {pc !== null && !/^-?0\.0+$/.test(pc) && (
@@ -32,6 +33,7 @@ export function Kpi({ k, prevLabel }: { k: DashKpi; prevLabel: string }) {
           <span>{formatPercent(pc.replace("-", ""))}</span><span className="sr-only">{isNegative(pc) ? " снижение" : " рост"}</span>
         </div>
       )}
+      </div>
       <div className="tip" role="tooltip">
         {k.description && <p>{k.description}</p>}
         <table><tbody>

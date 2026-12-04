@@ -6,7 +6,7 @@ import { compact } from "../utils/format";
 export interface Seg { key: string; label: string; color: string; value: number | null; text: string }
 export interface BarItem { id: string; label: string; sublabel?: string; segs: Seg[] }
 
-const PAD = { l: 8, r: 8, t: 24, b: 44 }, MIN_SLOT = 64;
+const PAD = { l: 6, r: 6, t: 20, b: 40 }, MIN_SLOT = 56;
 export const PALETTE = ["#4f7cff", "#f26a1b", "#23a26d", "#a23ee6", "#e0b000", "#12a8c4", "#d6457f", "#7a869a"];
 /** Градиент элемента диаграммы: насыщенный сверху → светлее снизу (единый вид всех диаграмм). */
 export const gradientCss = (c: string) => `linear-gradient(180deg, ${c}f2, ${c}66)`;
@@ -25,7 +25,7 @@ export default function StackedBars({ bars: all, label, empty = "Нет данн
   if (!has) return <p className="muted chart-empty">{empty}</p>;
 
   const W = Math.max(width, bars.length * MIN_SLOT + PAD.l + PAD.r);
-  const H = Math.round(Math.min(380, Math.max(230, W * 0.3)));      // высота растёт с шириной: пропорции сохраняются, график не вытягивается в «ленту»
+  const H = Math.round(Math.min(320, Math.max(200, W * 0.24)));      // высота растёт с шириной: пропорции сохраняются, график не вытягивается в «ленту»
   const pos = (b: BarItem) => b.segs.reduce((a, s) => a + (s.value !== null && s.value > 0 ? s.value : 0), 0);
   const neg = (b: BarItem) => b.segs.reduce((a, s) => a + (s.value !== null && s.value < 0 ? s.value : 0), 0);
   const max = Math.max(1e-9, ...bars.map(pos)), min = Math.min(0, ...bars.map(neg));

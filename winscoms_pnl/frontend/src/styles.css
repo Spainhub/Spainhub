@@ -517,3 +517,30 @@ input.flt-text::placeholder { color: inherit; opacity: .6; }
 .zoom-handle::after { content: ""; position: absolute; top: 4px; bottom: 4px; left: 4px; width: 2px; border-radius: 2px; background: var(--accent); }
 .zoom-reset { flex: none; font: inherit; font-size: 12px; padding: 3px 10px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg); cursor: pointer; } .zoom-reset:disabled { opacity: .45; cursor: default; }
 .cogs-formulas { display: grid; gap: 14px; margin-top: 14px; } .cogs-formulas textarea { width: 100%; font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 6px; resize: vertical; }
+
+/* ---- v10: компактный дашборд ---- */
+/* Карточки показателей: значение и изменение в одной строке — больше карточек в ряду */
+.kpis { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.kpi { padding: 8px 12px 9px; border-radius: 8px; min-width: 0; }
+.kpi-title { font-size: 11.5px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpi-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px; margin-top: 2px; }
+.kpi-row .kpi-value { font-size: 19px; font-weight: 650; line-height: 1.25; margin: 0; white-space: nowrap; }
+.kpi .kpi-row .kpi-delta { margin: 0; padding: 0 7px; font-size: 11px; line-height: 1.55; }
+@media (min-width: 1500px) { .kpis { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); } }
+/* Карточки диаграмм: меньше отступов, плотнее сетка */
+.dash-charts { gap: 12px; } @media (min-width: 1500px) { .dash-charts { gap: 14px; } }
+.dash-charts .card { padding: 12px 14px; } .dash-charts .card-head { min-height: 0; margin-bottom: 6px; }
+.dash-charts .legend-list.top { margin: 0 0 4px; gap: 6px 14px; font-size: 12px; }
+.chart .gb-axis-val { fill: var(--muted); font-size: 10.5px; }
+.chart svg.stacked { display: block; }
+/* Ползунок масштаба: тонкий, светло-серый */
+.zoombar { gap: 10px; margin-top: 4px; }
+.zoom-track { height: 6px; background: #eef0f3; border: 0; border-radius: 999px; margin: 6px 0; overflow: visible; }
+.zoom-track::before { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }
+.zoom-thumb { top: 0; bottom: 0; min-width: 22px; background: #c9ced6; border: 0; border-radius: 999px; transition: background .15s; }
+.zoom-thumb:hover, .zoom-thumb:active { background: #b3bac4; } .zoom-thumb:focus-visible { outline: 2px solid #b3bac4; outline-offset: 2px; }
+.zoom-grip { display: none; }
+.zoom-handle { top: -5px; bottom: -5px; width: 12px; } .zoom-handle.l { left: -6px; } .zoom-handle.r { right: -6px; }
+.zoom-handle::after { top: 3px; bottom: 3px; left: 4px; width: 4px; background: #aab1bc; opacity: 0; transition: opacity .15s; }
+.zoom-thumb:hover .zoom-handle::after, .zoom-thumb:active .zoom-handle::after { opacity: 1; }
+.zoom-reset { border: 0; background: none; color: var(--muted); padding: 0 2px; font-size: 11.5px; } .zoom-reset:hover:not(:disabled) { color: var(--text); text-decoration: underline; } .zoom-reset:disabled { opacity: .35; }
