@@ -7,7 +7,7 @@ import { compact, periodLabel } from "../utils/format";
 import { PALETTE, gradientCss } from "./StackedBars";
 
 type F = DashCombo["fields"][number];
-const  PAD = { l: 68, r: 56, t: 24, b: 40 };
+const PAD = { l: 4, r: 4, t: 22, b: 34 };
 const num = (v: string | null | undefined) => (v === null || v === undefined ? null : Number(v));
 
 /** Комбинированная диаграмма: столбцы с градиентной заливкой и линия поверх.
@@ -27,8 +27,8 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
 
   const lineColor = (f: F, i: number) => f.color ?? PALETTE[(i + 1) % PALETTE.length];       // линия — своим цветом поля
   const color = (f: F) => f.color ?? PALETTE[data.fields.indexOf(f) % PALETTE.length];
-  const W = Math.max(width, periods.length * 76 + PAD.l + PAD.r);
-  const H = Math.round(Math.min(420, Math.max(280, W * 0.28)));
+  const W = Math.max(width, periods.length * 64 + PAD.l + PAD.r);
+  const H = Math.round(Math.min(340, Math.max(230, W * 0.22)));
   const plotH = H - PAD.t - PAD.b, plotW = W - PAD.l - PAD.r;
   const barVals = bars.flatMap((f) => periods.map((p) => num(f.series[p]))).filter((v): v is number => v !== null);
   const max = Math.max(1e-9, ...barVals, 0), min = Math.min(0, ...barVals);
@@ -64,11 +64,17 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
           {bars.map((f, i) => (
             <linearGradient key={f.code} id={`${id}b${i}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={color(f)} stopOpacity="0.95" /><stop offset="100%" stopColor={color(f)} stopOpacity="0.28" /></linearGradient>
           ))}
+          {lines.map((l, i) => (
+            <linearGradient key={`a${l.f.code}`} id={`${id}a${i}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={lineColor(l.f, i)} stopOpacity="0.32" /><stop offset="100%" stopColor={lineColor(l.f, i)} stopOpacity="0.02" /></linearGradient>
+          ))}
         </defs>
         {ticks.map((t) => (
-          <g key={t}><line x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} className="gb-axis" strokeDasharray={t === 0 ? undefined : "3 3"} /><text x={PAD.l - 8} y={y(t) + 4} textAnchor="end" className="gb-val">{compact(t)}</text></g>
+          <g key={t}><line x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} className="gb-axis" strokeDasharray={t === 0 ? undefined : "3 3"} /><text x={PAD.l + 2} y={y(t) - 4} className="gb-val gb-axis-val">{compact(t)}</text></g>
         ))}
-        {pcts.length > 0 && [pMin, (pMin + pMax) / 2, pMax].map((t) => <text key={t} x={W - PAD.r + 8} y={yr(t) + 4} className="gb-val">{pcts.every((f) => f.output_type === "percent") ? `${t.toFixed(0)}%` : compact(t)}</text>)}
+        {pcts.length > 0 && [pMin, (pMin + pMax) / 2, pMax].map((t) => <text key={t} x={W - PAD.r - 2} y={yr(t) - 4} textAnchor="end" className="gb-val gb-axis-val">{pcts.every((f) => f.output_type === "percent") ? `${t.toFixed(0)}%` : compact(t)}</text>)}
+        {lines.map((l, i) => l.pts.length > 1 && (
+          <path key={`area${l.f.code}`} d={`${path(l.pts)} L${l.pts[l.pts.length - 1].x},${PAD.t + plotH} L${l.pts[0].x},${PAD.t + plotH} Z`} fill={`url(#${id}a${i})`} stroke="none" pointerEvents="none" />
+        ))}
         {periods.map((p, i) => (
           <g key={p}>
             {bars.map((f, j) => {
@@ -77,7 +83,7 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
               const x = cx(i) - (bw * k) / 2 + bw * j;
               return <rect key={f.code} x={x + 1} y={Math.min(y(v), y(0))} width={Math.max(2, bw - 2)} height={Math.max(1, Math.abs(y(v) - y(0)))} rx={3} fill={`url(#${id}b${j})`} />;
             })}
-            <text x={cx(i)} y={H - PAD.b + 18} textAnchor="middle" className="gb-label">{periodLabel(p)}</text>
+            <text x={cx(i)} y={H - PAD.b + 17} textAnchor="middle" className="gb-label">{periodLabel(p)}</text>
             <rect x={PAD.l + slot * i} y={PAD.t} width={slot} height={plotH} fill="transparent" tabIndex={0} aria-label={`${periodLabel(p)}: ${data.fields.map((f) => `${f.name} ${formatCell(f.series[p], { ...f, negative_style: "plain" }).text}`).join(", ")}`}
               onMouseEnter={(e) => show(e, i)} onMouseMove={(e) => show(e, i)} onFocus={(e) => { const r = (e.target as SVGRectElement).getBoundingClientRect(); show({ clientX: r.left + r.width / 2, clientY: r.top + 20 }, i); }} onBlur={() => setTip(null)} />
           </g>
