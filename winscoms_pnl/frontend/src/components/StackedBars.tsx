@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { useWidth } from "./useWidth";
+import ZoomBar, { useZoom } from "./ZoomBar";
 import { compact } from "../utils/format";
 
 export interface Seg { key: string; label: string; color: string; value: number | null; text: string }
@@ -12,12 +13,14 @@ export const gradientCss = (c: string) => `linear-gradient(180deg, ${c}f2, ${c}6
 
 /** Столбчатая диаграмма с накоплением: столбец = элемент (магазин, период), сегмент = показатель/маркетплейс.
  *  Положительные значения растут вверх, отрицательные — вниз от нулевой линии. Подробности — во всплывающей подсказке (наведение / фокус). */
-export default function StackedBars({ bars: all, label, empty = "Нет данных за период" }: { bars: BarItem[]; label: string; empty?: string }) {
+export default function StackedBars({ bars: all, label, empty = "Нет данных за период", zoomable = false }: { bars: BarItem[]; label: string; empty?: string; zoomable?: boolean }) {
   const uid = useId().replace(/:/g, "");
   const box = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ bar: BarItem; seg: string; x: number; y: number } | null>(null);
-  const bars = all.filter((b) => b.segs.some((s) => s.value !== null));       // столбцы без данных не рисуем
-  const has = bars.length > 0;
+  const withData = all.filter((b) => b.segs.some((s) => s.value !== null));   // столбцы без данных не рисуем
+  const has = withData.length > 0;
+  const { zoom, setZoom } = useZoom(withData.length);
+  const bars = zoomable ? withData.slice(zoom.start, zoom.start + zoom.count) : withData;
   const width = useWidth(box, has);
   if (!has) return <p className="muted chart-empty">{empty}</p>;
 
@@ -34,11 +37,12 @@ export default function StackedBars({ bars: all, label, empty = "Нет данн
     const r = box.current?.getBoundingClientRect();
     if (r) setTip({ bar, seg, x: e.clientX - r.left, y: e.clientY - r.top });
   };
-  const legend = Array.from(new Map(bars.flatMap((b) => b.segs).map((s) => [s.key, s])).values());
+  const legend = Array.from(new Map(withData.flatMap((b) => b.segs).map((s) => [s.key, s])).values());
   const gid = (key: string) => `${uid}g${legend.findIndex((l) => l.key === key)}`;
 
   return (
     <div className="chart" ref={box} onMouseLeave={() => setTip(null)}>
+      <ul className="legend-list top">{legend.map((s) => <li key={s.key}><i className="sw" style={{ background: gradientCss(s.color) }} />{s.label}</li>)}</ul>
       <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="stacked" role="img" aria-label={label} preserveAspectRatio="xMidYMid meet">
         <defs>
           {legend.map((l, i) => (
@@ -70,7 +74,7 @@ export default function StackedBars({ bars: all, label, empty = "Нет данн
           );
         })}
       </svg>
-      <ul className="legend-list">{legend.map((s) => <li key={s.key}><i className="sw" style={{ background: gradientCss(s.color) }} />{s.label}</li>)}</ul>
+      {zoomable && <ZoomBar n={withData.length} zoom={zoom} onChange={setZoom} label={`Масштаб и прокрутка: ${label}`} />}
       {tip && (
         <div className="chart-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, (box.current?.clientWidth ?? 600) - 230), top: Math.max(0, tip.y - 12) }}>
           <b>{tip.bar.label}</b>{tip.bar.sublabel && <span className="muted"> · {tip.bar.sublabel}</span>}

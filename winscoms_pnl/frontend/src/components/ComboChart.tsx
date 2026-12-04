@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { useWidth } from "./useWidth";
+import ZoomBar, { useZoom } from "./ZoomBar";
 import type { DashCombo } from "../api/types";
 import { formatCell } from "../utils/calcFormat";
 import { compact, periodLabel } from "../utils/format";
@@ -19,7 +20,8 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
   const isLine = (f: F) => f.line ?? f.output_type === "percent";         // линия — сравниваемый показатель (задаёт администратор); проценты — всегда линией
   const bars = data.fields.filter((f) => !isLine(f));
   const pcts = data.fields.filter(isLine);
-  const periods = data.periods;
+  const { zoom, setZoom } = useZoom(data.periods.length);
+  const periods = data.periods.slice(zoom.start, zoom.start + zoom.count);
   const width = useWidth(box, periods.length);
   if (!periods.length || !data.fields.some((f) => Object.values(f.series).some((v) => v !== null))) return null;
 
@@ -53,6 +55,10 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
 
   return (
     <div className="chart" ref={box} onMouseLeave={() => setTip(null)}>
+      <ul className="legend-list top">
+        {bars.map((f) => <li key={f.code}><i className="sw" style={{ background: gradientCss(color(f)) }} />{f.name}</li>)}
+        {lines.map((l, i) => <li key={l.f.code}><i className="sw line" style={{ background: lineColor(l.f, i) }} />{`${l.f.name} (линия, правая шкала)`}</li>)}
+      </ul>
       <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="stacked combo" role="img" aria-label={label}>
         <defs>
           {bars.map((f, i) => (
@@ -83,10 +89,7 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
           </g>
         ))}
       </svg>
-      <ul className="legend-list">
-        {bars.map((f) => <li key={f.code}><i className="sw" style={{ background: gradientCss(color(f)) }} />{f.name}</li>)}
-        {lines.map((l, i) => <li key={l.f.code}><i className="sw line" style={{ background: lineColor(l.f, i) }} />{`${l.f.name} (линия, правая шкала)`}</li>)}
-      </ul>
+      <ZoomBar n={data.periods.length} zoom={zoom} onChange={setZoom} label={`Масштаб и прокрутка: ${label}`} />
       {tip && (
         <div className="chart-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, (box.current?.clientWidth ?? 600) - 240), top: Math.max(0, tip.y - 12) }}>
           <b>{periodLabel(periods[tip.i])}</b>

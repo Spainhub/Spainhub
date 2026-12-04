@@ -10,6 +10,7 @@ from app.api.deps import OrgContext, client_ip, org_context, require_platform_ad
 from app.calc import catalog as cat
 from app.db.session import get_session
 from app.services import calculations as svc
+from app.services import cogs as cogs_svc
 from app.services import dashboard as dash
 from app.services import report_filters as rfs
 from app.services.pnl_export import build_pnl_xlsx
@@ -138,6 +139,25 @@ class ValidateIn(BaseModel):
     filters: list[FilterIn] = Field(default_factory=list, max_length=10)
 
 
+class CogsIn(DisplayIn):
+    name: str = Field(default=cogs_svc.DEFAULT_NAME, min_length=1, max_length=200)
+    output_type: str = "currency"
+    is_active: bool = True
+    expressions: dict[str, str]                # маркетплейс → формула количества проданных × [_cost]
+
+
+@admin_router.get("/cogs")
+async def get_cogs(ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    """Единая метрика COGS: название, отображение и флаги — общие; формула — по маркетплейсу."""
+    return await cogs_svc.read(db)
+
+
+@admin_router.put("/cogs")
+async def put_cogs(body: CogsIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    return await cogs_svc.write(db, name=body.name, output_type=body.output_type, is_active=body.is_active, expressions=body.expressions,
+                                display=body.model_dump(include=set(DisplayIn.model_fields)), user_id=ctx.user.id, ip=client_ip(request))
+
+
 @admin_router.get("/reports")
 async def reports(_: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
     out = []
@@ -181,6 +201,7 @@ async def validate(report: str, body: ValidateIn, _: AuthContext = Depends(requi
 
 @admin_router.post("/{report}/definitions", response_model=DefOut, status_code=status.HTTP_201_CREATED)
 async def create(report: str, body: DefIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    cogs_svc.guard(body.code)
     return await svc.create(db, report=report, code=body.code, name=body.name, expression=body.expression, output_type=body.output_type,
                             is_active=body.is_active, user_id=ctx.user.id, ip=client_ip(request),
                             display=body.model_dump(include=set(DisplayIn.model_fields)), filters=[f.model_dump() for f in body.filters])
@@ -188,6 +209,7 @@ async def create(report: str, body: DefIn, request: Request, ctx: AuthContext = 
 
 @admin_router.put("/{report}/definitions/{code}", response_model=DefOut)
 async def update(report: str, code: str, body: DefUpdate, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    cogs_svc.guard(code)
     return await svc.update(db, report=report, code=code, name=body.name, expression=body.expression, output_type=body.output_type,
                             is_active=body.is_active, position=body.position, user_id=ctx.user.id, ip=client_ip(request),
                             display=body.display.model_dump() if body.display else None,
@@ -196,6 +218,7 @@ async def update(report: str, code: str, body: DefUpdate, request: Request, ctx:
 
 @admin_router.delete("/{report}/definitions/{code}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete(report: str, code: str, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    cogs_svc.guard(code)
     await svc.delete(db, report=report, code=code, user_id=ctx.user.id, ip=client_ip(request))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

@@ -1,10 +1,11 @@
 import { useId, useRef, useState } from "react";
 import type { DashPie } from "../api/types";
 import { formatCell } from "../utils/calcFormat";
+import { compact } from "../utils/format";
 import { PALETTE, gradientCss } from "./StackedBars";
 
 type S = DashPie["slices"][number];
-const R = 96, C = 110;
+const R = 96, C = 110, RI = 60;                          // внешний и внутренний радиус кольца
 
 /** Круговая диаграмма: сектор = итог поля за период по выбранным магазинам. Только положительные значения; нет значений — не рисуется. */
 export default function PieChart({ data, label, nameHeader = "Название", valueHeader = "Значение" }: { data: DashPie; label: string; nameHeader?: string; valueHeader?: string }) {
@@ -21,7 +22,10 @@ export default function PieChart({ data, label, nameHeader = "Название",
     const [x1, y1] = [C + R * Math.cos(angle), C + R * Math.sin(angle)];
     angle += a;
     const [x2, y2] = [C + R * Math.cos(angle), C + R * Math.sin(angle)];
-    return { s, i, d: slices.length === 1 ? "" : `M${C},${C} L${x1},${y1} A${R},${R} 0 ${a > Math.PI ? 1 : 0} 1 ${x2},${y2} Z` };
+    const [xi2, yi2] = [C + RI * Math.cos(angle), C + RI * Math.sin(angle)];
+    const [xi1, yi1] = [C + RI * Math.cos(angle - a), C + RI * Math.sin(angle - a)];
+    const big = a > Math.PI ? 1 : 0;
+    return { s, i, d: slices.length === 1 ? "" : `M${x1},${y1} A${R},${R} 0 ${big} 1 ${x2},${y2} L${xi2},${yi2} A${RI},${RI} 0 ${big} 0 ${xi1},${yi1} Z` };
   });
   const show = (e: { clientX: number; clientY: number }, s: S) => { const r = box.current?.getBoundingClientRect(); if (r) setTip({ s, x: e.clientX - r.left, y: e.clientY - r.top }); };
   const share = (s: S) => `${((Number(s.value) / total) * 100).toFixed(1).replace(".", ",")}%`;
@@ -34,9 +38,11 @@ export default function PieChart({ data, label, nameHeader = "Название",
           ))}
         </defs>
         {slices.length === 1
-          ? <circle cx={C} cy={C} r={R} fill={`url(#${uid}p0)`} className="seg" tabIndex={0} aria-label={`${slices[0].name}: 100%`} onMouseMove={(e) => show(e, slices[0])} />
-          : arcs.map(({ s, i, d }) => <path key={s.code} d={d} fill={`url(#${uid}p${i})`} stroke="#fff" strokeWidth="2" className="seg" tabIndex={0} aria-label={`${s.name}: ${formatCell(s.value, { ...s, negative_style: "plain" }).text}, ${share(s)}`}
+          ? <circle cx={C} cy={C} r={(R + RI) / 2} fill="none" stroke={`url(#${uid}p0)`} strokeWidth={R - RI} className="seg" tabIndex={0} aria-label={`${slices[0].name}: 100%`} onMouseMove={(e) => show(e, slices[0])} />
+          : arcs.map(({ s, i, d }) => <path key={s.code} d={d} fill={`url(#${uid}p${i})`} stroke="#fff" strokeWidth="2" strokeLinejoin="round" className="seg" tabIndex={0} aria-label={`${s.name}: ${formatCell(s.value, { ...s, negative_style: "plain" }).text}, ${share(s)}`}
             onMouseEnter={(e) => show(e, s)} onMouseMove={(e) => show(e, s)} onFocus={(e) => { const r = (e.target as SVGPathElement).getBoundingClientRect(); show({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }, s); }} onBlur={() => setTip(null)} />)}
+        <text x={C} y={C - 2} textAnchor="middle" className="donut-total">{compact(total)}</text>
+        <text x={C} y={C + 16} textAnchor="middle" className="donut-sub">всего</text>
       </svg>
       <ul className="pie-legend">
         <li className="pie-head" aria-hidden="true"><span /><span>{nameHeader}</span><span className="pie-val">{valueHeader}</span><span className="pie-share">Доля</span></li>

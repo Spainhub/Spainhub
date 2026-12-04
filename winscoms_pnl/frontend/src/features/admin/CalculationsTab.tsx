@@ -3,10 +3,11 @@ import { api, ApiError } from "../../api/client";
 import type { ReportFilterKind, ReportFilterAdmin, CalcDef, CalcDisplay, CalcFieldInfo, CalcFilter, CalcOutput, CalcValidation, CalcVersion, FilterOp, NegativeStyle, Organization, RowStyle } from "../../api/types";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Modal, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
+import CogsTab from "./CogsTab";
 import { formatCell } from "../../utils/calcFormat";
 import { addDays, formatDateTime, isoDate } from "../../utils/format";
 
-const REPORTS = [{ id: "wildberries", title: "Wildberries" }, { id: "ozon", title: "Ozon" }];
+const REPORTS = [{ id: "wildberries", title: "Wildberries" }, { id: "ozon", title: "Ozon" }, { id: "cogs", title: "COGS" }];   // COGS — единая метрика для всех маркетплейсов
 const OUTPUTS: { id: CalcOutput; title: string }[] = [
   { id: "number", title: "Число" }, { id: "integer", title: "Целое число" }, { id: "currency", title: "Деньги, ₽" }, { id: "percent", title: "Процент" },
 ];
@@ -53,8 +54,9 @@ const displayOf = (d: Draft): CalcDisplay => ({
 export default function CalculationsTab() {
   const [report, setReport] = useState("wildberries");
   const base = `/admin/calculations/${report}`;
-  const defs = useAsync(() => api.get<CalcDef[]>(`${base}/definitions`), [report]);
-  const fields = useAsync(() => api.get<CalcFieldInfo[]>(`${base}/fields`), [report]);
+  const own = report !== "cogs";                                   // у вкладки COGS свой редактор
+  const defs = useAsync(() => api.get<CalcDef[]>(`${base}/definitions`), [report], own);
+  const fields = useAsync(() => api.get<CalcFieldInfo[]>(`${base}/fields`), [report], own);
   const orgs = useAsync(() => api.get<Organization[]>("/admin/organizations"), []);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -74,6 +76,7 @@ export default function CalculationsTab() {
       <div className="mp-tabs" role="tablist" aria-label="Отчёт">
         {REPORTS.map((r) => <button key={r.id} role="tab" aria-selected={report === r.id} className={report === r.id ? "active" : ""} onClick={() => setReport(r.id)}>{r.title}</button>)}
       </div>
+      {report === "cogs" ? <CogsTab /> : <>
       <p className="muted small calc-intro">Все цифры в P&L и на дашборде считаются только по этим формулам — встроенных расчётов нет. Строки таблицы идут в том порядке, как в списке; параметры отображения
         (стиль, отступ, знаки, единицы) задаются в карточке поля. Загрузка данных от этих настроек не зависит.</p>
       {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
@@ -87,7 +90,7 @@ export default function CalculationsTab() {
             {defs.data?.map((d, i) => (
               <li key={d.id} className={`${draft?.code === d.code && !draft.isNew ? "active" : ""} ${d.row_style === "header" ? "is-header" : ""}`} style={{ paddingLeft: d.level * 12 }}>
                 <div className="calc-row-head">
-                  <button className="link-btn" onClick={() => { setMsg(null); setDraft(fromDef(d)); }}><b>{d.name}</b></button>
+                  <button className="link-btn" onClick={() => { setMsg(null); if (d.code === "cogs") { setReport("cogs"); return; } setDraft(fromDef(d)); }}><b>{d.name}</b></button>
                   <span className="calc-move">
                     <button type="button" className="icon-btn" aria-label={`Выше: ${d.name}`} disabled={i === 0} onClick={() => move(d.code, -1)}>↑</button>
                     <button type="button" className="icon-btn" aria-label={`Ниже: ${d.name}`} disabled={i === defs.data!.length - 1} onClick={() => move(d.code, 1)}>↓</button>
@@ -96,7 +99,7 @@ export default function CalculationsTab() {
                 </div>
                 <div className="calc-tags">
                   <span className="muted small">{d.row_style === "header" ? "заголовок раздела" : `{${d.code}}`} · v{d.version}</span>
-                  {!d.is_active && <Badge>выключено</Badge>}{d.on_dashboard && <Badge tone="accent">виджет</Badge>}{d.in_chart && <Badge tone="neutral">по магазинам</Badge>}{d.in_combo && <Badge tone="neutral">сравнение</Badge>}{d.in_pie && <Badge tone="neutral">круговая</Badge>}{(d.filters?.length ?? 0) > 0 && <Badge tone="warn">фильтры: {d.filters.length}</Badge>}
+                  {d.code === "cogs" && <Badge tone="accent">общее · вкладка COGS</Badge>}{!d.is_active && <Badge>выключено</Badge>}{d.on_dashboard && <Badge tone="accent">виджет</Badge>}{d.in_chart && <Badge tone="neutral">по магазинам</Badge>}{d.in_combo && <Badge tone="neutral">сравнение</Badge>}{d.in_pie && <Badge tone="neutral">круговая</Badge>}{(d.filters?.length ?? 0) > 0 && <Badge tone="warn">фильтры: {d.filters.length}</Badge>}
                 </div>
                 {d.expression && <div className="muted small calc-expr">{d.expression}</div>}
               </li>
@@ -109,6 +112,7 @@ export default function CalculationsTab() {
           fieldsError={fields.error} defs={defs.data ?? []} orgs={orgs.data ?? []}
           onClose={() => setDraft(null)} onSaved={(t) => { setMsg({ kind: "ok", text: t }); setDraft(null); defs.reload(); }} />}
       </div>
+      </>}
     </>
   );
 }

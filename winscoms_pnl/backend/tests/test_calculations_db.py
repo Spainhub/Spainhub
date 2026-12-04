@@ -464,23 +464,23 @@ async def test_cogs_by_seller_article_in_formulas_and_costs_api(world, maker):
         for i, (code, qty) in zip(ids, [("ART-1", 2), ("ART-1", 3), ("ART-2", 1)]):
             await db.execute(text("UPDATE financial_transactions SET vendor_code = :c, quantity = :q WHERE id = :i"), {"c": code, "q": qty, "i": i})
         await db.commit()
-    await define2(world, "cogs", "SUM([_cost] * [quantity])", name="Себестоимость", output_type="currency")
+    await define2(world, "cogs_t", "SUM([_cost] * [quantity])", name="Себестоимость", output_type="currency")
     url = f"/api/v1/orgs/{org}/costs"
     items = (await c.get(f"{url}/items")).json()
     assert {(i["vendor_code"], i["sold_qty"], i["covered"]) for i in items} == {("ART-1", 5, False), ("ART-2", 1, False)}    # не покрытые — первыми
     f, _ = await values(world, world["a"], **{})
-    assert f["cogs"]["values"]["total"] in (None, "0.00")                                                                  # цен нет — вклад нулевой
+    assert f["cogs_t"]["values"]["total"] in (None, "0.00")                                                                  # цен нет — вклад нулевой
     r = await c.put(f"{url}/items", headers=h, json={"marketplace": "wildberries", "vendor_code": "ART-1", "cost_per_unit": "10.50"})
     assert r.status_code == 200
     assert (await c.put(f"{url}/items", headers=h, json={"marketplace": "wildberries", "vendor_code": "ART-1", "cost_per_unit": "11"})).json()["id"] == r.json()["id"]   # та же запись обновляется
     f, _ = await values(world, world["a"])
-    assert f["cogs"]["values"]["total"] == "55.00"                                                                       # 5 шт. × 11
+    assert f["cogs_t"]["values"]["total"] == "55.00"                                                                       # 5 шт. × 11
     await c.put(f"{url}/items", headers=h, json={"marketplace": "wildberries", "vendor_code": "ART-2", "cost_per_unit": "4", "valid_from": "2026-08-01"})
     f, _ = await values(world, world["a"])
-    assert f["cogs"]["values"]["total"] == "55.00"                                                                       # цена ART-2 действует с августа — на июль не влияет
+    assert f["cogs_t"]["values"]["total"] == "55.00"                                                                       # цена ART-2 действует с августа — на июль не влияет
     await c.put(f"{url}/items", headers=h, json={"marketplace": "wildberries", "vendor_code": "ART-2", "cost_per_unit": "4"})
     f, _ = await values(world, world["a"])
-    assert f["cogs"]["values"]["total"] == "59.00"
+    assert f["cogs_t"]["values"]["total"] == "59.00"
     items = (await c.get(f"{url}/items", params={"only_missing": "true"})).json()
     assert items == []
     assert (await c.put(f"{url}/items", headers=h, json={"marketplace": "wildberries", "vendor_code": "X", "cost_per_unit": "-1"})).status_code == 422
@@ -503,11 +503,38 @@ async def test_cogs_system_expression_counts_only_sold_items(world, maker):
         for i, code in zip(ids, ["A", "A", "B", "C"]):
             await db.execute(text("UPDATE financial_transactions SET vendor_code = :c WHERE id = :i"), {"c": code, "i": i})
         await db.commit()
-    assert (await define2(world, "cogs", wb_expr, name="Себестоимость (COGS)", output_type="currency")).status_code == 201
+    assert (await define2(world, "cogs_t", wb_expr, name="Себестоимость (COGS)", output_type="currency")).status_code == 201
     for code, cost in (("A", "10"), ("B", "99"), ("C", "5")):                                                        # B — только логистика (без продаж), C — продан
         await c.put(f"/api/v1/orgs/{org}/costs/items", headers=h, json={"marketplace": "wildberries", "vendor_code": code, "cost_per_unit": cost})
     f, _ = await values(world, world["a"])
-    assert f["cogs"]["values"]["total"] == "40.00"         # A: 2 шт. × 10 (возврат не считается) + C: 4 шт. × 5; логистика B не даёт ничего
-    assert (await define2(world, "net_after", "{cogs} * 2", name="Двойная")).status_code == 201
+    assert f["cogs_t"]["values"]["total"] == "40.00"         # A: 2 шт. × 10 (возврат не считается) + C: 4 шт. × 5; логистика B не даёт ничего
+    assert (await define2(world, "net_after", "{cogs_t} * 2", name="Двойная")).status_code == 201
     f, _ = await values(world, world["a"])
     assert f["net_after"]["values"]["total"] == "80.00"
+
+
+async def test_cogs_is_one_metric_for_all_marketplaces(world, maker):
+    org = world["a"]["id"]
+    c, h = world["ua"]
+    ac, ah, _ = world["admin"]
+    A_ = "/api/v1/admin/calculations"
+    cur = (await ac.get(f"{A_}/cogs")).json()                                    # поля нет — отдаются значения по умолчанию
+    assert cur["name"] == "Себестоимость (COGS)" and set(cur["expressions"]) == {"wildberries", "ozon"}
+    body = {**{k: v for k, v in cur["display"].items()}, "name": "COGS", "expressions": cur["expressions"], "on_dashboard": True, "in_chart": True}
+    r = await ac.put(f"{A_}/cogs", headers=ah, json=body)
+    assert r.status_code == 200, r.text
+    for rep in ("wildberries", "ozon"):                                           # одно поле — в обоих отчётах, одинаковые название и флаги
+        d = [x for x in (await ac.get(f"{A_}/{rep}/definitions")).json() if x["code"] == "cogs"]
+        assert len(d) == 1 and d[0]["name"] == "COGS" and d[0]["on_dashboard"] and d[0]["in_chart"]
+    r2 = await ac.put(f"{A_}/cogs", headers=ah, json={**body, "name": "Себестоимость", "unit": "руб."})
+    assert r2.status_code == 200 and r2.json()["versions"] == {"wildberries": 2, "ozon": 2}
+    # обычные эндпоинты поле не меняют — настройки не разойдутся
+    assert (await ac.put(f"{A_}/wildberries/definitions/cogs", headers=ah, json={"name": "x", "expression": "[quantity]"})).status_code == 409
+    assert (await ac.delete(f"{A_}/ozon/definitions/cogs", headers=ah)).status_code == 409
+    assert (await ac.post(f"{A_}/ozon/definitions", headers=ah, json={"code": "cogs", "name": "x", "expression": "[delivery_commission.quantity]"})).status_code == 409
+    # плохая формула — ничего не меняется; нужны обе формулы
+    bad = await ac.put(f"{A_}/cogs", headers=ah, json={**body, "expressions": {"wildberries": "[нет_поля] *", "ozon": cur["expressions"]["ozon"]}})
+    assert bad.status_code == 422
+    assert (await ac.put(f"{A_}/cogs", headers=ah, json={**body, "expressions": {"wildberries": "x"}})).status_code == 422
+    assert (await c.get(f"{A_}/cogs")).status_code == 403                         # только суперадмин
+    assert (await c.put(f"{A_}/cogs", headers=h, json=body)).status_code == 403

@@ -17,7 +17,7 @@ describe("дашборд: ключевые показатели и диагра�
     renderApp("/");
     const revenue = await screen.findByTestId("kpi-revenue");
     expect(revenue).toHaveTextContent("123 600,00 ₽");
-    expect(revenue).toHaveTextContent("▲");                                                      // рост к прошлому периоду
+    expect(revenue.querySelector(".kpi-delta.up svg")).not.toBeNull();                                                      // рост к прошлому периоду
     expect(screen.getByTestId("kpi-margin")).toHaveTextContent("Wildberries: 25,00 %");         // проценты не суммируются — показаны по маркетплейсам
     expect(screen.queryByText(/Все ваши магазины в одном окне/)).toBeNull();
     expect(screen.queryByRole("heading", { name: "Дашборд" })).toBeNull();
@@ -275,6 +275,27 @@ describe("дашборд: магазин, комбинированная и кр
     const cmb = await screen.findByRole("img", { name: "Сравнение показателей по периодам" });
     expect(cmb.querySelectorAll("rect[fill^='url(#']")).toHaveLength(2);                        // столбцы — только выручка
     expect(cmb.querySelector("path[stroke='#e03131']")).not.toBeNull();                         // линия «Заказы» — цветом поля
+  });
+
+  it("ползунок под «Динамикой»: масштаб с клавиатуры и «Весь график»; легенда — над графиком по центру", async () => {
+    const periods = ["2026-03", "2026-04", "2026-05", "2026-06", "2026-07", "2026-08"];
+    const series = Object.fromEntries(periods.map((p, i) => [p, String((i + 1) * 1000)]));
+    const k = dashboard().kpis[0];
+    mockFetch(base({ [DASH]: dashboard({ periods, kpis: [{ ...k, series, series_by_marketplace: { wildberries: series } }] }) }));
+    renderApp("/");
+    const dyn = await screen.findByRole("img", { name: /Динамика/ });
+    expect(dyn.querySelectorAll("g[data-bar]")).toHaveLength(6);
+    const slider = screen.getByRole("slider", { name: /Масштаб и прокрутка: Динамика/ });
+    expect(screen.getAllByRole("button", { name: "Весь график" })[0]).toBeDisabled();
+    slider.focus();
+    await userEvent.keyboard("+++");                                                            // приблизили: видно 3 из 6
+    expect(dyn.querySelectorAll("g[data-bar]")).toHaveLength(3);
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");                                       // прокрутка к концу
+    expect(slider).toHaveAttribute("aria-valuenow", "3");
+    expect(dyn.querySelector("g[data-bar]")).toHaveAttribute("data-bar", "2026-06");
+    await userEvent.click(screen.getAllByRole("button", { name: "Весь график" })[0]);
+    expect(dyn.querySelectorAll("g[data-bar]")).toHaveLength(6);
+    expect(dyn.closest(".chart")!.firstElementChild).toHaveClass("legend-list", "top");
   });
 
   it("недельные и квартальные периоды подписаны понятно", async () => {
