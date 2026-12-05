@@ -46,7 +46,7 @@ export default function PieChart({ data, label, nameHeader = "Название",
       </svg>
       <ul className="pie-legend">
         <li className="pie-head" aria-hidden="true"><span /><span>{nameHeader}</span><span className="pie-val">{valueHeader}</span><span className="pie-share">Доля</span></li>
-        {slices.map((s, i) => <li key={s.code}><i className="sw" style={{ background: gradientCss(color(s, i)) }} /><span className="pie-name">{s.name}{s.sub && <span className="pie-sub"> {s.sub}</span>}</span><span className="pie-val">{formatCell(s.value, { ...s, negative_style: "plain" }).text}</span><span className="muted small pie-share">{share(s)}</span></li>)}
+        {slices.map((s, i) => <li key={s.code}><i className="sw" style={{ background: gradientCss(color(s, i)) }} /><span className="pie-name">{s.name}{s.sub && <span className="pie-sub" style={s.subColor ? { color: s.subColor, opacity: 0.85 } : undefined}> {s.sub}</span>}</span><span className="pie-val">{formatCell(s.value, { ...s, negative_style: "plain" }).text}</span><span className="muted small pie-share">{share(s)}</span></li>)}
       </ul>
       {tip && (
         <div className="chart-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, (box.current?.clientWidth ?? 400) - 230), top: Math.max(0, tip.y - 12) }}>

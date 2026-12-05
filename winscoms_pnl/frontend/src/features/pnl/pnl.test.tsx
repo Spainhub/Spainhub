@@ -20,11 +20,14 @@ const DATA = calcValues(["2026-06", "2026-07"], [
 
 beforeEach(() => localStorage.clear());
 
+/** P&L открывается сводкой «Все»; тесты отдельного маркетплейса переключаются на его вкладку. */
+const wb = async () => { await userEvent.click(await screen.findByRole("tab", { name: /Wildberries/ })); return screen.findByRole("region", { name: "Отчёт Wildberries" }); };
+
 describe("P&L: таблица только из формул", () => {
   it("период в шапке колонками, показатели строками; формат, стили и подсказки заданы настройками поля", async () => {
     mockFetch(base({ [CALC]: DATA }));
     renderApp("/pnl");
-    const region = await screen.findByRole("region", { name: "Отчёт Wildberries" });
+    const region = await wb();
     const heads = within(region).getAllByRole("columnheader").map((h) => h.textContent);
     expect(heads).toEqual(["Показатель", "июн 2026", "июл 2026", "Итого"]);                      // период сверху, строки — показатели
     const r = (code: string) => region.querySelector(`tr[data-line="${code}"]`) as HTMLElement;
@@ -48,7 +51,7 @@ describe("P&L: таблица только из формул", () => {
   it("встроенных расчётов и пояснительных текстов нет; данные берутся только из расчётов", async () => {
     const { calls } = mockFetch(base({ [CALC]: DATA }));
     renderApp("/pnl");
-    await screen.findByRole("region", { name: "Отчёт Wildberries" });
+    await wb();
     expect(screen.queryByText(/Отчёт о прибылях и убытках/)).toBeNull();
     expect(screen.queryByText(/Нажмите на название строки/)).toBeNull();
     expect(screen.queryByRole("heading", { name: /P&L/ })).toBeNull();
@@ -79,6 +82,9 @@ describe("P&L: таблица только из формул", () => {
     const bar = await screen.findByRole("group", { name: "Фильтры отчётов" });
     const last = () => calls.filter((c) => c.url.pathname.endsWith("/reports/calculations")).at(-1)!.url.searchParams;
     await userEvent.click(within(bar).getByRole("button", { name: "Магазин" }));
+    expect(within(bar).getByLabelText("Ozon магазин")).toBeInTheDocument();                       // «Все» — магазины всех маркетплейсов
+    await userEvent.click(screen.getByRole("tab", { name: /Wildberries/ }));
+    await userEvent.click(within(bar).getByRole("button", { name: "Магазин" }));
     expect(within(bar).queryByLabelText("Ozon магазин")).toBeNull();                              // Ozon-магазинов в списке WB нет
     await userEvent.click(within(bar).getByLabelText("WB магазин"));
     await userEvent.click(within(bar).getByLabelText("WB второй"));
@@ -92,7 +98,7 @@ describe("P&L: таблица только из формул", () => {
   it("состояния: нет магазинов маркетплейса, нет расчётов (админу — ссылка), ошибка API", async () => {
     mockFetch(base({ [CALC]: DATA }, [accounts[0]]));
     const { unmount } = renderApp("/pnl");
-    await screen.findByRole("region", { name: "Отчёт Wildberries" });
+    await wb();
     await userEvent.click(screen.getByRole("tab", { name: /Ozon/ }));
     expect(await screen.findByText(/Магазины Ozon не подключены/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "+ Добавить магазин" })).toBeInTheDocument();
@@ -100,6 +106,8 @@ describe("P&L: таблица только из формул", () => {
 
     mockFetch(base({ "GET /api/v1/auth/me": me("admin", true), [CALC]: calcValues([], []) }, [accounts[0]]));
     const r2 = renderApp("/pnl");
+    expect(await screen.findByText("Общие формулы не заданы")).toBeInTheDocument();                  // «Все» — сводка строится по общим формулам
+    await userEvent.click(screen.getByRole("tab", { name: /Wildberries/ }));
     expect(await screen.findByText("Для этого отчёта не заданы расчёты")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Настроить расчёты" })).toBeInTheDocument();
     r2.unmount();
@@ -110,11 +118,30 @@ describe("P&L: таблица только из формул", () => {
   });
 });
 
+describe("P&L: сводка «Все»", () => {
+  it("по умолчанию — все маркетплейсы: запрос marketplace=all, выбранные магазины разных маркетплейсов уходят вместе; вкладка маркетплейса — его отчёт", async () => {
+    const three = [...accounts, { ...accounts[0], id: "a3", name: "WB второй" }];
+    const { calls } = mockFetch(base({ [CALC]: DATA }, three));
+    renderApp("/pnl");
+    expect(await screen.findByRole("region", { name: "Отчёт по всем маркетплейсам" })).toBeInTheDocument();
+    const last = () => calls.filter((c) => c.url.pathname.endsWith("/reports/calculations")).at(-1)!.url.searchParams;
+    expect(last().get("marketplace")).toBe("all");
+    const bar = screen.getByRole("group", { name: "Фильтры отчётов" });
+    await userEvent.click(within(bar).getByRole("button", { name: "Магазин" }));
+    await userEvent.click(within(bar).getByLabelText("WB магазин"));
+    await userEvent.click(within(bar).getByLabelText("Ozon магазин"));
+    await waitFor(() => expect(last().get("account_ids")!.split(",").sort()).toEqual(["a1", "a2"]));
+    await userEvent.click(screen.getByRole("tab", { name: /Ozon/ }));
+    await waitFor(() => expect(last().get("marketplace")).toBe("ozon"));
+    expect(last().get("account_ids")).toBeNull();                                                  // при смене вкладки выбор магазинов сбрасывается
+  });
+});
+
 describe("P&L: сворачивание групп и экспорт", () => {
   it("группа сворачивается и разворачивается; «Свернуть все группы» / «Развернуть все»", async () => {
     mockFetch(base({ [CALC]: DATA }));
     renderApp("/pnl");
-    const region = await screen.findByRole("region", { name: "Отчёт Wildberries" });
+    const region = await wb();
     const line = (code: string) => region.querySelector(`tr[data-line="${code}"]`);
     expect(line("sales")).not.toBeNull();
     expect(line("qty")?.querySelector("button.fold")).toBeNull();                              // у строки без вложенных переключателя нет
@@ -136,7 +163,7 @@ describe("P&L: сворачивание групп и экспорт", () => {
     ]);
     mockFetch(base({ [CALC]: nested }));
     renderApp("/pnl");
-    const region = await screen.findByRole("region", { name: "Отчёт Wildberries" });
+    const region = await wb();
     const lines = () => Array.from(region.querySelectorAll("tbody tr")).map((r) => r.getAttribute("data-line"));
     await userEvent.click(screen.getByRole("button", { name: "Свернуть: Подгруппа" }));
     expect(lines()).toEqual(["a", "b", "d"]);
@@ -150,7 +177,7 @@ describe("P&L: сворачивание групп и экспорт", () => {
     const { calls } = mockFetch(base({ [CALC]: DATA, [`${CALC}/export`]: new Response("xlsx", { status: 200, headers: { "content-type": "application/octet-stream" } }) }));
     URL.createObjectURL = () => "blob:x"; URL.revokeObjectURL = () => undefined;
     renderApp("/pnl");
-    await screen.findByRole("region", { name: "Отчёт Wildberries" });
+    await wb();
     await userEvent.click(screen.getByRole("button", { name: "Экспорт в Excel" }));
     await waitFor(() => expect(calls.some((c) => c.url.pathname.endsWith("/reports/calculations/export"))).toBe(true));
     const u = calls.find((c) => c.url.pathname.endsWith("/export"))!.url.searchParams;

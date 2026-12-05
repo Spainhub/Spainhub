@@ -230,6 +230,12 @@ async def define2(w, code, expression, report="wildberries", **extra):
     return await c.post(f"{A}/{report}/definitions", headers=h, json={"code": code, "name": extra.pop("name", code), "expression": expression, **extra})
 
 
+async def general(w, code, expressions, **extra):
+    """Общее поле (вкладка «Общие формулы»): одно название и отображение, формула у каждого маркетплейса своя."""
+    c, h, _ = w["admin"]
+    return await c.post(f"{A}/general", headers=h, json={"code": code, "name": extra.pop("name", code), "expressions": expressions, **extra})
+
+
 async def test_extended_functions_are_evaluated(world, maker):
     await seed(maker, world["a"]["id"], "wildberries", [P(100, 2, pay="-30"), P(50, 1, pay="40"), P(40, 1, doc="Возврат", pay="10")])
     for code, expr in {
@@ -292,10 +298,10 @@ async def test_dashboard_is_built_only_from_formulas(world, maker):
     await seed(maker, org, "ozon", [{"_day": "2026-07-05", "rowNumber": 1, "delivery_commission": {"amount": 1000}, "return_commission": {"amount": 100}}])
     d = (await c.get(url, params=q)).json()
     assert d["has_formulas"] is False and d["kpis"] == [] and d["stores"] == [] and d["has_data"] is False     # формул нет — встроенных цифр нет
-    await define2(world, "revenue", "[retailPriceWithDisc] * [quantity]", name="Выручка", on_dashboard=True, in_chart=True, color="#336699", unit="₽")
-    await define2(world, "revenue", "[delivery_commission.amount] - [return_commission.amount]", report="ozon", name="Выручка", on_dashboard=True, in_chart=True)
-    await define2(world, "comm", "SUM([forPay]) * 0.1", name="Комиссия", in_chart=True)
-    await define2(world, "margin", "SUM([forPay]) / ([retailPriceWithDisc] * [quantity]) * 100", name="Маржа", output_type="percent", on_dashboard=True)
+    assert (await general(world, "revenue", {"wildberries": "[retailPriceWithDisc] * [quantity]", "ozon": "[delivery_commission.amount] - [return_commission.amount]"},
+                          name="Выручка", on_dashboard=True, in_chart=True, color="#336699", unit="₽")).status_code == 201
+    await define2(world, "comm", "SUM([forPay]) * 0.1", name="Комиссия", in_chart=True)                      # собственное поле Wildberries (не общее)
+    assert (await general(world, "margin", {"wildberries": "SUM([forPay]) / ([retailPriceWithDisc] * [quantity]) * 100"}, name="Маржа", output_type="percent", on_dashboard=True)).status_code == 201
     d = (await c.get(url, params=q)).json()
     assert d["has_formulas"] and d["has_data"]
     k = {x["code"]: x for x in d["kpis"]}
@@ -304,12 +310,15 @@ async def test_dashboard_is_built_only_from_formulas(world, maker):
     assert k["revenue"]["series"]["2026-07"] == "1160.00" and k["revenue"]["color"] == "#336699" and k["revenue"]["unit"] == "₽"
     assert k["margin"]["output_type"] == "percent" and k["margin"]["total"] is None       # проценты не суммируются между маркетплейсами
     assert "comm" not in k                                                                 # не помечено «на дашборде»
-    assert [f["code"] for f in d["chart_fields"]] == ["revenue", "comm"]                  # сегменты столбцов — поля «в диаграмме»
+    assert [f["code"] for f in d["chart_fields"]] == ["revenue"]                            # в сводке по всем маркетплейсам — только общие поля
+    wb_only = (await c.get(url, params={**q, "marketplace": "wildberries"})).json()
+    assert [f["code"] for f in wb_only["chart_fields"]] == ["revenue", "comm"]              # выбран один маркетплейс — добавляются и его собственные поля
     by = {(s["marketplace"], s["name"]): s["values"] for s in d["stores"]}
     assert len(d["stores"]) == 3                                                           # каждый магазин — отдельный столбец
     assert sorted(v["revenue"] for s, v in by.items() if s[0] == "wildberries") == ["10.00", "250.00"]
     assert [v["revenue"] for s, v in by.items() if s[0] == "ozon"] == ["900.00"]
-    assert all("comm" in v for s, v in by.items() if s[0] == "wildberries")                # сегмент задан у WB; у Ozon такого поля нет
+    assert all("comm" not in v for v in by.values())                                       # собственное поле WB в общую сводку не попадает
+    assert all("comm" in s["values"] for s in wb_only["stores"])
 
 
 # ------------------------------- v3: фильтры, недели/кварталы, диаграммы, магазин -------------------------------
@@ -513,28 +522,48 @@ async def test_cogs_system_expression_counts_only_sold_items(world, maker):
     assert f["net_after"]["values"]["total"] == "80.00"
 
 
-async def test_cogs_is_one_metric_for_all_marketplaces(world, maker):
+async def test_general_fields_crud_lock_and_combined_report(world, maker):
     org = world["a"]["id"]
     c, h = world["ua"]
     ac, ah, _ = world["admin"]
     A_ = "/api/v1/admin/calculations"
-    cur = (await ac.get(f"{A_}/cogs")).json()                                    # поля нет — отдаются значения по умолчанию
-    assert cur["name"] == "Себестоимость (COGS)" and set(cur["expressions"]) == {"wildberries", "ozon"}
-    body = {**{k: v for k, v in cur["display"].items()}, "name": "COGS", "expressions": cur["expressions"], "on_dashboard": True, "in_chart": True}
-    r = await ac.put(f"{A_}/cogs", headers=ah, json=body)
-    assert r.status_code == 200, r.text
-    for rep in ("wildberries", "ozon"):                                           # одно поле — в обоих отчётах, одинаковые название и флаги
-        d = [x for x in (await ac.get(f"{A_}/{rep}/definitions")).json() if x["code"] == "cogs"]
-        assert len(d) == 1 and d[0]["name"] == "COGS" and d[0]["on_dashboard"] and d[0]["in_chart"]
-    r2 = await ac.put(f"{A_}/cogs", headers=ah, json={**body, "name": "Себестоимость", "unit": "руб."})
-    assert r2.status_code == 200 and r2.json()["versions"] == {"wildberries": 2, "ozon": 2}
-    # обычные эндпоинты поле не меняют — настройки не разойдутся
-    assert (await ac.put(f"{A_}/wildberries/definitions/cogs", headers=ah, json={"name": "x", "expression": "[quantity]"})).status_code == 409
-    assert (await ac.delete(f"{A_}/ozon/definitions/cogs", headers=ah)).status_code == 409
-    assert (await ac.post(f"{A_}/ozon/definitions", headers=ah, json={"code": "cogs", "name": "x", "expression": "[delivery_commission.quantity]"})).status_code == 409
-    # плохая формула — ничего не меняется; нужны обе формулы
-    bad = await ac.put(f"{A_}/cogs", headers=ah, json={**body, "expressions": {"wildberries": "[нет_поля] *", "ozon": cur["expressions"]["ozon"]}})
-    assert bad.status_code == 422
-    assert (await ac.put(f"{A_}/cogs", headers=ah, json={**body, "expressions": {"wildberries": "x"}})).status_code == 422
-    assert (await c.get(f"{A_}/cogs")).status_code == 403                         # только суперадмин
-    assert (await c.put(f"{A_}/cogs", headers=h, json=body)).status_code == 403
+    await seed(maker, org, "wildberries", [P(100, 2, pay="150")])
+    await seed(maker, org, "ozon", [{"_day": "2026-07-05", "rowNumber": 1, "delivery_commission": {"amount": 1000}, "return_commission": {"amount": 100}}])
+    await define2(world, "wb_rev", "[retailPriceWithDisc] * [quantity]", name="Выручка WB")                  # собственные поля маркетплейсов
+    await define2(world, "oz_rev", "[delivery_commission.amount] - [return_commission.amount]", report="ozon", name="Выручка Ozon")
+    r = await general(world, "revenue", {"wildberries": "{wb_rev}", "ozon": "{oz_rev}"}, name="Выручка", unit="₽", on_dashboard=True)   # связь с расчётами маркетплейса
+    assert r.status_code == 201, r.text
+    assert r.json()["expressions"] == {"wildberries": "{wb_rev}", "ozon": "{oz_rev}"} and r.json()["versions"] == {"wildberries": 1, "ozon": 1}
+    assert (await general(world, "revenue", {"ozon": "x"})).status_code == 409                               # код занят
+    assert (await general(world, "bad", {"wildberries": "[нет_поля] *"})).status_code == 422
+    assert (await general(world, "empty", {})).status_code == 422                                           # нужна хотя бы одна формула
+    assert [x["code"] for x in (await ac.get(f"{A_}/general")).json()] == ["revenue"]                       # неудачные ничего не оставили
+    assert (await general(world, "wb_rev", {"wildberries": "1"})).status_code == 409                       # код занят обычным полем
+    # в вкладках маркетплейсов общее поле видно, но не меняется
+    assert (await ac.put(f"{A_}/wildberries/definitions/revenue", headers=ah, json={"name": "x", "expression": "[quantity]"})).status_code == 409
+    assert (await ac.delete(f"{A_}/ozon/definitions/revenue", headers=ah)).status_code == 409
+    d = {x["code"]: x for x in (await ac.get(f"{A_}/ozon/definitions")).json()}
+    assert d["revenue"]["is_general"] is True and d["oz_rev"]["is_general"] is False
+    # сводка: общие поля, сумма по маркетплейсам; собственные поля маркетплейсов в неё не входят
+    q = {"date_from": "2026-07-01", "date_to": "2026-07-31", "granularity": "total"}
+    base = f"/api/v1/orgs/{org}/reports/calculations"
+    tot = (await c.get(base, params={**q, "marketplace": "all"})).json()
+    assert [f["code"] for f in tot["fields"]] == ["revenue"] and tot["fields"][0]["values"]["total"] == "1100.00"      # WB 200 + Ozon 900
+    wb = (await c.get(base, params={**q, "marketplace": "wildberries"})).json()
+    assert {f["code"]: f["values"]["total"] for f in wb["fields"]} == {"wb_rev": "200.00", "revenue": "200.00"}      # в отчёте маркетплейса — всё
+    # обновление: убрали формулу Ozon — Ozon в итог не входит; название общее
+    r2 = await ac.put(f"{A_}/general/revenue", headers=ah, json={"name": "Выручка всего", "expressions": {"wildberries": "{wb_rev}"}, "unit": "руб."})
+    assert r2.status_code == 200 and r2.json()["expressions"] == {"wildberries": "{wb_rev}"} and r2.json()["name"] == "Выручка всего"
+    assert "revenue" not in {x["code"] for x in (await ac.get(f"{A_}/ozon/definitions")).json()}
+    tot = (await c.get(base, params={**q, "marketplace": "all"})).json()
+    assert tot["fields"][0]["values"]["total"] == "200.00" and tot["fields"][0]["name"] == "Выручка всего"
+    assert (await c.get(f"{base}/export", params={**q, "marketplace": "all"})).status_code == 200
+    assert (await c.get(base, params={**q, "marketplace": "nope"})).status_code == 404
+    # порядок и удаление; права
+    await general(world, "second", {"wildberries": "{wb_rev}", "ozon": "{oz_rev}"})
+    assert (await ac.put(f"{A_}/general-order", headers=ah, json={"codes": ["second", "revenue"]})).status_code == 204
+    assert [x["code"] for x in (await ac.get(f"{A_}/general")).json()] == ["second", "revenue"]
+    assert (await ac.put(f"{A_}/general-order", headers=ah, json={"codes": ["second"]})).status_code == 422
+    assert (await ac.delete(f"{A_}/general/second", headers=ah)).status_code == 204
+    assert [x["code"] for x in (await ac.get(f"{A_}/general")).json()] == ["revenue"]
+    assert (await c.get(f"{A_}/general")).status_code == 403 and (await c.post(f"{A_}/general", headers=h, json={"code": "z", "name": "z", "expressions": {"ozon": "1"}})).status_code == 403

@@ -6,7 +6,7 @@ import { display, me, mockFetch, ORG } from "../../test/fixtures";
 import { renderApp } from "../../test/render";
 
 const A = "/api/v1/admin/calculations";
-const def = (over: Partial<CalcDef> = {}): CalcDef => ({ id: "d1", report: "wildberries", code: "sales", name: "Продажи", expression: "[quantity]", position: 10, is_active: true, version: 1, updated_at: "2026-07-01T00:00:00Z", filters: [], ...display(), ...over });
+const def = (over: Partial<CalcDef> = {}): CalcDef => ({ id: "d1", report: "wildberries", code: "sales", name: "Продажи", expression: "[quantity]", position: 10, is_active: true, is_general: false, version: 1, updated_at: "2026-07-01T00:00:00Z", filters: [], ...display(), ...over });
 const FIELDS: CalcFieldInfo[] = [
   { key: "retailPriceWithDisc", label: "retailPriceWithDisc", type: "number", in_data: true, sample: "100" },
   { key: "quantity", label: "quantity", type: "number", in_data: true, sample: "2" },
@@ -225,34 +225,49 @@ describe("вкладка «Расчёты»", () => {
   });
 });
 
-describe("вкладка «COGS» — единая метрика", () => {
-  const COGS = { name: "Себестоимость (COGS)", output_type: "currency", is_active: true, display: { ...display(), unit: "₽" }, expressions: { wildberries: 'SUMIFS([_cost] * [quantity], [docTypeName], "Продажа")', ozon: "SUM([_cost] * [delivery_commission.quantity])" }, versions: { wildberries: 1, ozon: 1 } };
+describe("вкладка «Общие формулы»", () => {
+  const REV = { code: "revenue", name: "Выручка", output_type: "currency", is_active: true, position: 10, display: { ...display(), unit: "₽" }, expressions: { wildberries: "{wb_rev}", ozon: "{oz_rev}" }, versions: { wildberries: 1, ozon: 1 } };
+  const G = `${A}/general`;
 
-  it("рядом с Wildberries и Ozon; одно название/отображение и по формуле на маркетплейс сохраняются одним запросом", async () => {
-    const { calls } = mockFetch({ ...routes(), [`GET ${A}/cogs`]: COGS, [`PUT ${A}/cogs`]: { ...COGS, name: "COGS" } });
+  it("третья вкладка рядом с Wildberries и Ozon: общее название/отображение и формула на маркетплейс сохраняются одним запросом", async () => {
+    const { calls } = mockFetch({ ...routes(), [`GET ${G}`]: [REV], [`PUT ${G}/revenue`]: { ...REV, name: "Выручка всего" } });
     await openTab();
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(expect.arrayContaining(["Wildberries", "Ozon", "COGS"]));
-    await userEvent.click(screen.getByRole("tab", { name: "COGS" }));
-    await screen.findByText("Единая метрика COGS");
-    expect(calls.some((c) => c.url.pathname.endsWith("/cogs/definitions"))).toBe(false);          // обычный редактор полей не запрашивается
-    expect((screen.getByLabelText("Формула COGS Ozon") as HTMLTextAreaElement).value).toContain("delivery_commission.quantity");
-    await userEvent.clear(screen.getByDisplayValue("Себестоимость (COGS)"));
-    await userEvent.type(screen.getByLabelText("Название"), "COGS");
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(expect.arrayContaining(["Wildberries", "Ozon", "Общие формулы"]));
+    await userEvent.click(screen.getByRole("tab", { name: "Общие формулы" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Выручка" }));
+    expect((screen.getByLabelText("Формула Ozon") as HTMLTextAreaElement).value).toBe("{oz_rev}");
+    expect(calls.some((c) => c.url.pathname.endsWith("/general/definitions"))).toBe(false);        // обычный редактор полей не запрашивается
+    await userEvent.clear(screen.getByLabelText("Название"));
+    await userEvent.type(screen.getByLabelText("Название"), "Выручка всего");
     await userEvent.click(screen.getByLabelText("Добавить значение в виджет"));
     await userEvent.click(screen.getByRole("button", { name: "Сохранить для всех маркетплейсов" }));
-    await waitFor(() => expect(calls.some((c) => c.method === "PUT" && c.url.pathname.endsWith("/cogs"))).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.method === "PUT" && c.url.pathname.endsWith("/general/revenue"))).toBe(true));
     const body = JSON.parse(String(calls.find((c) => c.method === "PUT")!.init?.body));
-    expect(body.name).toBe("COGS");
-    expect(body.on_dashboard).toBe(true);
-    expect(Object.keys(body.expressions).sort()).toEqual(["ozon", "wildberries"]);
-    expect(await screen.findByText(/COGS сохранён для всех маркетплейсов/)).toBeInTheDocument();
+    expect(body).toMatchObject({ name: "Выручка всего", on_dashboard: true, expressions: { wildberries: "{wb_rev}", ozon: "{oz_rev}" } });
+    expect(await screen.findByText(/Общее поле «Выручка всего» сохранено/)).toBeInTheDocument();
   });
 
-  it("в списке строк отчёта поле cogs помечено «общее» и ведёт на вкладку COGS", async () => {
-    mockFetch({ ...routes([def({ code: "cogs", name: "Себестоимость (COGS)" })]), [`GET ${A}/cogs`]: COGS });
+  it("новое поле: без формулы у маркетплейса он в итог не входит; «одна формула для всех» подставляет её обоим", async () => {
+    const { calls } = mockFetch({ ...routes(), [`GET ${G}`]: [], [`POST ${G}`]: REV });
     await openTab();
-    expect(await screen.findByText("общее · вкладка COGS")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Себестоимость (COGS)" }));
-    expect(await screen.findByText("Единая метрика COGS")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Общие формулы" }));
+    await userEvent.click(await screen.findByRole("button", { name: "+ Новое поле" }));
+    await userEvent.type(screen.getByLabelText("Название"), "Прибыль");
+    await userEvent.type(screen.getByLabelText("Код (для ссылок {код})"), "profit");
+    await userEvent.type(screen.getByLabelText("Формула Wildberries"), "{{revenue} - {{cogs}");
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить для всех маркетплейсов" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.pathname.endsWith("/general"))).toBe(true));
+    expect(JSON.parse(String(calls.find((c) => c.method === "POST")!.init?.body)).expressions).toEqual({ wildberries: "{revenue} - {cogs}" });   // у Ozon формулы нет — не отправляется
+    await userEvent.click(await screen.findByRole("button", { name: "+ Новое поле" }));
+    await userEvent.click(screen.getByLabelText(/Одна формула для всех маркетплейсов/));
+    expect(screen.queryByLabelText("Формула Ozon")).toBeNull();
+  });
+
+  it("в списке строк отчёта общее поле помечено и ведёт на вкладку «Общие формулы»", async () => {
+    mockFetch({ ...routes([def({ code: "revenue", name: "Выручка", is_general: true })]), [`GET ${G}`]: [REV] });
+    await openTab();
+    expect(await screen.findByText(/общее · вкладка «Общие формулы»/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Выручка" }));
+    expect(await screen.findByText("Общие строки")).toBeInTheDocument();
   });
 });

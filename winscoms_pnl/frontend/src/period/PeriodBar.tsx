@@ -59,12 +59,12 @@ export default function PeriodBar({ mode = "dashboard" }: { mode?: "dashboard" |
           <option value="">Все маркетплейсы</option><option value="wildberries">Wildberries</option><option value="ozon">Ozon</option>
         </select>
       ) : (
-        <select aria-label="Маркетплейс" value={marketplace} onChange={(e) => setMarketplace(e.target.value as Marketplace)}>
-          <option value="wildberries">Wildberries</option><option value="ozon">Ozon</option>
+        <select aria-label="Маркетплейс" value={marketplace} onChange={(e) => { setMarketplace(e.target.value as "" | Marketplace); setStores([]); }}>
+          <option value="">Все маркетплейсы</option><option value="wildberries">Wildberries</option><option value="ozon">Ozon</option>
         </select>
       )}
       <MultiSelect label="Магазин" allLabel="Все магазины" value={stores} onChange={setStores}
-        options={(accounts.data ?? []).filter((a) => (mode === "dashboard" ? !dashMp || a.marketplace === dashMp : a.marketplace === marketplace)).map((a) => ({ id: a.id, label: a.name }))} />
+        options={(accounts.data ?? []).filter((a) => (!(mode === "dashboard" ? dashMp : marketplace) || a.marketplace === (mode === "dashboard" ? dashMp : marketplace))).map((a) => ({ id: a.id, label: a.name }))} />
       {orgId && shown.map((f) => <AdminFilter key={f.id} org={orgId} f={f} />)}
       {problem && <span className="period-problem" role="alert">{problem}</span>}
     </div>

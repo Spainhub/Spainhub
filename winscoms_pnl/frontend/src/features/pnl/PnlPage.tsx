@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, download } from "../../api/client";
 import type { CalcValues, Marketplace, SellerAccount } from "../../api/types";
@@ -8,7 +8,8 @@ import { EmptyState, ErrorState, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
 import { usePeriod } from "../../period/PeriodContext";
 
-const MP_TABS: { id: Marketplace; title: string; color: string }[] = [
+const MP_TABS: { id: "" | Marketplace; title: string; color: string | null }[] = [
+  { id: "", title: "Все", color: null },
   { id: "wildberries", title: "Wildberries", color: "#a23ee6" },
   { id: "ozon", title: "Ozon", color: "#1d6bff" },
 ];
@@ -17,22 +18,16 @@ const MP_TABS: { id: Marketplace; title: string; color: string }[] = [
 export default function PnlPage() {
   const { orgId, me } = useAuth();
   const org = orgId!;
-  const { period, valid, stores, marketplace: mp, setMarketplace: setMp, filtersJson } = usePeriod();
+  const { period, valid, stores, setStores, marketplace: mp, setMarketplace: setMp, filtersJson } = usePeriod();
 
   const accounts = useAsync(() => api.get<SellerAccount[]>(`/orgs/${org}/seller-accounts`), [org]);
-  const mpStores = (accounts.data ?? []).filter((a) => a.marketplace === mp && stores.includes(a.id)).map((a) => a.id);   // выбранные магазины текущего маркетплейса
+  const mpStores = (accounts.data ?? []).filter((a) => (!mp || a.marketplace === mp) && stores.includes(a.id)).map((a) => a.id);   // выбранные магазины (среди магазинов текущего маркетплейса)
   const accountIds = mpStores.length ? mpStores.join(",") : undefined;
-  const has = (m: Marketplace) => (accounts.data ?? []).some((a) => a.marketplace === m);
-  const picked = useRef(false);
-  useEffect(() => {                                   // по умолчанию — маркетплейс, у которого есть магазины
-    if (accounts.data && !picked.current) {
-      picked.current = true;
-      if (!has("wildberries") && has("ozon")) setMp("ozon");
-    }
-  }, [accounts.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const has = (m: "" | Marketplace) => (accounts.data ?? []).some((a) => !m || a.marketplace === m);
+  const api_mp = mp || "all";                           // «Все» — сводка общих полей по всем магазинам
 
   const data = useAsync(
-    () => api.get<CalcValues>(`/orgs/${org}/reports/calculations`, { marketplace: mp, date_from: period.from, date_to: period.to, granularity: period.gran, account_ids: accountIds, filters: filtersJson }),
+    () => api.get<CalcValues>(`/orgs/${org}/reports/calculations`, { marketplace: api_mp, date_from: period.from, date_to: period.to, granularity: period.gran, account_ids: accountIds, filters: filtersJson }),
     [org, mp, accountIds, filtersJson, period.from, period.to, period.gran],
     !!accounts.data && has(mp) && valid,
   );
@@ -43,10 +38,10 @@ export default function PnlPage() {
   const exportXlsx = async () => {
     setExporting(true); setExportErr("");
     try {
-      const query: Record<string, string> = { marketplace: mp, date_from: period.from, date_to: period.to, granularity: period.gran };
+      const query: Record<string, string> = { marketplace: api_mp, date_from: period.from, date_to: period.to, granularity: period.gran };
       if (accountIds) query.account_ids = accountIds;
       if (filtersJson) query.filters = filtersJson;
-      await download(`/orgs/${org}/reports/calculations/export`, `pnl_${mp}_${period.from}_${period.to}.xlsx`, query);
+      await download(`/orgs/${org}/reports/calculations/export`, `pnl_${api_mp}_${period.from}_${period.to}.xlsx`, query);
     } catch (e) { setExportErr(e instanceof Error ? e.message : "Не удалось выгрузить файл"); }
     finally { setExporting(false); }
   };
@@ -56,9 +51,9 @@ export default function PnlPage() {
       <div className="mp-bar">
         <div className="mp-tabs" role="tablist" aria-label="Маркетплейс">
           {MP_TABS.map((t) => (
-            <button key={t.id} role="tab" aria-selected={mp === t.id} className={mp === t.id ? "active" : ""} onClick={() => setMp(t.id)}>
-              <i className="sw" style={{ background: t.color }} />{t.title}
-              {accounts.data && <small>{accounts.data.filter((a) => a.marketplace === t.id).length || "—"}</small>}
+            <button key={t.id} role="tab" aria-selected={mp === t.id} className={mp === t.id ? "active" : ""} onClick={() => { setMp(t.id); setStores([]); }}>
+              {t.color && <i className="sw" style={{ background: t.color }} />}{t.title}
+              {accounts.data && <small>{accounts.data.filter((a) => !t.id || a.marketplace === t.id).length || "—"}</small>}
             </button>
           ))}
         </div>
@@ -68,18 +63,18 @@ export default function PnlPage() {
 
       {accounts.error && <ErrorState message={accounts.error} onRetry={accounts.reload} />}
       {accounts.data && !has(mp) && (
-        <EmptyState title={`Магазины ${MP_TABS.find((t) => t.id === mp)!.title} не подключены`} hint="Подключите магазин, чтобы увидеть его отчёт.">
+        <EmptyState title={mp ? `Магазины ${MP_TABS.find((t) => t.id === mp)!.title} не подключены` : "Магазины ещё не подключены"} hint="Подключите магазин, чтобы увидеть его отчёт.">
           <Link className="btn btn-primary" to="/connections">+ Добавить магазин</Link>
         </EmptyState>
       )}
       {has(mp) && valid && data.loading && !r && <Spinner label="Считаем отчёт…" />}
       {has(mp) && valid && data.error && <ErrorState message={data.error} onRetry={data.reload} />}
       {r && r.fields.length === 0 && (
-        <EmptyState title="Для этого отчёта не заданы расчёты" hint="Состав строк отчёта задаёт администратор: Администрирование → Расчёты.">
+        <EmptyState title={mp ? "Для этого отчёта не заданы расчёты" : "Общие формулы не заданы"} hint={mp ? "Состав строк отчёта задаёт администратор: Администрирование → Расчёты." : "Сводный отчёт строится по общим формулам: Администрирование → Расчёты → «Общие формулы»."}>
           {isAdmin && <Link className="btn btn-primary" to="/admin">Настроить расчёты</Link>}
         </EmptyState>
       )}
-      {r && r.fields.length > 0 && <ReportTable data={r} label={`Отчёт ${MP_TABS.find((t) => t.id === mp)!.title}`} />}
+      {r && r.fields.length > 0 && <div className={`pnl-${mp || "all"}`}><ReportTable data={r} label={mp ? `Отчёт ${MP_TABS.find((t) => t.id === mp)!.title}` : "Отчёт по всем маркетплейсам"} /></div>}
     </>
   );
 }

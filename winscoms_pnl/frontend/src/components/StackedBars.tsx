@@ -4,7 +4,7 @@ import ZoomBar, { useZoom } from "./ZoomBar";
 import { compact } from "../utils/format";
 
 export interface Seg { key: string; label: string; color: string; value: number | null; text: string }
-export interface BarItem { id: string; label: string; sublabel?: string; segs: Seg[] }
+export interface BarItem { id: string; label: string; sublabel?: string; subColor?: string; segs: Seg[] }
 
 const PAD = { l: 6, r: 6, t: 20, b: 40 }, MIN_SLOT = 56;
 export const PALETTE = ["#4f7cff", "#f26a1b", "#23a26d", "#a23ee6", "#e0b000", "#12a8c4", "#d6457f", "#7a869a"];
@@ -69,7 +69,7 @@ export default function StackedBars({ bars: all, label, empty = "Нет данн
               })}
               <text x={x + bw / 2} y={Math.min(y(up), y(0)) - 6} textAnchor="middle" className="gb-val">{b.segs.some((s) => s.value !== null) ? compact(total) : ""}</text>
               <text x={x + bw / 2} y={H - PAD.b + 16} textAnchor="middle" className="gb-label"><title>{b.label}</title>{b.label.length > 12 ? `${b.label.slice(0, 11)}…` : b.label}</text>
-              {b.sublabel && <text x={x + bw / 2} y={H - PAD.b + 31} textAnchor="middle" className="gb-sub">{b.sublabel}</text>}
+              {b.sublabel && <text x={x + bw / 2} y={H - PAD.b + 31} textAnchor="middle" className="gb-sub" style={b.subColor ? { fill: b.subColor } : undefined}>{b.sublabel}</text>}
             </g>
           );
         })}

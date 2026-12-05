@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import text
 
 from tests.conftest import needs_db, setup_org
-from tests.test_calculations_db import A, PS, define2, seed
+from tests.test_calculations_db import A, PS, define2, general, seed
 
 pytestmark = needs_db
 
@@ -77,9 +77,9 @@ async def test_selected_filters_apply_to_all_values_of_dashboard_and_pnl(world, 
     org = world["a"]["id"]
     await seed(maker, org, "wildberries", [PS(100, 2, 111, "Обувь"), PS(50, 1, 222, "Одежда"), PS(10, 3, 111, "Обувь")])
     await seed(maker, org, "ozon", [{"_day": "2026-07-05", "rowNumber": 1, "item": {"offer_id": "A-1"}, "delivery_commission": {"amount": 1000}, "return_commission": {"amount": 0}}])
-    await define2(world, "rev", "[retailPriceWithDisc] * [quantity]", name="Выручка", on_dashboard=True, in_pie=True)
-    await define2(world, "cnt", "COUNT()", name="Строк", on_dashboard=True)
-    await define2(world, "oz", "[delivery_commission.amount]", report="ozon", name="Выручка", on_dashboard=True)
+    await general(world, "rev", {"wildberries": "[retailPriceWithDisc] * [quantity]"}, name="Выручка", on_dashboard=True, in_pie=True)
+    await general(world, "cnt", {"wildberries": "COUNT()"}, name="Строк", on_dashboard=True)
+    await general(world, "oz", {"ozon": "[delivery_commission.amount]"}, name="Выручка Ozon", on_dashboard=True)
     wb = (await mk(world, "wildberries", "Категория", "subjectName")).json()
     oz = (await mk(world, "ozon", "Артикул", "item.offer_id")).json()
     c, _ = world["ua"]
