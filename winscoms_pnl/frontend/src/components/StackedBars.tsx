@@ -17,7 +17,7 @@ export default function StackedBars({ bars: all, label, empty = "Нет данн
   const uid = useId().replace(/:/g, "");
   const box = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ bar: BarItem; seg: string; x: number; y: number } | null>(null);
-  const withData = all.filter((b) => b.segs.some((s) => s.value !== null));   // столбцы без данных не рисуем
+  const withData = all.filter((b) => b.segs.some((s) => s.value !== null && s.value !== 0));   // столбцы без данных (нет значений или все нули) не рисуем
   const has = withData.length > 0;
   const { zoom, setZoom } = useZoom(withData.length);
   const bars = zoomable ? withData.slice(zoom.start, zoom.start + zoom.count) : withData;

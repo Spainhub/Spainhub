@@ -245,6 +245,14 @@ describe("дашборд: магазин, комбинированная и кр
     expect(screen.queryByLabelText("Показатель круговой диаграммы")).toBeNull();                 // отдельного фильтра у круговой нет — магазины выбираются в общей панели
   });
 
+  it("пустые месяцы в диаграмме сравнения не рисуются: колонки только там, где есть данные", async () => {
+    const wide = { periods: ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09"], fields: COMBO.fields.map((f) => ({ ...f, series: { ...f.series, "2026-05": null, "2026-08": "0.00", "2026-09": null } })) };
+    mockFetch(base({ [DASH]: dashboard({ combo: wide, pie: PIE }) }));
+    renderApp("/");
+    const combo = await screen.findByRole("img", { name: "Сравнение показателей по периодам" });
+    expect(combo.querySelectorAll("rect[tabindex='0']")).toHaveLength(2);                          // только июнь и июль
+  });
+
   it("если значений нет — диаграммы не отображаются", async () => {
     mockFetch(base({ [DASH]: dashboard({ combo: null, pie: null }) }));
     renderApp("/");
