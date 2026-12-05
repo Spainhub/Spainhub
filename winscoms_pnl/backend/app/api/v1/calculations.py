@@ -337,6 +337,13 @@ async def export_calculated_values(
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+@org_router.get("/reports/granularities")
+async def granularities(account_id: uuid.UUID | None = None, account_ids: str | None = Query(None, max_length=1000), marketplace: str | None = None,
+                        oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session)):
+    """Доступные разбивки по периодам (дни, недели, месяцы, кварталы, итог) для выбранных магазинов — по реально загруженным данным."""
+    return await combined.granularities(db, oc.org_id, parse_accounts(account_id, account_ids), marketplace or None)
+
+
 @org_router.get("/reports/dashboard")
 async def dashboard(
     date_from: date, date_to: date, granularity: str = Query("month", pattern="^(total|day|week|month|quarter)$"),

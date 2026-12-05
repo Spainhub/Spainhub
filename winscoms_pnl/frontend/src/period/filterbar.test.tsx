@@ -91,6 +91,16 @@ describe("единая панель фильтров", () => {
     expect(screen.queryByLabelText("Категория (Wildberries)")).toBeNull();
   });
 
+  it("детализация предлагает только то, что есть в данных: Ozon с месячными отчётами — месяцы и итог; текущая детализация подстраивается", async () => {
+    localStorage.setItem("winscoms.period", JSON.stringify({ from: "2026-07-01", to: "2026-07-31", gran: "day", preset: "custom" }));
+    mockFetch(routes({ [`GET ${B}/reports/granularities`]: { granularities: ["month", "total"], default: "month" } }));
+    renderApp("/");
+    const bar = await screen.findByRole("group", { name: "Фильтры отчётов" });
+    const sel = within(bar).getByLabelText("Детализация") as HTMLSelectElement;
+    await waitFor(() => expect(sel.value).toBe("month"));                                             // «По дням» недоступно — переключились на месяцы
+    expect(Array.from(sel.options).map((o) => o.value)).toEqual(["month", "total"]);
+  });
+
   it("если фильтров нет — панель содержит только календарь, детализацию, маркетплейс и магазин", async () => {
     mockFetch(routes({ [`GET ${B}/report-filters`]: [] }));
     renderApp("/");

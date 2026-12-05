@@ -64,3 +64,28 @@ async def evaluate_all(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: dat
         cells = {k: _add([r_f["values"].get(k) for _, r in parts for r_f in r["fields"] if r_f["code"] == code], m["decimals"], m["output_type"]) for k in [*periods, "total"]}
         fields.append({**{k: v for k, v in m.items() if k not in ("position", "errors")}, "error": "; ".join(m["errors"]) or None, "values": cells})
     return {"periods": periods, "fields": fields}
+
+
+# ------------------------------- доступная детализация -------------------------------
+FULL = ["day", "week", "month", "quarter", "total"]
+MONTHLY = ["month", "total"]
+
+
+async def granularities(db: AsyncSession, org_id: uuid.UUID, picked: list[uuid.UUID] | None, marketplace: str | None = None) -> dict:
+    """Какие разбивки по периодам имеет смысл показывать — по тем данным, что реально загружены.
+
+    Wildberries отдаёт строки по датам операций: дни, недели, месяцы, кварталы и итог. Ozon: если загружены дневные отчёты — то же самое;
+    если только месячные — месяцы и итог. Для нескольких магазинов — пересечение: период, которого нет хотя бы у одного, не показывается
+    (иначе месячные данные Ozon «прилипли» бы к последнему дню месяца рядом с дневными данными Wildberries)."""
+    from app.integrations.ozon.client import DAY_ENDPOINT
+    from app.models import RawRecord
+    by_mp = await scope(db, org_id, picked, marketplace)
+    allowed = list(FULL)
+    for mp, accs in by_mp.items():
+        if mp != "ozon":
+            continue
+        for a in accs:
+            daily = (await db.execute(select(RawRecord.id).where(RawRecord.seller_account_id == a.id, RawRecord.source_endpoint == DAY_ENDPOINT).limit(1))).first()
+            if not daily:
+                allowed = [g for g in allowed if g in MONTHLY]
+    return {"granularities": allowed, "default": "month" if "month" in allowed else allowed[0]}

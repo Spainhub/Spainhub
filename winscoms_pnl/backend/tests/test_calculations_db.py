@@ -567,3 +567,23 @@ async def test_general_fields_crud_lock_and_combined_report(world, maker):
     assert (await ac.delete(f"{A_}/general/second", headers=ah)).status_code == 204
     assert [x["code"] for x in (await ac.get(f"{A_}/general")).json()] == ["revenue"]
     assert (await c.get(f"{A_}/general")).status_code == 403 and (await c.post(f"{A_}/general", headers=h, json={"code": "z", "name": "z", "expressions": {"ozon": "1"}})).status_code == 403
+
+
+async def test_available_granularities_follow_loaded_data(world, maker, owner_maker):
+    org = world["a"]["id"]
+    c, _ = world["ua"]
+    url = f"/api/v1/orgs/{org}/reports/granularities"
+    wb = await seed(maker, org, "wildberries", [P(100, 1)], name="wb")
+    oz = await seed(maker, org, "ozon", [{"_day": "2026-07-05", "rowNumber": 1}], name="oz")                 # дневные строки Ozon (by-day)
+    get = lambda **q: c.get(url, params=q)
+    assert (await get(account_ids=str(wb))).json()["granularities"] == ["day", "week", "month", "quarter", "total"]        # WB — по датам операций
+    assert (await get(account_ids=str(oz))).json()["granularities"] == ["day", "week", "month", "quarter", "total"]        # у Ozon дневные отчёты загружены
+    async with owner_maker() as db:                                                                                         # у Ozon только месячный отчёт
+        await db.execute(text("UPDATE raw_records SET source_endpoint = 'ozon:realization/month' WHERE seller_account_id = :a"), {"a": oz})
+        await db.commit()
+    r = (await get(account_ids=str(oz))).json()
+    assert r["granularities"] == ["month", "total"] and r["default"] == "month"
+    assert (await get(account_ids=str(wb))).json()["granularities"] == ["day", "week", "month", "quarter", "total"]
+    assert (await get()).json()["granularities"] == ["month", "total"]                                                     # все магазины: пересечение
+    assert (await get(marketplace="wildberries")).json()["granularities"][0] == "day"
+    assert (await get(marketplace="nope")).status_code == 422

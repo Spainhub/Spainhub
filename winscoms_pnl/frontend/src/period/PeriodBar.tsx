@@ -47,12 +47,19 @@ export default function PeriodBar({ mode = "dashboard" }: { mode?: "dashboard" |
   const { orgId } = useAuth();
   const accounts = useAsync(() => api.get<SellerAccount[]>(`/orgs/${orgId}/seller-accounts`), [orgId], !!orgId);
   const filters = useAsync(() => api.get<ReportFilterDef[]>(`/orgs/${orgId}/report-filters`), [orgId], !!orgId);
+  const scopeMp = mode === "dashboard" ? dashMp : marketplace;
+  const grans = useAsync(() => api.get<{ granularities: Gran[]; default: Gran }>(`/orgs/${orgId}/reports/granularities`, { account_ids: stores.length ? stores.join(",") : undefined, marketplace: scopeMp || undefined }),
+    [orgId, scopeMp, stores], !!orgId);
+  const allowed = grans.data?.granularities;                                                   // разбивки по реально загруженным данным (Ozon только с месячными отчётами — месяцы и итог)
+  useEffect(() => {
+    if (allowed && allowed.length && !allowed.includes(period.gran)) setGran(grans.data!.default);
+  }, [allowed, period.gran]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = (filters.data ?? []).filter((f) => mode === "dashboard" || f.report === marketplace);       // на P&L — фильтры выбранного маркетплейса
   return (
     <div className="period-bar" role="group" aria-label="Фильтры отчётов">
       <DateRangePicker from={period.from} to={period.to} onChange={setRange} />
       <select aria-label="Детализация" value={period.gran} onChange={(e) => setGran(e.target.value as Gran)}>
-        {GRANS.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
+        {GRANS.filter((g) => !allowed || allowed.includes(g.id) || g.id === period.gran).map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
       </select>
       {mode === "dashboard" ? (
         <select aria-label="Маркетплейс" value={dashMp} onChange={(e) => { setDashMp(e.target.value as "" | Marketplace); setStores([]); }}>
