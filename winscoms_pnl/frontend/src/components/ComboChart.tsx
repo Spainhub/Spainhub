@@ -4,7 +4,7 @@ import ZoomBar, { useZoom } from "./ZoomBar";
 import type { DashCombo } from "../api/types";
 import { formatCell } from "../utils/calcFormat";
 import { compact, periodLabel } from "../utils/format";
-import { PALETTE, gradientCss } from "./StackedBars";
+import { PALETTE, gradientCss, labelStep } from "./StackedBars";
 
 type F = DashCombo["fields"][number];
 const PAD = { l: 4, r: 4, t: 22, b: 34 };
@@ -39,6 +39,7 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
   const yr = (v: number) => PAD.t + ((pMax - v) / (pMax - pMin)) * plotH;
   const slot = plotW / periods.length, k = Math.max(1, bars.length), bw = Math.min(64, (slot * 0.68) / k);
   const cx = (i: number) => PAD.l + slot * i + slot / 2;
+  const step = labelStep(slot, Math.max(...periods.map((p) => periodLabel(p).length)));
 
   // линии: процентные ряды (правая шкала) или тренд первого ряда столбцов (левая шкала)
   const lines = pcts.map((f) => ({ f, pts: periods.map((p, i) => ({ i, v: num(f.series[p]) })).filter((q) => q.v !== null).map((q) => ({ x: cx(q.i), y: yr(q.v as number) })) }));
@@ -84,7 +85,7 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
               const x = cx(i) - (bw * k) / 2 + bw * j;
               return <rect key={f.code} x={x + 1} y={Math.min(y(v), y(0))} width={Math.max(2, bw - 2)} height={Math.max(1, Math.abs(y(v) - y(0)))} rx={3} fill={`url(#${id}b${j})`} />;
             })}
-            <text x={cx(i)} y={H - PAD.b + 17} textAnchor="middle" className="gb-label">{periodLabel(p)}</text>
+            {i % step === 0 && <text x={cx(i)} y={H - PAD.b + 17} textAnchor="middle" className="gb-label">{periodLabel(p)}</text>}
             <rect x={PAD.l + slot * i} y={PAD.t} width={slot} height={plotH} fill="transparent" tabIndex={0} aria-label={`${periodLabel(p)}: ${data.fields.map((f) => `${f.name} ${formatCell(f.series[p], { ...f, negative_style: "plain" }).text}`).join(", ")}`}
               onMouseEnter={(e) => show(e, i)} onMouseMove={(e) => show(e, i)} onFocus={(e) => { const r = (e.target as SVGRectElement).getBoundingClientRect(); show({ clientX: r.left + r.width / 2, clientY: r.top + 20 }, i); }} onBlur={() => setTip(null)} />
           </g>

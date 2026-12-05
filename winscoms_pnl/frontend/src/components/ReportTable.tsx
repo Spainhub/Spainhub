@@ -7,7 +7,7 @@ import { periodLabel } from "../utils/format";
  *  Первый столбец закреплён при горизонтальной прокрутке, шапка — при вертикальной. Ничего встроенного: состав строк,
  *  порядок, отступы, стиль, знаки и единицы задаёт администратор во вкладке «Расчёты». */
 export default function ReportTable({ data, label }: { data: CalcValues; label: string }) {
-  const cols = [...data.periods, "total"];
+  const cols = useMemo(() => [...data.periods.filter((p) => data.fields.some((f) => f.row_style !== "header" && !f.error && f.values[p] != null && Number(f.values[p]) !== 0)), "total"], [data]);   // колонки без значений (пустые периоды) не показываем
   const [folded, setFolded] = useState<Set<string>>(new Set());
   /** Группа = строка и идущие за ней строки с большим уровнем; заголовок раздела (header) охватывает строки до следующего заголовка. */
   const ends = useMemo(() => {

@@ -7,6 +7,8 @@ export interface Seg { key: string; label: string; color: string; value: number 
 export interface BarItem { id: string; label: string; sublabel?: string; subColor?: string; segs: Seg[] }
 
 const PAD = { l: 6, r: 6, t: 20, b: 40 }, MIN_SLOT = 56;
+/** Шаг подписей оси: показываем каждую k-ю, чтобы подписи соседних столбцов не налезали друг на друга (ширина знака ≈ 6,5 px). */
+export const labelStep = (slot: number, longest: number) => Math.max(1, Math.ceil((longest * 6.5 + 8) / Math.max(1, slot)));
 export const PALETTE = ["#4f7cff", "#f26a1b", "#23a26d", "#a23ee6", "#e0b000", "#12a8c4", "#d6457f", "#7a869a"];
 /** Градиент элемента диаграммы: насыщенный сверху → светлее снизу (единый вид всех диаграмм). */
 export const gradientCss = (c: string) => `linear-gradient(180deg, ${c}f2, ${c}66)`;
@@ -32,6 +34,7 @@ export default function StackedBars({ bars: all, label, empty = "Нет данн
   const plotH = H - PAD.t - PAD.b;
   const y = (v: number) => PAD.t + ((max - v) / (max - min)) * plotH;
   const slot = (W - PAD.l - PAD.r) / bars.length, bw = Math.min(96, slot * 0.6);
+  const step = labelStep(slot, Math.max(...bars.map((b) => Math.max(Math.min(b.label.length, 12), (b.sublabel ?? "").length))));
 
   const show = (e: { clientX: number; clientY: number }, bar: BarItem, seg: string) => {
     const r = box.current?.getBoundingClientRect();
@@ -68,8 +71,8 @@ export default function StackedBars({ bars: all, label, empty = "Нет данн
                 );
               })}
               <text x={x + bw / 2} y={Math.min(y(up), y(0)) - 6} textAnchor="middle" className="gb-val">{b.segs.some((s) => s.value !== null) ? compact(total) : ""}</text>
-              <text x={x + bw / 2} y={H - PAD.b + 16} textAnchor="middle" className="gb-label"><title>{b.label}</title>{b.label.length > 12 ? `${b.label.slice(0, 11)}…` : b.label}</text>
-              {b.sublabel && <text x={x + bw / 2} y={H - PAD.b + 31} textAnchor="middle" className="gb-sub" style={b.subColor ? { fill: b.subColor } : undefined}>{b.sublabel}</text>}
+              {i % step === 0 && <text x={x + bw / 2} y={H - PAD.b + 16} textAnchor="middle" className="gb-label"><title>{b.label}</title>{b.label.length > 12 && step === 1 && slot < 90 ? `${b.label.slice(0, 11)}…` : b.label}</text>}
+              {b.sublabel && i % step === 0 && <text x={x + bw / 2} y={H - PAD.b + 31} textAnchor="middle" className="gb-sub" style={b.subColor ? { fill: b.subColor } : undefined}>{b.sublabel}</text>}
             </g>
           );
         })}

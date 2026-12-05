@@ -118,6 +118,16 @@ describe("P&L: таблица только из формул", () => {
   });
 });
 
+describe("P&L: пустые колонки", () => {
+  it("периоды без значений (нет данных или одни нули) в таблице не показываются; «Итого» остаётся", async () => {
+    const d = calcValues(["2026-05", "2026-06", "2026-07", "2026-08"], [row("s", "Продажи", { "2026-05": null, "2026-06": "100.00", "2026-07": "0.00", "2026-08": null, total: "100.00" })]);
+    mockFetch(base({ [CALC]: d }));
+    renderApp("/pnl");
+    const region = await screen.findByRole("region", { name: "Отчёт по всем маркетплейсам" });
+    expect(within(region).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Показатель", "июн 2026", "Итого"]);
+  });
+});
+
 describe("P&L: сводка «Все»", () => {
   it("по умолчанию — все маркетплейсы: запрос marketplace=all, выбранные магазины разных маркетплейсов уходят вместе; вкладка маркетплейса — его отчёт", async () => {
     const three = [...accounts, { ...accounts[0], id: "a3", name: "WB второй" }];
