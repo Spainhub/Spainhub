@@ -272,7 +272,7 @@ class OzonClient:
                 return None
         s = str(v).strip()
         d = None
-        m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", s) or re.match(r"^(\d{4})[./](\d{2})[./](\d{2})", s)
+        m = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)", s) or re.match(r"^(\d{4})[./](\d{1,2})[./](\d{1,2})(?!\d)", s)
         m2 = re.match(r"^(\d{1,2})[./](\d{1,2})[./](\d{4}|\d{2})\b", s)
         try:
             if m:
@@ -281,7 +281,7 @@ class OzonClient:
                 d = date(int(m2[3]) + (2000 if len(m2[3]) == 2 else 0), int(m2[2]), int(m2[1]))
             elif re.fullmatch(r"\d{8}", s):
                 d = date(int(s[:4]), int(s[4:6]), int(s[6:]))
-            elif re.fullmatch(r"\d{4}-\d{2}", s):                                       # «2026-10» — месяц целиком: начало или конец
+            elif re.fullmatch(r"\d{4}-\d{1,2}", s):                                       # «2026-10» — месяц целиком: начало или конец
                 y, mo = int(s[:4]), int(s[5:])
                 d = date(y, mo, monthrange(y, mo)[1] if end else 1)
             elif re.fullmatch(r"\d{10}|\d{13}", s):                                      # Unix-время строкой
