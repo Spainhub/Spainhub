@@ -20,6 +20,7 @@ bank_coinvestment, bonus, commission, compensation, pick_up_point_coinvestment, 
   * Служебные колонки report_* не сохраняются. Артикул берётся из item_offer_id, а при его отсутствии из item_article.
 Безопасность: файл читается в режиме read_only без вычисления формул и внешних ссылок, размер и число строк ограничены.
 """
+import csv
 import io
 import re
 from decimal import Decimal, InvalidOperation
@@ -188,13 +189,26 @@ def _find_header(rows: list[list[object]]) -> tuple[dict[int, tuple[str, str]], 
                      f"{' (заголовки в файле: ' + found + ')' if found else ''}. Формат отчёта изменился — требуется обновить разбор.")
 
 
-def parse_realization_xlsx(data: bytes, *, start_row: int = 0) -> list[dict]:
-    """XLSX → строки прежней JSON-модели. rowNumber — сквозной номер строки данных (start_row + 1, …)."""
-    if len(data) > MAX_FILE_BYTES:
-        raise ParseError("Файл отчёта Ozon слишком большой")
+def _csv_rows(data: bytes) -> list[list[object]]:
+    """CSV (кодировка UTF-8 с BOM или Windows-1251; разделитель «;», «,», табуляция или «|» определяется по заголовку)."""
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp1251", errors="replace")
+    head = text[:4096].splitlines()[0] if text.strip() else ""
+    delim = max(";,\t|", key=head.count) if head else ";"
+    rows: list[list[object]] = []
+    for n, r in enumerate(csv.reader(io.StringIO(text), delimiter=delim)):
+        if n >= MAX_ROWS + HEADER_SCAN_ROWS:
+            raise ParseError("В файле отчёта Ozon слишком много строк")
+        rows.append([c if c != "" else None for c in r])
+    return rows
+
+
+def _xlsx_rows(data: bytes) -> list[list[object]]:
     try:
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-    except Exception as e:                                 # не zip / повреждён / не xlsx
+    except Exception as e:                                 # повреждён / не xlsx
         raise ParseError("Файл отчёта Ozon не открывается как XLSX") from e
     try:
         ws = wb.worksheets[0] if wb.worksheets else None
@@ -205,8 +219,24 @@ def parse_realization_xlsx(data: bytes, *, start_row: int = 0) -> list[dict]:
             if n >= MAX_ROWS + HEADER_SCAN_ROWS:
                 raise ParseError("В файле отчёта Ozon слишком много строк")
             rows.append(list(r))
+        return rows
     finally:
         wb.close()
+
+
+def parse_realization_xlsx(data: bytes, *, start_row: int = 0) -> list[dict]:
+    """Файл отчёта (XLSX или CSV — формат определяется по содержимому) → строки прежней JSON-модели. rowNumber — сквозной номер строки данных (start_row + 1, …)."""
+    if len(data) > MAX_FILE_BYTES:
+        raise ParseError("Файл отчёта Ozon слишком большой")
+    if data[:2] == b"PK":                                  # XLSX — это zip
+        rows = _xlsx_rows(data)
+    elif data[:4] == b"\xd0\xcf\x11\xe0":                  # старый бинарный XLS
+        raise ParseError("Файл отчёта Ozon в старом формате XLS — поддерживаются XLSX и CSV")
+    else:
+        start = data[:60].decode("utf-8", errors="replace").strip()
+        if start[:1] in ("<", "{", "[") or not data.strip():   # HTML-страница ошибки, JSON, пусто — это не отчёт
+            raise ParseError(f"Файл отчёта Ozon не является таблицей (начало файла: {start[:40]!r})")
+        rows = _csv_rows(data)
     colmap, first = _find_header(rows)
     out: list[dict] = []
     for raw in rows[first:]:

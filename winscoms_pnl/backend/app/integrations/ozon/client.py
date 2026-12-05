@@ -384,7 +384,7 @@ class OzonClient:
         raise TemporaryError("Отчёт Ozon ещё формируется. Повтор будет позже.")
 
     async def _get_file(self, url: object) -> bytes:
-        """Скачивание XLSX по ссылке из /v1/report/info — БЕЗ заголовков Client-Id / Api-Key; только https, без IP-адресов и локальных имён."""
+        """Скачивание файла отчёта (XLSX или CSV) по ссылке из /v1/report/info — БЕЗ заголовков Client-Id / Api-Key; только https, без IP-адресов и локальных имён."""
         if not isinstance(url, str) or not url:
             raise ParseError("Ozon не вернул ссылку на файл отчёта")
         parts = urlsplit(url)
