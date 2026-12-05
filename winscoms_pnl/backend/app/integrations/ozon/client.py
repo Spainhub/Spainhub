@@ -26,6 +26,7 @@
 import asyncio
 import ipaddress
 import logging
+import re
 from calendar import monthrange
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime, timedelta, timezone
@@ -254,18 +255,42 @@ class OzonClient:
         return None
 
     @staticmethod
-    def _to_date(v) -> date | None:
+    def _to_date(v, *, end: bool = False) -> date | None:
+        """Дата из любого разумного представления: ISO (в т. ч. с временем и поясом), ДД.ММ.ГГГГ, ГГГГММДД, ГГГГ-ММ (месяц целиком), Unix-время, {year, month, day}.
+        Нулевая дата (0001-01-01) — «даты нет»."""
         if v is None or isinstance(v, bool):
             return None
-        s = str(v).strip()
-        for fmt in (None, "%d.%m.%Y", "%d/%m/%Y"):
+        if isinstance(v, dict):
             try:
-                return date.fromisoformat(s[:10]) if fmt is None else datetime.strptime(s[:10], fmt).date()
-            except ValueError:
-                continue
-        return None
+                return date(int(v["year"]), int(v["month"]), int(v.get("day", 1)))
+            except (KeyError, TypeError, ValueError):
+                return None
+        if isinstance(v, (int, float)):
+            try:
+                return datetime.fromtimestamp(v / 1000 if v > 1e11 else v, timezone.utc).date() if v > 1e8 else None
+            except (OverflowError, OSError, ValueError):
+                return None
+        s = str(v).strip()
+        d = None
+        m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", s) or re.match(r"^(\d{4})[./](\d{2})[./](\d{2})", s)
+        m2 = re.match(r"^(\d{1,2})[./](\d{1,2})[./](\d{4}|\d{2})\b", s)
+        try:
+            if m:
+                d = date(int(m[1]), int(m[2]), int(m[3]))
+            elif m2:
+                d = date(int(m2[3]) + (2000 if len(m2[3]) == 2 else 0), int(m2[2]), int(m2[1]))
+            elif re.fullmatch(r"\d{8}", s):
+                d = date(int(s[:4]), int(s[4:6]), int(s[6:]))
+            elif re.fullmatch(r"\d{4}-\d{2}", s):                                       # «2026-10» — месяц целиком: начало или конец
+                y, mo = int(s[:4]), int(s[5:])
+                d = date(y, mo, monthrange(y, mo)[1] if end else 1)
+            elif re.fullmatch(r"\d{10}|\d{13}", s):                                      # Unix-время строкой
+                return OzonClient._to_date(int(s))
+        except ValueError:
+            return None
+        return d if d is not None and d.year > 1970 else None
 
-    def _reports(self, resp: httpx.Response) -> list[tuple[str, date, date]]:
+    def _reports(self, resp: httpx.Response, window: tuple[date, date] | None = None) -> list[tuple[str, date, date]]:
         """200 от /list → [(номер, с, по)]. Устойчиво к вариантам имён ключей и вложенности; запись без номера или периода пропускается
         (не роняет загрузку остальных). Если ни одна запись не разобрана — ошибка с перечнем реально пришедших ключей."""
         data = self._json(resp, "список отчётов")
@@ -289,15 +314,25 @@ class OzonClient:
                 bad += 1
                 continue
             keys.update(map(str, r))
-            number, d1, d2 = self._find(r, self._NUM_KEYS), self._to_date(self._find(r, self._FROM_KEYS)), self._to_date(self._find(r, self._TO_KEYS))
-            if number is None or d1 is None or d2 is None or d2 < d1:
+            number = self._find(r, self._NUM_KEYS)
+            if isinstance(number, (dict, list, bool)) or number is None or not str(number).strip():
                 bad += 1
                 continue
-            out.append((str(number), d1, d2))
+            d1, d2 = self._to_date(self._find(r, self._FROM_KEYS)), self._to_date(self._find(r, self._TO_KEYS), end=True)
+            if d1 is not None and d2 is not None and d2 < d1:
+                d1, d2 = d2, d1                                                      # перепутанный порядок — не повод терять отчёт
+            if (d1 is None or d2 is None) and window:                               # период в ответе не разобран, но запрашивали окно — отчёт относится к нему
+                d1, d2 = d1 or window[0], d2 or window[1]
+                log.warning("ozon report list: period not parsed, using requested window", extra={"ctx": {"sample": {k: str(v)[:40] for k, v in list(r.items())[:6]}}})
+            if d1 is None or d2 is None:
+                bad += 1
+                continue
+            out.append((str(number).strip(), d1, d2))
         if bad:
             log.warning("ozon report list: skipped entries", extra={"ctx": {"skipped": bad, "total": len(raw), "keys": sorted(keys)[:20]}})
         if raw and not out:
-            raise ParseError(f"В списке отчётов Ozon нет корректных number / from / to (пришли поля: {', '.join(sorted(keys)[:12]) or 'нет'})")
+            sample = "; ".join(str({k: str(v)[:30] for k, v in list(r.items())[:5]}) for r in raw[:2] if isinstance(r, dict))
+            raise ParseError(f"В списке отчётов Ozon нет корректных number / from / to (пришли поля: {', '.join(sorted(keys)[:12]) or 'нет'}; пример записи: {sample[:240] or 'нет'})")
         return out
 
     @staticmethod
@@ -395,7 +430,7 @@ class OzonClient:
             return Page(records=[], next_cursor=cursor + 1, done=last, source_endpoint=MONTH_ENDPOINT, meta={"missing": month.strftime("%Y-%m")})
         if resp.status_code != 200:
             raise self._error_for(resp, daily=False)
-        picks = self._pick_period(self._reports(resp), first, end)
+        picks = self._pick_period(self._reports(resp, (first, end)), first, end)
         if not picks:                                     # отчёт за месяц ещё не сформирован — не ошибка, данные не трогаем
             return Page(records=[], next_cursor=cursor + 1, done=last, source_endpoint=MONTH_ENDPOINT, meta={"missing": month.strftime("%Y-%m")})
         rows = await self._load(token, client_id, picks)
@@ -431,7 +466,7 @@ class OzonClient:
         if self._api != "legacy":
             resp = await self._list_resp(token, client_id, m, date(m.year, m.month, monthrange(m.year, m.month)[1]))
             if resp.status_code == 200:
-                self._reports(resp)
+                self._reports(resp, (m, date(m.year, m.month, monthrange(m.year, m.month)[1])))
                 return
             if resp.status_code == 404:
                 return

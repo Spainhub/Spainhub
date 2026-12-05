@@ -398,3 +398,21 @@ def test_report_list_skips_broken_entries_and_reports_keys_when_none_valid():
     assert _list({"reports": []}) == [] and _list({}) == [] and _list({"reports": None}) == []
     with pytest.raises(Exception, match="пришли поля: foo"):
         _list({"reports": [{"foo": 1}]})
+
+
+@pytest.mark.parametrize("frm,to", [
+    ("20261101", "20261130"), ("2026-11-01 00:00:00", "2026-11-30 23:59:59"), ("2026-11-01T00:00:00+03:00", "2026-11-30T00:00:00+03:00"),
+    ("01.11.26", "30.11.26"), ("2026-11", "2026-11"), (1793491200, 1796083200), ("2026/11/01", "2026/11/30"),
+    ("2026-11-30", "2026-11-01"),
+])
+def test_report_list_accepts_more_date_shapes(frm, to):
+    (n, d1, d2), = _list({"reports": [{"number": 12345, "from": frm, "to": to}]})
+    assert n == "12345" and d1 == date(2026, 11, 1) and d2 in (date(2026, 11, 30), date(2026, 12, 1))     # Unix-время даёт границу по UTC
+
+
+def test_report_list_without_parsable_period_falls_back_to_requested_window_and_error_shows_sample():
+    body = {"reports": [{"number": "R-9", "from": "0001-01-01T00:00:00Z", "to": ""}]}
+    w = (date(2026, 11, 1), date(2026, 11, 30))
+    assert Ozon().client()._reports(httpx.Response(200, json=body), w) == [("R-9", *w)]                     # запрашивали месяц — отчёт относится к нему
+    with pytest.raises(Exception, match=r"пример записи: .*R-9"):
+        _list(body)                                                                                         # без окна — понятная ошибка с примером значений

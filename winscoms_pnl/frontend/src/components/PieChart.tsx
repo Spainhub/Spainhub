@@ -41,8 +41,7 @@ export default function PieChart({ data, label, nameHeader = "Название",
           ? <circle cx={C} cy={C} r={(R + RI) / 2} fill="none" stroke={`url(#${uid}p0)`} strokeWidth={R - RI} className="seg" tabIndex={0} aria-label={`${slices[0].name}: 100%`} onMouseMove={(e) => show(e, slices[0])} />
           : arcs.map(({ s, i, d }) => <path key={s.code} d={d} fill={`url(#${uid}p${i})`} stroke="#fff" strokeWidth="2" strokeLinejoin="round" className="seg" tabIndex={0} aria-label={`${s.name}: ${formatCell(s.value, { ...s, negative_style: "plain" }).text}, ${share(s)}`}
             onMouseEnter={(e) => show(e, s)} onMouseMove={(e) => show(e, s)} onFocus={(e) => { const r = (e.target as SVGPathElement).getBoundingClientRect(); show({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }, s); }} onBlur={() => setTip(null)} />)}
-        <text x={C} y={C - 2} textAnchor="middle" className="donut-total">{compact(total)}</text>
-        <text x={C} y={C + 16} textAnchor="middle" className="donut-sub">всего</text>
+        <text x={C} y={C + 7} textAnchor="middle" className="donut-total">{compact(total)}</text>
       </svg>
       <ul className="pie-legend">
         <li className="pie-head" aria-hidden="true"><span /><span>{nameHeader}</span><span className="pie-val">{valueHeader}</span><span className="pie-share">Доля</span></li>
