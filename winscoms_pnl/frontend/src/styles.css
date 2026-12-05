@@ -544,3 +544,23 @@ input.flt-text::placeholder { color: inherit; opacity: .6; }
 .zoom-handle::after { top: 3px; bottom: 3px; left: 4px; width: 4px; background: #aab1bc; opacity: 0; transition: opacity .15s; }
 .zoom-thumb:hover .zoom-handle::after, .zoom-thumb:active .zoom-handle::after { opacity: 1; }
 .zoom-reset { border: 0; background: none; color: var(--muted); padding: 0 2px; font-size: 11.5px; } .zoom-reset:hover:not(:disabled) { color: var(--text); text-decoration: underline; } .zoom-reset:disabled { opacity: .35; }
+
+/* ---- v11: общие формулы, цвета маркетплейсов (Wildberries — фиолетовый, Ozon — синий) ---- */
+:root { --wb: #a23ee6; --oz: #1d6bff; }
+.mp-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin: 0 4px 0 2px; vertical-align: 1px; } .mp-dot.wb { background: var(--wb); } .mp-dot.oz { background: var(--oz); }
+.mp-chip { display: inline-block; height: 20px; line-height: 18px; padding: 0 8px; font-size: 11px; border-radius: 999px; border: 1px solid; font-weight: 500; }
+.mp-chip.wb { color: #8a25cc; border-color: #e3c6f7; background: #fbf6ff; } .mp-chip.oz { color: #1d6bff; border-color: #c4d9ff; background: #f4f8ff; }
+.general-formulas { display: grid; gap: 12px; margin-top: 14px; }
+.formula-block { border: 1px solid var(--border); border-left: 3px solid var(--border-strong); border-radius: 8px; padding: 10px 12px; display: grid; gap: 6px; }
+.formula-block.wb { border-left-color: var(--wb); background: #fdfaff; } .formula-block.oz { border-left-color: var(--oz); background: #f9fbff; }
+.formula-head { display: flex; align-items: center; gap: 10px; } .formula-head .link-btn:last-child { margin-left: auto; }
+.formula-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; } .formula-title .sw { margin: 0; width: 10px; height: 10px; }
+.formula-block textarea { width: 100%; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 6px; resize: vertical; background: var(--bg); }
+.formula-links { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.chip { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); cursor: pointer; } .chip:hover { border-color: var(--accent); color: var(--accent); }
+.ok-text { color: var(--ok); }
+.general-editor .form-actions { display: flex; gap: 8px; }
+/* P&L конкретного маркетплейса: тонкая линия цвета маркетплейса над таблицей */
+.pnl-wildberries .rep-wrap { border-top: 3px solid var(--wb); } .pnl-ozon .rep-wrap { border-top: 3px solid var(--oz); }
+.pnl-wildberries table.rep thead th:not(.sticky-col) { color: #8a25cc; } .pnl-ozon table.rep thead th:not(.sticky-col) { color: var(--oz); }
+.mp-tabs .tab-all { font-weight: 600; }

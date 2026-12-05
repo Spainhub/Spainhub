@@ -41,8 +41,8 @@ interface Ctx {
   setStores: (ids: string[]) => void;
   dashMp: "" | Marketplace;           // фильтр «Маркетплейс» дашборда ("" — все маркетплейсы)
   setDashMp: (m: "" | Marketplace) => void;
-  marketplace: Marketplace;           // вкладка P&L: фильтры показываются только своего маркетплейса
-  setMarketplace: (m: Marketplace) => void;
+  marketplace: "" | Marketplace;      // вкладка P&L ("" — все маркетплейсы: сводка общих полей); фильтры показываются только у своего маркетплейса
+  setMarketplace: (m: "" | Marketplace) => void;
   filterValues: Record<string, string>;   // значения фильтров, созданных администратором (id → значение)
   setFilterValue: (id: string, value: string) => void;
   filtersJson: string | undefined;    // то, что уходит на сервер в параметре filters
@@ -54,7 +54,7 @@ export function PeriodProvider({ children }: { children: ReactNode }) {
   const [period, setPeriod] = useState<Period>(load);
   const [stores, setStores] = useState<string[]>([]);
   const [dashMp, setDashMp] = useState<"" | Marketplace>("");
-  const [marketplace, setMarketplace] = useState<Marketplace>("wildberries");
+  const [marketplace, setMarketplace] = useState<"" | Marketplace>("");
   const [filterValues, setFilterValues] = useState<Record<string, string>>({});
   const save = useCallback((p: Period) => {
     setPeriod(p);

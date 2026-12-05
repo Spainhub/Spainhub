@@ -81,6 +81,9 @@ describe("единая панель фильтров", () => {
   it("на P&L показываются фильтры только выбранного маркетплейса; при переключении вкладки — фильтры другого", async () => {
     mockFetch(routes());
     renderApp("/pnl");
+    await screen.findByRole("tab", { name: /Все/ });
+    expect(screen.queryByLabelText("Категория (Wildberries)")).toBeNull();                       // «Все» — сводка общих полей: фильтров маркетплейсов нет
+    await userEvent.click(screen.getByRole("tab", { name: /Wildberries/ }));
     await screen.findByLabelText("Категория (Wildberries)");
     expect(screen.queryByLabelText("Артикул (Ozon)")).toBeNull();
     await userEvent.click(screen.getByRole("tab", { name: /Ozon/ }));

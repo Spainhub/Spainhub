@@ -32,7 +32,7 @@ export interface CalcDisplay {
 }
 export type FilterOp = "=" | "<>" | ">" | ">=" | "<" | "<=" | "in";
 export interface CalcFilter { field: string; op: FilterOp; value: string }
-export interface CalcDef extends CalcDisplay { filters: CalcFilter[]; id: string; report: string; code: string; name: string; expression: string; position: number; is_active: boolean; version: number; updated_at: string }
+export interface CalcDef extends CalcDisplay { is_general: boolean; filters: CalcFilter[]; id: string; report: string; code: string; name: string; expression: string; position: number; is_active: boolean; version: number; updated_at: string }
 export interface CalcVersion { version: number; action: "create" | "update" | "delete"; name: string; expression: string; output_type: CalcOutput; is_active: boolean; display: (Partial<CalcDisplay> & { filters?: CalcFilter[] }) | null; changed_by: string | null; changed_at: string }
 export interface CalcFieldInfo { key: string; label: string; type: "number" | "string" | "date"; in_data: boolean; sample: string | null }
 export interface CalcValidation { ok: boolean; mode?: "row" | "aggregate"; mode_hint?: string; fields?: string[]; calcs?: string[]; error?: { message: string; pos: number | null }; preview?: { value: string | null; error: string | null } }
@@ -49,7 +49,7 @@ export interface DashChartField { code: string; name: string; color: string | nu
 export interface DashStore { id: string; name: string; marketplace: Marketplace; title: string; values: Record<string, string | null> }
 export interface DashCombo { periods: string[]; fields: { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null; line?: boolean; series: Record<string, string | null> }[] }
 export type DashPieField = { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null };
-export interface DashPie { fields?: DashPieField[]; slices: { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null; value: string; sub?: string }[] }
+export interface DashPie { fields?: DashPieField[]; slices: { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null; value: string; sub?: string; subColor?: string }[] }
 export interface Dashboard {
   date_from: string; date_to: string; previous_from: string; previous_to: string; granularity: "total" | "day" | "week" | "month" | "quarter"; periods: string[];
   has_formulas: boolean; has_data: boolean; account_id?: string | null; kpis: DashKpi[]; chart_fields: DashChartField[]; stores: DashStore[];

@@ -10,7 +10,8 @@ from app.api.deps import OrgContext, client_ip, org_context, require_platform_ad
 from app.calc import catalog as cat
 from app.db.session import get_session
 from app.services import calculations as svc
-from app.services import cogs as cogs_svc
+from app.services import combined
+from app.services import general as general_svc
 from app.services import dashboard as dash
 from app.services import report_filters as rfs
 from app.services.pnl_export import build_pnl_xlsx
@@ -112,6 +113,7 @@ class DefOut(BaseModel):
     in_combo: bool
     combo_line: bool
     in_pie: bool
+    is_general: bool
     filters: list
 
 
@@ -139,23 +141,50 @@ class ValidateIn(BaseModel):
     filters: list[FilterIn] = Field(default_factory=list, max_length=10)
 
 
-class CogsIn(DisplayIn):
-    name: str = Field(default=cogs_svc.DEFAULT_NAME, min_length=1, max_length=200)
-    output_type: str = "currency"
+class GeneralIn(DisplayIn):
+    code: str | None = Field(default=None, max_length=64)       # при создании; при обновлении берётся из адреса
+    name: str = Field(min_length=1, max_length=200)
+    output_type: str = "number"
     is_active: bool = True
-    expressions: dict[str, str]                # маркетплейс → формула количества проданных × [_cost]
+    expressions: dict[str, str] = Field(default_factory=dict)  # маркетплейс → формула; пусто — маркетплейс в итог не входит
 
 
-@admin_router.get("/cogs")
-async def get_cogs(ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
-    """Единая метрика COGS: название, отображение и флаги — общие; формула — по маркетплейсу."""
-    return await cogs_svc.read(db)
+class GeneralOrderIn(BaseModel):
+    codes: list[str] = Field(max_length=200)
 
 
-@admin_router.put("/cogs")
-async def put_cogs(body: CogsIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
-    return await cogs_svc.write(db, name=body.name, output_type=body.output_type, is_active=body.is_active, expressions=body.expressions,
-                                display=body.model_dump(include=set(DisplayIn.model_fields)), user_id=ctx.user.id, ip=client_ip(request))
+@admin_router.get("/general")
+async def list_general(_: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    """Общие формулы: название, отображение и флаги диаграмм — общие, формула — по маркетплейсу."""
+    return await general_svc.list_all(db)
+
+
+@admin_router.post("/general", status_code=status.HTTP_201_CREATED)
+async def create_general(body: GeneralIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    if not body.code:
+        raise HTTPException(422, "Укажите код")
+    svc._check_meta(body.code, body.name, body.output_type)
+    return await general_svc.save(db, code=body.code, name=body.name, output_type=body.output_type, is_active=body.is_active, expressions=body.expressions,
+                                  display=body.model_dump(include=set(DisplayIn.model_fields)), create=True, user_id=ctx.user.id, ip=client_ip(request))
+
+
+@admin_router.put("/general-order", status_code=status.HTTP_204_NO_CONTENT)
+async def reorder_general(body: GeneralOrderIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    await general_svc.reorder(db, body.codes)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@admin_router.put("/general/{code}")
+async def update_general(code: str, body: GeneralIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    svc._check_meta(None, body.name, body.output_type)
+    return await general_svc.save(db, code=code, name=body.name, output_type=body.output_type, is_active=body.is_active, expressions=body.expressions,
+                                  display=body.model_dump(include=set(DisplayIn.model_fields)), create=False, user_id=ctx.user.id, ip=client_ip(request))
+
+
+@admin_router.delete("/general/{code}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_general(code: str, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    await general_svc.remove(db, code, user_id=ctx.user.id, ip=client_ip(request))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @admin_router.get("/reports")
@@ -201,7 +230,7 @@ async def validate(report: str, body: ValidateIn, _: AuthContext = Depends(requi
 
 @admin_router.post("/{report}/definitions", response_model=DefOut, status_code=status.HTTP_201_CREATED)
 async def create(report: str, body: DefIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
-    cogs_svc.guard(body.code)
+    await general_svc.guard(db, report, body.code)
     return await svc.create(db, report=report, code=body.code, name=body.name, expression=body.expression, output_type=body.output_type,
                             is_active=body.is_active, user_id=ctx.user.id, ip=client_ip(request),
                             display=body.model_dump(include=set(DisplayIn.model_fields)), filters=[f.model_dump() for f in body.filters])
@@ -209,7 +238,7 @@ async def create(report: str, body: DefIn, request: Request, ctx: AuthContext = 
 
 @admin_router.put("/{report}/definitions/{code}", response_model=DefOut)
 async def update(report: str, code: str, body: DefUpdate, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
-    cogs_svc.guard(code)
+    await general_svc.guard(db, report, code)
     return await svc.update(db, report=report, code=code, name=body.name, expression=body.expression, output_type=body.output_type,
                             is_active=body.is_active, position=body.position, user_id=ctx.user.id, ip=client_ip(request),
                             display=body.display.model_dump() if body.display else None,
@@ -218,7 +247,7 @@ async def update(report: str, code: str, body: DefUpdate, request: Request, ctx:
 
 @admin_router.delete("/{report}/definitions/{code}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete(report: str, code: str, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
-    cogs_svc.guard(code)
+    await general_svc.guard(db, report, code)
     await svc.delete(db, report=report, code=code, user_id=ctx.user.id, ip=client_ip(request))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -268,6 +297,18 @@ def parse_accounts(account_id: uuid.UUID | None, account_ids: str | None) -> lis
     return list(dict.fromkeys(ids)) or None
 
 
+ALL, ALL_TITLE = "all", "все маркетплейсы"
+
+
+async def _values(db, org_id, marketplace: str, d1: date, d2: date, granularity: str, accounts: list[uuid.UUID] | None, filters: str | None) -> dict:
+    """Значения отчёта: marketplace=all — сводка общих полей по всем магазинам; иначе полный отчёт одного маркетплейса."""
+    rows = await rfs.selected(db, filters)
+    if marketplace == ALL:
+        return await combined.evaluate_all(db, org_id=org_id, d1=d1, d2=d2, granularity=granularity, account_id=accounts, row_filters=rows)
+    svc.check_report(marketplace)
+    return await svc.evaluate(db, org_id=org_id, report=marketplace, d1=d1, d2=d2, granularity=granularity, account_id=accounts, row_filters=rows)
+
+
 @org_router.get("/reports/calculations")
 async def calculated_values(
     marketplace: str, date_from: date, date_to: date, granularity: str = Query("month", pattern="^(total|day|week|month|quarter)$"),
@@ -277,9 +318,7 @@ async def calculated_values(
     """Значения расчётных полей выбранного отчёта (маркетплейса) для организации — читается в P&L и на дашборде."""
     if date_to < date_from:
         raise HTTPException(422, "date_to раньше date_from")
-    svc.check_report(marketplace)
-    return await svc.evaluate(db, org_id=oc.org_id, report=marketplace, d1=date_from, d2=date_to, granularity=granularity, account_id=parse_accounts(account_id, account_ids),
-                              row_filters=await rfs.selected(db, filters))
+    return await _values(db, oc.org_id, marketplace, date_from, date_to, granularity, parse_accounts(account_id, account_ids), filters)
 
 
 @org_router.get("/reports/calculations/export")
@@ -291,10 +330,8 @@ async def export_calculated_values(
     """Тот же отчёт P&L, что на экране, — файлом Excel (.xlsx). Параметры и права те же, что у просмотра."""
     if date_to < date_from:
         raise HTTPException(422, "date_to раньше date_from")
-    svc.check_report(marketplace)
-    data = await svc.evaluate(db, org_id=oc.org_id, report=marketplace, d1=date_from, d2=date_to, granularity=granularity, account_id=parse_accounts(account_id, account_ids),
-                              row_filters=await rfs.selected(db, filters))
-    body = build_pnl_xlsx(data, title=f"P&L {rfs.titles().get(marketplace, marketplace)}")
+    data = await _values(db, oc.org_id, marketplace, date_from, date_to, granularity, parse_accounts(account_id, account_ids), filters)
+    body = build_pnl_xlsx(data, title=f"P&L {ALL_TITLE if marketplace == ALL else rfs.titles().get(marketplace, marketplace)}")
     name = f"pnl_{marketplace}_{date_from.isoformat()}_{date_to.isoformat()}.xlsx"
     return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})

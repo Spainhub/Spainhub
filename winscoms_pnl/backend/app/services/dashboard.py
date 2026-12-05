@@ -3,7 +3,8 @@
 Здесь нет встроенных расчётов: берутся активные расчётные поля с отметками
   on_dashboard — виджет (ключевой показатель),   in_chart — сегмент столбцов «по магазинам»,
   in_combo — комбинированная диаграмма (столбцы + линия),   in_pie — круговая диаграмма.
-Одинаковые коды у разных маркетплейсов суммируются в «итого»; проценты не суммируются (в итоге «—»).
+Итоги по всем магазинам — только общие поля (вкладка «Общие формулы»): значения маркетплейсов суммируются; проценты не суммируются (в итоге «—»).
+Если в выборке магазины одного маркетплейса, добавляются и его собственные поля.
 Диаграмма без значений не отдаётся — интерфейс её не рисует."""
 import uuid
 from datetime import date, timedelta
@@ -47,6 +48,7 @@ async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: 
         accounts = [a for a in accounts if a.id in picked]
     if (picked or marketplace is not None) and not accounts:
         raise HTTPException(404, "Магазин не найден")
+    single = len({a.marketplace for a in accounts}) == 1             # в выборке один маркетплейс — доступны и его собственные (не общие) поля
     prev_len = (d2 - d1).days + 1
     p1, p2 = d1 - timedelta(days=prev_len), d1 - timedelta(days=1)
 
@@ -61,7 +63,7 @@ async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: 
         mp_accounts = [a for a in accounts if a.marketplace == mp]
         if not mp_accounts:
             continue
-        defs = [d for d in await calc.list_defs(db, mp, only_active=True) if d.row_style != "header" and any(getattr(d, f) for f in _FLAGS)]
+        defs = [d for d in await calc.list_defs(db, mp, only_active=True) if d.row_style != "header" and any(getattr(d, f) for f in _FLAGS) and (d.is_general or single)]
         if not defs:
             continue
         has_formulas = True

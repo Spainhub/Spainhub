@@ -59,7 +59,7 @@ export default function Dashboard() {
   const storeBars: BarItem[] = useMemo(() => {
     if (!d) return [];
     return d.stores.map((s) => ({
-      id: s.id, label: s.name, sublabel: s.title,
+      id: s.id, label: s.name, sublabel: s.title, subColor: MP_COLORS[s.marketplace],
       segs: d.chart_fields.map((f, i) => ({ key: f.code, label: f.name, color: f.color ?? PALETTE[i % PALETTE.length], value: num(s.values[f.code]), text: formatCell(s.values[f.code], { ...f, negative_style: "plain" }).text })),
     }));
   }, [d]);
@@ -68,7 +68,7 @@ export default function Dashboard() {
   const pieField = pieFields[0];                                     // показатель круговой — первое поле с отметкой «круговая» (порядок задаёт администратор)
   const storePie: Dash["pie"] = useMemo(() => {                    // круговая: доля каждого магазина в итоге выбранного показателя
     if (!d || !pieField) return null;
-    const slices = d.stores.map((s, i) => ({ code: s.id, name: s.name, color: PALETTE[i % PALETTE.length], unit: pieField.unit, output_type: pieField.output_type, decimals: pieField.decimals, value: s.values[pieField.code] ?? "0", sub: s.title }));
+    const slices = d.stores.map((s, i) => ({ code: s.id, name: s.name, color: PALETTE[i % PALETTE.length], unit: pieField.unit, output_type: pieField.output_type, decimals: pieField.decimals, value: s.values[pieField.code] ?? "0", sub: s.title, subColor: MP_COLORS[s.marketplace] }));
     return { slices };
   }, [d, pieField]);
 
