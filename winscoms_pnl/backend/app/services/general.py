@@ -72,13 +72,17 @@ async def save(db: AsyncSession, *, code: str, name: str, output_type: str, is_a
             raise HTTPException(409, f"Код «{code}» занят обычным полем отчёта {REPORTS[r]}")
     for r in REPORTS:
         f, expr = exists[r], exprs[r]
-        if f is not None and not header and not expr:                  # у маркетплейса формулу убрали — поле в его отчёте удаляется
-            await svc.delete(db, report=r, code=code, user_id=user_id, ip=ip)
-        elif f is None and (header or expr):
-            f = await svc.create(db, report=r, code=code, name=name, expression=expr, output_type=output_type, is_active=is_active, user_id=user_id, ip=ip, display=display, filters=[])
-            f.is_general = True
-        elif f is not None:
-            await svc.update(db, report=r, code=code, name=name, expression=expr, output_type=output_type, is_active=is_active, position=None, user_id=user_id, ip=ip, display=display)
+        try:
+            if f is not None and not header and not expr:              # у маркетплейса формулу убрали — поле в его отчёте удаляется
+                await svc.delete(db, report=r, code=code, user_id=user_id, ip=ip)
+            elif f is None and (header or expr):
+                f = await svc.create(db, report=r, code=code, name=name, expression=expr, output_type=output_type, is_active=is_active, user_id=user_id, ip=ip, display=display, filters=[])
+                f.is_general = True
+            elif f is not None:
+                await svc.update(db, report=r, code=code, name=name, expression=expr, output_type=output_type, is_active=is_active, position=None, user_id=user_id, ip=ip, display=display)
+        except HTTPException as e:                                     # ошибка формулы — с указанием маркетплейса; ничего не сохраняется
+            d = e.detail if isinstance(e.detail, dict) else {"message": str(e.detail), "pos": None}
+            raise HTTPException(e.status_code, detail={**d, "message": f"{REPORTS[r]}: {d.get('message')}. Изменения не сохранены."}) from e
     return await get(db, code)
 
 

@@ -564,3 +564,11 @@ input.flt-text::placeholder { color: inherit; opacity: .6; }
 .pnl-wildberries .rep-wrap { border-top: 3px solid var(--wb); } .pnl-ozon .rep-wrap { border-top: 3px solid var(--oz); }
 .pnl-wildberries table.rep thead th:not(.sticky-col) { color: #8a25cc; } .pnl-ozon table.rep thead th:not(.sticky-col) { color: var(--oz); }
 .mp-tabs .tab-all { font-weight: 600; }
+
+/* ---- v13: бейдж изменения всегда внизу карточки, карточки одной высоты ---- */
+.kpis { align-items: stretch; }
+.kpi { display: flex; flex-direction: column; }
+.kpi .kpi-value { margin: 2px 0 0; }
+.kpi-foot { margin-top: auto; padding-top: 6px; min-height: 26px; display: flex; align-items: flex-end; }
+.kpi .kpi-foot .kpi-delta { margin: 0; padding: 0 7px; font-size: 11px; line-height: 1.55; }
+.save-error { margin: 0 0 10px; }
