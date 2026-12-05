@@ -24,9 +24,9 @@ export function Kpi({ k, prevLabel }: { k: DashKpi; prevLabel: string }) {
   return (
     <div className="kpi has-tip" tabIndex={0} data-testid={`kpi-${k.code}`}>
       <div className="kpi-title">{k.name}</div>
-      <div className="kpi-row">
       <div className={`kpi-value ${shown.negative ? "neg" : ""} ${k.total === null ? "muted" : ""}`}>{shown.text}</div>
       {k.total === null && k.by_marketplace.some((m) => m.value !== null) && <div className="kpi-note">{k.by_marketplace.filter((m) => m.value !== null).map((m) => `${m.title}: ${formatCell(m.value, k).text}`).join(" · ")}</div>}
+      <div className="kpi-foot">                                                         {/* бейдж изменения — всегда внизу карточки, одинаково у всех */}
       {pc !== null && !/^-?0\.0+$/.test(pc) && (
         <div className={`kpi-delta ${isNegative(pc) ? "down" : "up"}`} title="Изменение к предыдущему периоду">
           <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true" focusable="false"><path d={isNegative(pc) ? "M5 9 1 2h8z" : "M5 1l4 7H1z"} fill="currentColor" /></svg>
@@ -41,6 +41,7 @@ export function Kpi({ k, prevLabel }: { k: DashKpi; prevLabel: string }) {
           <tr><th>{prevLabel}</th><td>{formatCell(k.previous, k).text}</td></tr>
         </tbody></table>
         {k.errors.map((e) => <p key={e} className="warn-text small">{e}</p>)}
+        <p className="muted small">Поле <code>{`{${k.code}}`}</code></p>
       </div>
     </div>
   );

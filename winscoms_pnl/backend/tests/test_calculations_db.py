@@ -536,6 +536,9 @@ async def test_general_fields_crud_lock_and_combined_report(world, maker):
     assert r.json()["expressions"] == {"wildberries": "{wb_rev}", "ozon": "{oz_rev}"} and r.json()["versions"] == {"wildberries": 1, "ozon": 1}
     assert (await general(world, "revenue", {"ozon": "x"})).status_code == 409                               # код занят
     assert (await general(world, "bad", {"wildberries": "[нет_поля] *"})).status_code == 422
+    bad = await ac.put(f"{A_}/general/revenue", headers=ah, json={"name": "Выручка", "expressions": {"wildberries": "{wb_rev}", "ozon": "{wb_only_code}"}})
+    assert bad.status_code == 422 and bad.json()["detail"]["message"].startswith("Ozon:") and "не сохранены" in bad.json()["detail"]["message"]     # какой маркетплейс не принял формулу
+    assert (await ac.get(f"{A_}/general")).json()[0]["expressions"] == {"wildberries": "{wb_rev}", "ozon": "{oz_rev}"}                                   # ничего не изменилось
     assert (await general(world, "empty", {})).status_code == 422                                           # нужна хотя бы одна формула
     assert [x["code"] for x in (await ac.get(f"{A_}/general")).json()] == ["revenue"]                       # неудачные ничего не оставили
     assert (await general(world, "wb_rev", {"wildberries": "1"})).status_code == 409                       # код занят обычным полем

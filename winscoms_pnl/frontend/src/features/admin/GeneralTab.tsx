@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../../api/client";
 import type { CalcDef, CalcDisplay, CalcOutput, CalcValidation, NegativeStyle } from "../../api/types";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Notice, Spinner } from "../../components/ui";
@@ -77,6 +77,7 @@ export default function GeneralTab({ onOpenReport }: { onOpenReport?: (report: s
 function GeneralEditor({ draft, onClose, onSaved, onOpenReport }: { draft: Draft; onClose: () => void; onSaved: (text: string) => void; onOpenReport?: (report: string) => void }) {
   const [d, setD] = useState<Draft>(draft);
   const [err, setErr] = useState<string | null>(null);
+  const errRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [checks, setChecks] = useState<Record<string, CalcValidation | "busy">>({});
   const set = (p: Partial<Draft["display"]>) => setD((x) => ({ ...x, display: { ...x.display, ...p } }));
@@ -86,6 +87,7 @@ function GeneralEditor({ draft, onClose, onSaved, onOpenReport }: { draft: Draft
   const own = useMemo(() => Object.fromEntries(MPS.map((m, i) => [m.id, (defs.data?.[i] ?? []).filter((x) => x.row_style !== "header" && x.code !== d.code)])), [defs.data, d.code]);
   const expr = (mp: string) => (d.same ? d.expressions.wildberries : d.expressions[mp]) ?? "";
   useEffect(() => { setChecks({}); }, [d.expressions, d.same]);
+  useEffect(() => { if (err) errRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" }); }, [err]);       // ошибка у кнопки «Сохранить» всегда в поле зрения
 
   const setExpr = (mp: string, v: string) => setD((x) => ({ ...x, expressions: { ...x.expressions, [mp]: v } }));
   const insert = (mp: string, code: string) => setExpr(mp, `${d.expressions[mp] ?? ""}${d.expressions[mp] && !/[\s(+\-*/]$/.test(d.expressions[mp]) ? " " : ""}{${code}}`);
@@ -118,7 +120,6 @@ function GeneralEditor({ draft, onClose, onSaved, onOpenReport }: { draft: Draft
   const valid = d.name.trim() && (!d.isNew || d.code.trim()) && (header || MPS.some((m) => expr(m.id).trim()));
   return (
     <Card title={d.isNew ? "Новое общее поле" : `Общее поле: ${d.name}`} className="calc-editor general-editor" actions={<Button onClick={onClose}>Закрыть</Button>}>
-      {err && <Notice kind="error">{err}</Notice>}
       <div className="form-two">
         <Field label="Название"><input value={d.name} maxLength={200} onChange={(e) => setD({ ...d, name: e.target.value })} /></Field>
         <Field label="Код (для ссылок {код})"><input value={d.code} disabled={!d.isNew} maxLength={64} placeholder="revenue" onChange={(e) => setD({ ...d, code: e.target.value.toLowerCase() })} /></Field>
@@ -128,7 +129,7 @@ function GeneralEditor({ draft, onClose, onSaved, onOpenReport }: { draft: Draft
       </div>
       {!header && (
         <div className="general-formulas">
-          <label className="check"><input type="checkbox" checked={d.same} onChange={(e) => setD({ ...d, same: e.target.checked })} /> Одна формула для всех маркетплейсов <span className="muted small">(например, <code>{"{revenue} - {cogs}"}</code> — ссылки на общие поля)</span></label>
+          <label className="check"><input type="checkbox" checked={d.same} onChange={(e) => setD({ ...d, same: e.target.checked })} /> Одна формула для всех маркетплейсов <span className="muted small">(ссылки <code>{"{код}"}</code> должны быть у обоих; если у маркетплейсов разные расходы — снимите галочку)</span></label>
           {MPS.filter((m) => !d.same || m.id === "wildberries").map((m) => {
             const chk = checks[m.id];
             return (
@@ -171,6 +172,7 @@ function GeneralEditor({ draft, onClose, onSaved, onOpenReport }: { draft: Draft
         )}
         {!header && <p className="muted small calc-sample">Так будет выглядеть −1 234,5: <b className={sample.negative ? "neg" : ""}>{sample.text}</b></p>}
       </fieldset>
+      <div ref={errRef} className="save-error">{err && <Notice kind="error">{err}</Notice>}</div>
       <div className="form-actions calc-actions">
         <Button variant="primary" disabled={busy || !valid} onClick={save}>{busy ? "Сохраняем…" : "Сохранить для всех маркетплейсов"}</Button>
         {!d.isNew && <Button variant="danger" disabled={busy} onClick={remove}>Удалить</Button>}
