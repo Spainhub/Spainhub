@@ -363,7 +363,7 @@ class OzonClient:
                 raise self._error_for(resp, daily=False)
             info = self._json(resp, "информация об отчёте")
             status = str(info.get("status", "")).lower()
-            if info.get("report_type") not in (None, "", REPORT_TYPE):
+            if str(info.get("report_type") or "").strip().upper() not in ("", REPORT_TYPE):       # регистр у Ozon разный: FINANCE_… и finance_…
                 raise BadRequest(f"Ozon вернул отчёт другого типа ({info.get('report_type')}), ожидался {REPORT_TYPE}.")
             if status in ("waiting", "processing"):
                 log.info("ozon report pending", extra={"ctx": {"attempt": attempt, "status": status}})

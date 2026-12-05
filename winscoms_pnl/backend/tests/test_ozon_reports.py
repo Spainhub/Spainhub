@@ -234,6 +234,8 @@ async def test_failed_wrong_type_expired_and_unsafe_links_are_handled():
     assert "E42" in e.value.message
     with pytest.raises(BadRequest):
         await fp(Ozon(months={"2026-08": [line(1)]}, report_type="SELLER_RETURNS").client(), 0)
+    page = await fp(Ozon(months={"2026-08": [line(1)]}, report_type="finance_realization_number").client(), 0)       # регистр типа отчёта не важен
+    assert page.records
     past = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
     with pytest.raises(TemporaryError):
         await fp(Ozon(months={"2026-08": [line(1)]}, expires=past).client(), 0)
