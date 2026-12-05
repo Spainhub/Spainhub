@@ -20,8 +20,9 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
   const isLine = (f: F) => f.line ?? f.output_type === "percent";         // линия — сравниваемый показатель (задаёт администратор); проценты — всегда линией
   const bars = data.fields.filter((f) => !isLine(f));
   const pcts = data.fields.filter(isLine);
-  const { zoom, setZoom } = useZoom(data.periods.length);
-  const periods = data.periods.slice(zoom.start, zoom.start + zoom.count);
+  const filled = data.periods.filter((p) => data.fields.some((f) => { const v = num(f.series[p]); return v !== null && v !== 0; }));      // колонки без данных (пустые месяцы) не рисуем
+  const { zoom, setZoom } = useZoom(filled.length);
+  const periods = filled.slice(zoom.start, zoom.start + zoom.count);
   const width = useWidth(box, periods.length);
   if (!periods.length || !data.fields.some((f) => Object.values(f.series).some((v) => v !== null))) return null;
 
@@ -95,7 +96,7 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
           </g>
         ))}
       </svg>
-      <ZoomBar n={data.periods.length} zoom={zoom} onChange={setZoom} label={`Масштаб и прокрутка: ${label}`} />
+      <ZoomBar n={filled.length} zoom={zoom} onChange={setZoom} label={`Масштаб и прокрутка: ${label}`} />
       {tip && (
         <div className="chart-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, (box.current?.clientWidth ?? 600) - 240), top: Math.max(0, tip.y - 12) }}>
           <b>{periodLabel(periods[tip.i])}</b>
