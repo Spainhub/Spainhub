@@ -418,3 +418,24 @@ def test_report_list_without_parsable_period_falls_back_to_requested_window_and_
     assert Ozon().client()._reports(httpx.Response(200, json=body), w) == [("R-9", *w)]                     # запрашивали месяц — отчёт относится к нему
     with pytest.raises(Exception, match=r"пример записи: .*R-9"):
         _list(body)                                                                                         # без окна — понятная ошибка с примером значений
+
+
+# ------------------------------- файл отчёта может быть CSV -------------------------------
+def csv_bytes(head, row, delim=",", enc="utf-8-sig") -> bytes:
+    return ("\r\n".join(delim.join("" if v is None else str(v) for v in line) for line in (head, [row.get(h) for h in head]))).encode(enc)
+
+
+@pytest.mark.parametrize("delim,enc", [(",", "utf-8-sig"), (";", "utf-8"), (";", "cp1251"), ("\t", "utf-8")])
+def test_csv_report_is_parsed_like_xlsx(delim, enc):
+    r = parse_realization_xlsx(csv_bytes(REAL_HEAD, REAL_ROW, delim, enc))[0]
+    assert r["item"] == {"sku": 111, "offer_id": "A-1", "name": "Товар", "barcode": "4600000000011"}
+    assert r["delivery_commission"]["amount"] == 3000 and r["delivery_commission"]["quantity"] == 3 and r["commission_ratio"] == 0.15
+    assert r == parse_realization_xlsx(table(REAL_HEAD, REAL_ROW))[0]                             # тот же результат, что и из XLSX
+
+
+def test_csv_with_comma_decimals_and_non_table_files_give_clear_errors():
+    r = parse_realization_xlsx(csv_bytes(REAL_HEAD, {**REAL_ROW, "delivery_commission_amount": "3 000,50", "commission_ratio": "15%"}, ";"))[0]
+    assert r["delivery_commission"]["amount"] == 3000.5 and r["commission_ratio"] == 0.15
+    for junk in (b"<html><body>Access denied</body></html>", b'{"error": "x"}', b"", b"\xd0\xcf\x11\xe0 old xls"):
+        with pytest.raises(ParseError):
+            parse_realization_xlsx(junk)
