@@ -36,6 +36,7 @@ class DisplayIn(BaseModel):
     in_combo: bool = False                     # комбинированная диаграмма (столбцы + линия)
     combo_line: bool = False                   # в диаграмме сравнения — линия, а не столбцы
     in_pie: bool = False                       # круговая диаграмма
+    in_dynamics: bool = False                  # диаграмма «Динамика»
 
 
 class FilterIn(BaseModel):
@@ -113,6 +114,7 @@ class DefOut(BaseModel):
     in_combo: bool
     combo_line: bool
     in_pie: bool
+    in_dynamics: bool
     is_general: bool
     filters: list
 

@@ -59,14 +59,23 @@ describe("дашборд: ключевые показатели и диагра�
     expect(t).toHaveTextContent("77%");                                                               // доля сегмента в столбце
   });
 
-  it("динамика без фильтров и переключателей: по первому показателю; проценты в динамику не попадают", async () => {
-    mockFetch(base({ [DASH]: dashboard({ kpis: [dashboard().kpis[1], dashboard().kpis[0]] }) }));      // первым идёт процентный «Маржа»
+  it("динамика: показатель выбирается из отмеченных в расчётах, проценты по частям не раскладываются, разбивка — по маркетплейсам и магазинам", async () => {
+    const f = (code: string, name: string, output_type: "currency" | "percent") => ({ code, name, color: null, unit: null, output_type, decimals: 0, series: { "2026-06": "10", "2026-07": "20" },
+      by_marketplace: { wildberries: { "2026-06": "6", "2026-07": "12" }, ozon: { "2026-06": "4", "2026-07": "8" } }, by_store: { s1: { "2026-06": "6", "2026-07": "12" }, s3: { "2026-06": "4", "2026-07": "8" } } });
+    mockFetch(base({ [DASH]: dashboard({ dynamics: { periods: ["2026-06", "2026-07"], fields: [f("revenue", "Выручка", "currency"), f("margin", "Маржа %", "percent")] } }) }));
     renderApp("/");
     expect(await screen.findByRole("img", { name: "Динамика: Выручка" })).toBeInTheDocument();
-    expect(screen.queryByRole("group", { name: "Показатель динамики" })).toBeNull();
     const card = screen.getByText("Динамика", { exact: true }).closest("section")!;
-    expect(within(card).queryByRole("button")).toBeNull();                                           // переключателей нет
-    expect(within(card).queryByRole("combobox")).toBeNull();
+    const split = within(card).getByRole("combobox", { name: "Разбивка динамики" });
+    const first = () => screen.getByRole("img", { name: /Динамика:/ }).querySelectorAll("g[data-bar]:first-of-type rect.seg");
+    expect(first()).toHaveLength(1);                                                                // итог по выборке
+    await userEvent.selectOptions(split, "marketplace");
+    expect(first()).toHaveLength(2);                                                                // Wildberries + Ozon
+    await userEvent.selectOptions(split, "store");
+    expect(first()).toHaveLength(2);                                                                // магазины s1 и s3
+    await userEvent.selectOptions(within(card).getByRole("combobox", { name: "Показатель динамики" }), "margin");
+    expect(await screen.findByRole("img", { name: "Динамика: Маржа %" })).toBeInTheDocument();
+    expect(within(card).getByRole("combobox", { name: "Разбивка динамики" })).toBeDisabled();       // процент — только итог
   });
 
   it("в диаграммах нет «н/д» и «нет данных»: у пустых элементов — ничего, строки без значения не попадают в подсказку", async () => {
@@ -226,6 +235,26 @@ describe("дашборд: магазин, комбинированная и кр
     { code: "revenue", name: "Выручка", color: null, unit: null, output_type: "currency" as const, decimals: 0 },
     { code: "costs", name: "Расходы", color: null, unit: null, output_type: "currency" as const, decimals: 0 },
   ], slices: [{ code: "profit", name: "Прибыль", color: "#23a26d", unit: null, output_type: "currency" as const, decimals: 0, value: "75000" }, { code: "costs", name: "Расходы", color: null, unit: null, output_type: "currency" as const, decimals: 0, value: "25000" }] };
+
+  it("сравнение по периодам: разбивка по маркетплейсам и магазинам; круговая — «Магазин» и доп. столбцы по отмеченным общим полям", async () => {
+    const combo = { periods: ["2026-06", "2026-07"], fields: [{ ...COMBO.fields[0], by_marketplace: { wildberries: { "2026-06": "60000", "2026-07": "90000" }, ozon: { "2026-06": "40000", "2026-07": "60000" } },
+      by_store: { s1: { "2026-06": "60000", "2026-07": "90000" }, s3: { "2026-06": "40000", "2026-07": "60000" } } }] };
+    mockFetch(base({ [DASH]: dashboard({ combo, pie: PIE, stores: dashboard().stores.map((s) => ({ ...s, values: { ...s.values, costs: "1000" } })) }) }));
+    renderApp("/");
+    const cmb = await screen.findByRole("img", { name: "Сравнение показателей по периодам" });
+    expect(cmb.querySelectorAll("rect[fill^='url(#']")).toHaveLength(2);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Разбивка сравнения" }), "marketplace");
+    const split = screen.getByRole("img", { name: "Сравнение показателей по периодам" });
+    expect(split.querySelectorAll("rect[fill^='url(#']")).toHaveLength(4);                       // 2 маркетплейса × 2 периода
+    const legend = within(split.closest(".chart") as HTMLElement).getByRole("list");
+    expect(legend).toHaveTextContent("Выручка · Wildberries");
+    expect(legend).toHaveTextContent("Выручка · Ozon");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Разбивка сравнения" }), "store");
+    expect(within(screen.getByRole("img", { name: "Сравнение показателей по периодам" }).closest(".chart") as HTMLElement).getByRole("list")).toHaveTextContent("Выручка · WB основной");
+    const pie = document.querySelector(".pie") as HTMLElement;
+    expect(within(pie).getByText("Магазин")).toBeInTheDocument();                                // колонка «Магазин» остаётся
+    expect(within(pie).getAllByText("Расходы").length).toBeGreaterThan(0);                       // второе отмеченное поле — отдельный столбец
+  });
 
   it("комбинированная диаграмма (столбцы с градиентом + линия) и круговая показываются, когда есть значения", async () => {
     mockFetch(base({ [DASH]: dashboard({ combo: COMBO, pie: PIE }) }));

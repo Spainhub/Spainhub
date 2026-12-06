@@ -28,6 +28,8 @@ export default function PieChart({ data, label, nameHeader = "Название",
     return { s, i, d: slices.length === 1 ? "" : `M${x1},${y1} A${R},${R} 0 ${big} 1 ${x2},${y2} L${xi2},${yi2} A${RI},${RI} 0 ${big} 0 ${xi1},${yi1} Z` };
   });
   const show = (e: { clientX: number; clientY: number }, s: S) => { const r = box.current?.getBoundingClientRect(); if (r) setTip({ s, x: e.clientX - r.left, y: e.clientY - r.top }); };
+  const extras = data.extras ?? [];
+  const cols = { gridTemplateColumns: `14px minmax(0,1fr) auto${extras.map(() => " auto").join("")} 52px` };
   const share = (s: S) => `${((Number(s.value) / total) * 100).toFixed(1).replace(".", ",")}%`;
   return (
     <div className="pie" ref={box} onMouseLeave={() => setTip(null)}>
@@ -44,8 +46,8 @@ export default function PieChart({ data, label, nameHeader = "Название",
         <text x={C} y={C + 7} textAnchor="middle" className="donut-total">{compact(total)}</text>
       </svg>
       <ul className="pie-legend">
-        <li className="pie-head" aria-hidden="true"><span /><span>{nameHeader}</span><span className="pie-val">{valueHeader}</span><span className="pie-share">Доля</span></li>
-        {slices.map((s, i) => <li key={s.code}><i className="sw" style={{ background: gradientCss(color(s, i)) }} /><span className="pie-name">{s.name}{s.sub && <span className="pie-sub" style={s.subColor ? { color: s.subColor, opacity: 0.85 } : undefined}> {s.sub}</span>}</span><span className="pie-val">{formatCell(s.value, { ...s, negative_style: "plain" }).text}</span><span className="muted small pie-share">{share(s)}</span></li>)}
+        <li className="pie-head" aria-hidden="true" style={cols}><span /><span>{nameHeader}</span><span className="pie-val">{valueHeader}</span>{extras.map((e) => <span key={e.code} className="pie-val">{e.name}</span>)}<span className="pie-share">Доля</span></li>
+        {slices.map((s, i) => <li key={s.code} style={cols}><i className="sw" style={{ background: gradientCss(color(s, i)) }} /><span className="pie-name">{s.name}{s.sub && <span className="pie-sub" style={s.subColor ? { color: s.subColor, opacity: 0.85 } : undefined}> {s.sub}</span>}</span><span className="pie-val">{formatCell(s.value, { ...s, negative_style: "plain" }).text}</span>{extras.map((e) => <span key={e.code} className="pie-val">{formatCell(s.extra?.[e.code], { ...e, negative_style: "plain" }).text}</span>)}<span className="muted small pie-share">{share(s)}</span></li>)}
       </ul>
       {tip && (
         <div className="chart-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, (box.current?.clientWidth ?? 400) - 230), top: Math.max(0, tip.y - 12) }}>
