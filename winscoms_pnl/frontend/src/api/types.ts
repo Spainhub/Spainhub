@@ -28,7 +28,7 @@ export type NegativeStyle = "red" | "parens" | "plain";
 /** Как показывается строка (настраивает администратор); на сам расчёт не влияет. */
 export interface CalcDisplay {
   output_type: CalcOutput; row_style: RowStyle; level: number; decimals: number | null; unit: string | null; negative_style: NegativeStyle;
-  show_total: boolean; description: string | null; color: string | null; on_dashboard: boolean; in_chart: boolean; in_combo: boolean; combo_line: boolean; in_pie: boolean; in_dynamics: boolean;
+  show_total: boolean; description: string | null; color: string | null; on_dashboard: boolean; in_chart: boolean; in_combo: boolean; combo_line: boolean; in_pie: boolean; in_dynamics: boolean; hidden: boolean;
 }
 export type FilterOp = "=" | "<>" | ">" | ">=" | "<" | "<=" | "in";
 export interface CalcFilter { field: string; op: FilterOp; value: string }

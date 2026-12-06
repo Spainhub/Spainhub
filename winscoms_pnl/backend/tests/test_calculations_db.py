@@ -632,3 +632,22 @@ async def test_percent_is_recomputed_over_totals_and_dynamics_has_three_slices(w
     assert [f["code"] for f in wb["dynamics"]["fields"]] == ["rev", "profit", "margin"]
     one = (await c.get(url, params={**q, "account_ids": str(s1)})).json()
     assert {f["code"]: f for f in one["dynamics"]["fields"]}["rev"]["series"]["2026-07"] == "250.00"
+
+
+async def test_hidden_fields_are_computed_and_referenced_but_not_shown(world, maker):
+    """Служебное поле маркетплейса: не в отчёте и не в диаграммах, но на него можно ссылаться из общей формулы."""
+    org = world["a"]["id"]
+    c, _ = world["ua"]
+    await seed(maker, org, "wildberries", [P(100, 2, pay="150")])
+    await seed(maker, org, "ozon", [{"_day": "2026-07-05", "rowNumber": 1, "delivery_commission": {"amount": 1000}, "return_commission": {"amount": 100}}])
+    assert (await define2(world, "wb_rev", "[retailPriceWithDisc] * [quantity]", name="Выручка WB", hidden=True, on_dashboard=True)).status_code == 201
+    assert (await define2(world, "oz_rev", "[delivery_commission.amount] - [return_commission.amount]", name="Выручка Ozon", hidden=True, report="ozon")).status_code == 201
+    assert (await general(world, "total_rev", {"wildberries": "{wb_rev}", "ozon": "{oz_rev}"}, name="Общая выручка", on_dashboard=True)).status_code == 201
+    f, _ = await values(world, world["a"])
+    assert set(f) == {"total_rev"}                                                                      # служебное поле в P&L маркетплейса не показано
+    allv = (await c.get(f"/api/v1/orgs/{org}/reports/calculations", params={"marketplace": "all", "date_from": "2026-07-01", "date_to": "2026-07-31", "granularity": "total"})).json()
+    assert {x["code"]: x["values"]["total"] for x in allv["fields"]} == {"total_rev": "1100.00"}      # 200 + 900, без дублей
+    defs = {x["code"]: x for x in (await world["admin"][0].get(f"{A}/wildberries/definitions")).json()}
+    assert defs["wb_rev"]["hidden"] is True and defs["wb_rev"]["on_dashboard"] is False                  # флаги диаграмм у служебного сняты
+    d = (await c.get(f"/api/v1/orgs/{org}/reports/dashboard", params={"date_from": "2026-07-01", "date_to": "2026-07-31", "granularity": "month"})).json()
+    assert [k["code"] for k in d["kpis"]] == ["total_rev"] and d["kpis"][0]["total"] == "1100.00"

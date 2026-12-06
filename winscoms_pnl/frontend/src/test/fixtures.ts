@@ -11,7 +11,7 @@ export const me = (role: "admin" | "member" | "viewer" = "admin", platform = fal
 
 export const display = (over: Partial<CalcDisplay> = {}): CalcDisplay => ({
   output_type: "number", row_style: "normal", level: 0, decimals: null, unit: null, negative_style: "red", show_total: true,
-  description: null, color: null, on_dashboard: false, in_chart: false, in_combo: false, combo_line: false, in_pie: false, in_dynamics: false, ...over,
+  description: null, color: null, on_dashboard: false, in_chart: false, in_combo: false, combo_line: false, in_pie: false, in_dynamics: false, hidden: false, ...over,
 });
 
 export const row = (code: string, name: string, values: Record<string, string | null>, over: Partial<CalcDisplay> & { error?: string | null } = {}): CalcRow => {

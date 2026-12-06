@@ -37,6 +37,7 @@ class DisplayIn(BaseModel):
     combo_line: bool = False                   # в диаграмме сравнения — линия, а не столбцы
     in_pie: bool = False                       # круговая диаграмма
     in_dynamics: bool = False                  # диаграмма «Динамика»
+    hidden: bool = False                       # служебное поле: не показывается в отчётах и диаграммах, но доступно по {код}
 
 
 class FilterIn(BaseModel):
@@ -115,6 +116,7 @@ class DefOut(BaseModel):
     combo_line: bool
     in_pie: bool
     in_dynamics: bool
+    hidden: bool
     is_general: bool
     filters: list
 
@@ -308,7 +310,8 @@ async def _values(db, org_id, marketplace: str, d1: date, d2: date, granularity:
     if marketplace == ALL:
         return await combined.evaluate_all(db, org_id=org_id, d1=d1, d2=d2, granularity=granularity, account_id=accounts, row_filters=rows)
     svc.check_report(marketplace)
-    return await svc.evaluate(db, org_id=org_id, report=marketplace, d1=d1, d2=d2, granularity=granularity, account_id=accounts, row_filters=rows)
+    r = await svc.evaluate(db, org_id=org_id, report=marketplace, d1=d1, d2=d2, granularity=granularity, account_id=accounts, row_filters=rows)
+    return {**r, "fields": [f for f in r["fields"] if not f.get("hidden")]}                  # служебные поля в отчёт не попадают
 
 
 @org_router.get("/reports/calculations")

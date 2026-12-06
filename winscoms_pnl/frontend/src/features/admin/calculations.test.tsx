@@ -280,6 +280,27 @@ describe("вкладка «Общие формулы»", () => {
     expect(JSON.parse(String(calls.find((c) => c.method === "POST")!.init?.body)).expressions).toEqual({ wildberries: "[quantity]", ozon: "[delivery_commission.amount]" });
   });
 
+  it("«Одна формула для всех»: видны поля данных обоих маркетплейсов; служебное поле маркетплейса сохраняется с флагом hidden", async () => {
+    const { calls } = mockFetch({ ...routes([def({ code: "wb_rev", name: "Выручка WB", hidden: true })]), [`GET ${G}`]: [], [`POST ${A}/wildberries/definitions`]: def(), [`POST ${A}/wildberries/validate`]: { ok: true, mode: "row", mode_hint: "Построчно", fields: [], calcs: [] } });
+    await openTab();
+    await userEvent.click(screen.getByRole("tab", { name: "Общие формулы" }));
+    await userEvent.click(await screen.findByRole("button", { name: "+ Новое поле" }));
+    await userEvent.click(screen.getByLabelText(/Одна формула для всех маркетплейсов/));
+    expect(await screen.findByRole("button", { name: "[delivery_commission.amount]" })).toBeInTheDocument();     // поле Ozon доступно и при одной формуле
+    expect(screen.getByRole("button", { name: "[quantity]" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "{wb_rev}" })).toBeInTheDocument();                                 // служебное поле можно использовать в формуле
+    await userEvent.click(screen.getByRole("tab", { name: "Wildberries" }));
+    await userEvent.click(await screen.findByRole("button", { name: "+ Новое поле" }));
+    await userEvent.type(screen.getByLabelText("Название"), "Служебная");
+    await userEvent.type(screen.getByLabelText(/^Код/), "svc");
+    await userEvent.type(screen.getByLabelText("Формула"), "[[quantity]");
+    await userEvent.click(screen.getByLabelText(/Служебное: не показывать/));
+    expect(await screen.findByText(/Формула корректна/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.pathname.endsWith("/wildberries/definitions"))).toBe(true));
+    expect(JSON.parse(String(calls.find((c) => c.method === "POST" && c.url.pathname.endsWith("/wildberries/definitions"))!.init?.body))).toMatchObject({ hidden: true });
+  });
+
   it("в списке строк отчёта общее поле помечено и ведёт на вкладку «Общие формулы»", async () => {
     mockFetch({ ...routes([def({ code: "revenue", name: "Выручка", is_general: true })]), [`GET ${G}`]: [REV] });
     await openTab();
