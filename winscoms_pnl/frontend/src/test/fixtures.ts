@@ -11,7 +11,7 @@ export const me = (role: "admin" | "member" | "viewer" = "admin", platform = fal
 
 export const display = (over: Partial<CalcDisplay> = {}): CalcDisplay => ({
   output_type: "number", row_style: "normal", level: 0, decimals: null, unit: null, negative_style: "red", show_total: true,
-  description: null, color: null, on_dashboard: false, in_chart: false, in_combo: false, combo_line: false, in_pie: false, ...over,
+  description: null, color: null, on_dashboard: false, in_chart: false, in_combo: false, combo_line: false, in_pie: false, in_dynamics: false, ...over,
 });
 
 export const row = (code: string, name: string, values: Record<string, string | null>, over: Partial<CalcDisplay> & { error?: string | null } = {}): CalcRow => {
@@ -26,7 +26,7 @@ export const kpi = (over: Partial<DashKpi> & { code: string; name: string }): Da
   by_marketplace: [], series: {}, series_by_marketplace: {}, ...over,
 });
 
-export const dashboard = (over: Partial<Dashboard> = {}): Dashboard => ({
+const dashboardBase = (over: Partial<Dashboard> = {}): Dashboard => ({
   date_from: "2026-07-01", date_to: "2026-07-31", previous_from: "2026-05-31", previous_to: "2026-06-30", granularity: "month", periods: ["2026-06", "2026-07"],
   has_formulas: true, has_data: true, combo: null, pie: null,
   kpis: [
@@ -47,6 +47,18 @@ export const dashboard = (over: Partial<Dashboard> = {}): Dashboard => ({
   ],
   ...over,
 });
+
+/** Дашборд; «Динамика» по умолчанию строится из виджетов без процентов (как поля с отметкой «Динамика»), по маркетплейсам и магазинам. */
+export const dashboard = (over: Partial<Dashboard> = {}): Dashboard => {
+  const d = dashboardBase(over);
+  if (over.dynamics !== undefined) return d;
+  const fields = d.kpis.filter((k) => k.output_type !== "percent").map((k) => ({
+    code: k.code, name: k.name, color: k.color, unit: k.unit, output_type: k.output_type, decimals: k.decimals, series: k.series,
+    by_marketplace: k.series_by_marketplace,
+    by_store: Object.fromEntries(d.stores.filter((st) => st.values[k.code] != null).map((st) => [st.id, { [d.periods[d.periods.length - 1]]: st.values[k.code] ?? null }])),
+  }));
+  return { ...d, dynamics: fields.length ? { periods: d.periods, fields } : null };
+};
 
 /** Простой роутер для подмены fetch: ключ "METHOD /path" → ответ либо функция. */
 type Handler = unknown | ((url: URL, init?: RequestInit) => unknown);

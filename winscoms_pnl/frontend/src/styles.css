@@ -572,3 +572,8 @@ input.flt-text::placeholder { color: inherit; opacity: .6; }
 .kpi-foot { margin-top: auto; padding-top: 6px; min-height: 26px; display: flex; align-items: flex-end; }
 .kpi .kpi-foot .kpi-delta { margin: 0; padding: 0 7px; font-size: 11px; line-height: 1.55; }
 .save-error { margin: 0 0 10px; }
+
+/* ---- v14: меню остаётся на месте при прокрутке; разбивка диаграмм ---- */
+@media (min-width: 861px) { .sidenav { position: sticky; top: 56px; align-self: start; height: calc(100vh - 56px); overflow-y: auto; } }
+.card-actions .chart-split { height: 30px; font-size: 13px; padding: 0 28px 0 10px; max-width: 220px; }
+.card-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }

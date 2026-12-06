@@ -13,7 +13,7 @@ const OUTPUTS: { id: CalcOutput; title: string }[] = [{ id: "currency", title: "
 interface Draft { isNew: boolean; code: string; name: string; output_type: CalcOutput; is_active: boolean; display: GeneralField["display"]; expressions: Record<string, string>; same: boolean }
 const blank = (): Draft => ({
   isNew: true, code: "", name: "", output_type: "currency", is_active: true, expressions: { wildberries: "", ozon: "" }, same: false,
-  display: { row_style: "normal", level: 0, decimals: null, unit: "₽", negative_style: "red", show_total: true, description: null, color: null, on_dashboard: false, in_chart: false, in_combo: false, combo_line: false, in_pie: false },
+  display: { row_style: "normal", level: 0, decimals: null, unit: "₽", negative_style: "red", show_total: true, description: null, color: null, on_dashboard: false, in_chart: false, in_combo: false, combo_line: false, in_pie: false, in_dynamics: false },
 });
 const fromField = (f: GeneralField): Draft => ({ isNew: false, code: f.code, name: f.name, output_type: f.output_type, is_active: f.is_active, display: { ...f.display }, expressions: { wildberries: "", ozon: "", ...f.expressions },
   same: !!f.expressions.wildberries && f.expressions.wildberries === f.expressions.ozon });
@@ -60,7 +60,7 @@ export default function GeneralTab({ onOpenReport }: { onOpenReport?: (report: s
                   <div className="calc-tags">
                     <span className="muted small">{f.display.row_style === "header" ? "заголовок раздела" : `{${f.code}}`}</span>
                     {MPS.filter((m) => f.expressions[m.id]).map((m) => <span key={m.id} className={`mp-chip ${m.id === "ozon" ? "oz" : "wb"}`}>{m.title}</span>)}
-                    {!f.is_active && <Badge>выключено</Badge>}{f.display.on_dashboard && <Badge tone="accent">виджет</Badge>}{f.display.in_chart && <Badge tone="neutral">по магазинам</Badge>}{f.display.in_combo && <Badge tone="neutral">сравнение</Badge>}{f.display.in_pie && <Badge tone="neutral">круговая</Badge>}
+                    {!f.is_active && <Badge>выключено</Badge>}{f.display.on_dashboard && <Badge tone="accent">виджет</Badge>}{f.display.in_chart && <Badge tone="neutral">по магазинам</Badge>}{f.display.in_combo && <Badge tone="neutral">сравнение</Badge>}{f.display.in_pie && <Badge tone="neutral">круговая</Badge>}{f.display.in_dynamics && <Badge tone="neutral">динамика</Badge>}
                   </div>
                 </li>
               ))}
@@ -167,6 +167,7 @@ function GeneralEditor({ draft, onClose, onSaved, onOpenReport }: { draft: Draft
             <label className="check"><input type="checkbox" checked={d.display.in_combo} onChange={(e) => set({ in_combo: e.target.checked })} /> Добавить в диаграмму сравнения</label>
             {d.display.in_combo && <label className="check"><input type="checkbox" checked={d.display.combo_line} onChange={(e) => set({ combo_line: e.target.checked })} /> Сравниваемый показатель — линией</label>}
             <label className="check"><input type="checkbox" checked={d.display.in_pie} onChange={(e) => set({ in_pie: e.target.checked })} /> Добавить в круговую диаграмму</label>
+            <label className="check"><input type="checkbox" checked={d.display.in_dynamics} onChange={(e) => set({ in_dynamics: e.target.checked })} /> Добавить в диаграмму «Динамика»</label>
             <label className="check"><input type="checkbox" checked={d.display.in_chart} onChange={(e) => set({ in_chart: e.target.checked })} /> Добавить в диаграмму «по магазинам»</label>
           </div>
         )}

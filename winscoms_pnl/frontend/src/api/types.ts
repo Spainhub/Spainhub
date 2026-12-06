@@ -28,7 +28,7 @@ export type NegativeStyle = "red" | "parens" | "plain";
 /** Как показывается строка (настраивает администратор); на сам расчёт не влияет. */
 export interface CalcDisplay {
   output_type: CalcOutput; row_style: RowStyle; level: number; decimals: number | null; unit: string | null; negative_style: NegativeStyle;
-  show_total: boolean; description: string | null; color: string | null; on_dashboard: boolean; in_chart: boolean; in_combo: boolean; combo_line: boolean; in_pie: boolean;
+  show_total: boolean; description: string | null; color: string | null; on_dashboard: boolean; in_chart: boolean; in_combo: boolean; combo_line: boolean; in_pie: boolean; in_dynamics: boolean;
 }
 export type FilterOp = "=" | "<>" | ">" | ">=" | "<" | "<=" | "in";
 export interface CalcFilter { field: string; op: FilterOp; value: string }
@@ -47,13 +47,16 @@ export interface DashKpi {
 }
 export interface DashChartField { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null }
 export interface DashStore { id: string; name: string; marketplace: Marketplace; title: string; values: Record<string, string | null> }
-export interface DashCombo { periods: string[]; fields: { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null; line?: boolean; series: Record<string, string | null> }[] }
+export type DashSeries = Record<string, string | null>;
+/** Ряд по периодам: итог по выборке + срезы по маркетплейсам и по магазинам (для разбивки в диаграммах). */
+export interface DashSeriesField { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null; line?: boolean; series: DashSeries; by_marketplace?: Record<string, DashSeries>; by_store?: Record<string, DashSeries> }
+export interface DashCombo { periods: string[]; fields: DashSeriesField[] }
 export type DashPieField = { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null };
-export interface DashPie { fields?: DashPieField[]; slices: { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null; value: string; sub?: string; subColor?: string }[] }
+export interface DashPie { fields?: DashPieField[]; slices: { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null; value: string; sub?: string; subColor?: string; extra?: Record<string, string | null> }[]; extras?: DashPieField[] }
 export interface Dashboard {
   date_from: string; date_to: string; previous_from: string; previous_to: string; granularity: "total" | "day" | "week" | "month" | "quarter"; periods: string[];
   has_formulas: boolean; has_data: boolean; account_id?: string | null; kpis: DashKpi[]; chart_fields: DashChartField[]; stores: DashStore[];
-  combo: DashCombo | null; pie: DashPie | null;
+  combo: DashCombo | null; dynamics?: DashCombo | null; pie: DashPie | null;
 }
 
 export type ReportFilterKind = "select" | "text";

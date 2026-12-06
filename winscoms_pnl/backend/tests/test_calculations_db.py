@@ -312,7 +312,7 @@ async def test_dashboard_is_built_only_from_formulas(world, maker):
     assert "comm" not in k                                                                 # не помечено «на дашборде»
     assert [f["code"] for f in d["chart_fields"]] == ["revenue"]                            # в сводке по всем маркетплейсам — только общие поля
     wb_only = (await c.get(url, params={**q, "marketplace": "wildberries"})).json()
-    assert [f["code"] for f in wb_only["chart_fields"]] == ["revenue", "comm"]              # выбран один маркетплейс — добавляются и его собственные поля
+    assert [f["code"] for f in wb_only["chart_fields"]] == ["revenue"]                       # «По магазинам» — всегда только общие формулы
     by = {(s["marketplace"], s["name"]): s["values"] for s in d["stores"]}
     assert len(d["stores"]) == 3                                                           # каждый магазин — отдельный столбец
     assert sorted(v["revenue"] for s, v in by.items() if s[0] == "wildberries") == ["10.00", "250.00"]
@@ -391,10 +391,10 @@ async def test_dashboard_store_filter_combo_and_pie(world, maker):
     url = f"/api/v1/orgs/{org}/reports/dashboard"
     s1 = await seed(maker, org, "wildberries", [P(100, 2, pay="150"), P(50, 1, pay="40")], name="WB-1")
     s2 = await seed(maker, org, "wildberries", [P(10, 1, pay="5")], name="WB-2")
-    await define2(world, "revenue", "[retailPriceWithDisc] * [quantity]", name="Выручка", on_dashboard=True, in_chart=True, in_combo=True, in_pie=True, color="#336699")
-    await define2(world, "payout", "SUM([forPay])", name="К выплате", in_combo=True, in_pie=True)
+    await general(world, "revenue", {"wildberries": "[retailPriceWithDisc] * [quantity]"}, name="Выручка", on_dashboard=True, in_chart=True, in_combo=True, in_pie=True, color="#336699")
+    await general(world, "payout", {"wildberries": "SUM([forPay])"}, name="К выплате", in_combo=True, in_pie=True)
     await define2(world, "margin", "SUM([forPay]) / ([retailPriceWithDisc] * [quantity]) * 100", name="Маржа", output_type="percent", in_combo=True)
-    await define2(world, "neg", "0 - SUM([forPay])", name="Минус", in_pie=True)
+    await general(world, "neg", {"wildberries": "0 - SUM([forPay])"}, name="Минус", in_pie=True)
     d = (await c.get(url, params=q)).json()
     assert d["account_ids"] == [] and len(d["stores"]) == 2                                   # по умолчанию — все магазины
     assert {x["code"]: x["total"] for x in d["kpis"]} == {"revenue": "260.00"}
@@ -590,3 +590,45 @@ async def test_available_granularities_follow_loaded_data(world, maker, owner_ma
     assert (await get()).json()["granularities"] == ["month", "total"]                                                     # все магазины: пересечение
     assert (await get(marketplace="wildberries")).json()["granularities"][0] == "day"
     assert (await get(marketplace="nope")).status_code == 422
+
+
+async def test_percent_is_recomputed_over_totals_and_dynamics_has_three_slices(world, maker):
+    """«Маржа %» по всем маркетплейсам = итог прибыли / итог выручки (а не «—» и не среднее); динамика и сравнение — итог, по маркетплейсам, по магазинам."""
+    org = world["a"]["id"]
+    c, _ = world["ua"]
+    ac, ah, _ = world["admin"]
+    q = {"date_from": "2026-07-01", "date_to": "2026-07-31", "granularity": "month"}
+    url = f"/api/v1/orgs/{org}/reports/dashboard"
+    s1 = await seed(maker, org, "wildberries", [P(100, 2, pay="150"), P(50, 1, pay="40")], name="WB-1")      # выручка 250
+    await seed(maker, org, "ozon", [{"_day": "2026-07-05", "rowNumber": 1, "delivery_commission": {"amount": 1000}, "return_commission": {"amount": 100}}], name="OZ-1")   # 900
+    ex = {"wildberries": "[retailPriceWithDisc] * [quantity]", "ozon": "[delivery_commission.amount] - [return_commission.amount]"}
+    assert (await general(world, "rev", ex, name="Выручка", on_dashboard=True, in_chart=True, in_pie=True, in_dynamics=True, in_combo=True)).status_code == 201
+    pr = {"wildberries": "{rev} / 5", "ozon": "{rev} / 5"}                                                 # прибыль = 20 % выручки в обоих (для простоты проверки)
+    assert (await general(world, "profit", pr, name="Прибыль", on_dashboard=True, in_dynamics=True, in_combo=True, in_pie=True)).status_code == 201
+    same = {"wildberries": "{profit} / {rev} * 100", "ozon": "{profit} / {rev} * 100"}
+    assert (await general(world, "margin", same, name="Маржа %", output_type="percent", on_dashboard=True, in_dynamics=True, in_combo=True)).status_code == 201
+    d = (await c.get(url, params=q)).json()
+    k = {x["code"]: x for x in d["kpis"]}
+    assert k["margin"]["total"] == "20.00"                                                                # пересчёт над итогами, не «—»
+    assert {m["marketplace"]: m["value"] for m in k["margin"]["by_marketplace"]} == {"wildberries": "20.00", "ozon": "20.00"}
+    assert k["margin"]["series"]["2026-07"] == "20.00" and k["margin"]["previous"] is None
+    dyn = {f["code"]: f for f in d["dynamics"]["fields"]}
+    assert set(dyn) == {"rev", "profit", "margin"} and dyn["rev"]["series"]["2026-07"] == "1150.00"
+    assert dyn["rev"]["by_marketplace"] == {"wildberries": {"2026-07": "250.00"}, "ozon": {"2026-07": "900.00"}}
+    assert sorted(v["2026-07"] for v in dyn["rev"]["by_store"].values()) == ["250.00", "900.00"]
+    assert {f["code"] for f in d["combo"]["fields"]} == {"rev", "profit", "margin"} and all("by_store" in f for f in d["combo"]["fields"])
+    assert [f["code"] for f in d["pie"]["fields"]] == ["rev", "profit"]                                    # столбцы круговой — общие неотрицательные суммы
+    # разные формулы у маркетплейсов: процент всё равно считается, если ссылается только на общие поля
+    assert (await ac.put(f"{A}/general/margin", headers=ah, json={"name": "Маржа %", "output_type": "percent", "on_dashboard": True, "in_dynamics": True,
+                                                                 "expressions": {"wildberries": "{profit} / {rev} * 100", "ozon": "{profit} / {rev} * 100 + 0"}})).status_code == 200
+    d = (await c.get(url, params=q)).json()
+    assert {x["code"]: x for x in d["kpis"]}["margin"]["total"] is None                                    # формулы различаются — честно «—»
+    # P&L «Все»: тот же пересчёт
+    allv = (await c.get(f"/api/v1/orgs/{org}/reports/calculations", params={**q, "marketplace": "all"})).json()
+    assert {f["code"]: f["values"]["total"] for f in allv["fields"]}["profit"] == "230.00"
+    # фильтр по маркетплейсу: показывает собственное значение, фильтр по магазину — только его
+    wb = (await c.get(url, params={**q, "marketplace": "wildberries"})).json()
+    assert {x["code"]: x for x in wb["kpis"]}["margin"]["total"] == "20.00"
+    assert [f["code"] for f in wb["dynamics"]["fields"]] == ["rev", "profit", "margin"]
+    one = (await c.get(url, params={**q, "account_ids": str(s1)})).json()
+    assert {f["code"]: f for f in one["dynamics"]["fields"]}["rev"]["series"]["2026-07"] == "250.00"

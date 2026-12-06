@@ -27,7 +27,7 @@ _cache: dict[str, tuple[float, dict[str, FieldInfo]]] = {}
 
 
 DISPLAY_DEFAULTS = {"row_style": "normal", "level": 0, "decimals": None, "unit": None, "negative_style": "red", "show_total": True,
-                    "description": None, "color": None, "on_dashboard": False, "in_chart": False, "in_combo": False, "combo_line": False, "in_pie": False}
+                    "description": None, "color": None, "on_dashboard": False, "in_chart": False, "in_combo": False, "combo_line": False, "in_pie": False, "in_dynamics": False}
 ROW_STYLES = ("normal", "subtotal", "header", "memo")
 NEGATIVE_STYLES = ("red", "parens", "plain")
 
@@ -47,10 +47,10 @@ def clean_display(raw: dict | None) -> dict:
     d["description"] = (d["description"] or "").strip()[:500] or None
     if d["color"] is not None and not re.fullmatch(r"#[0-9a-fA-F]{6}", d["color"] or ""):
         raise HTTPException(422, "Цвет — в формате #rrggbb")
-    for k in ("show_total", "on_dashboard", "in_chart", "in_combo", "combo_line", "in_pie"):
+    for k in ("show_total", "on_dashboard", "in_chart", "in_combo", "combo_line", "in_pie", "in_dynamics"):
         d[k] = bool(d[k])
     if d["row_style"] == "header":                                  # заголовок раздела — без значений
-        d.update(on_dashboard=False, in_chart=False, in_combo=False, combo_line=False, in_pie=False, show_total=False)
+        d.update(on_dashboard=False, in_chart=False, in_combo=False, combo_line=False, in_pie=False, in_dynamics=False, show_total=False)
     return d
 
 

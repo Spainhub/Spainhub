@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import type { DashKpi, Dashboard as Dash } from "../../api/types";
@@ -13,8 +13,9 @@ import { formatCell } from "../../utils/calcFormat";
 import { isNegative, pctChange } from "../../utils/decimal";
 import { formatDate, formatPercent, periodLabel } from "../../utils/format";
 import SetupChecklist from "./SetupChecklist";
+import { MP_COLORS, SPLITS, Split, parts, splitFields } from "./breakdown";
 
-export const MP_COLORS: Record<string, string> = { wildberries: "#a23ee6", ozon: "#1d6bff" };
+export { MP_COLORS };
 const num = (v: string | null | undefined) => (v === null || v === undefined ? null : Number(v));
 
 /** Ключевой показатель: итог по всем магазинам; подробности (по маркетплейсам, прошлый период) — во всплывающей подсказке. */
@@ -55,7 +56,9 @@ export default function Dashboard() {
     [org, period.from, period.to, period.gran, stores, dashMp, filtersJson], valid);
   const d = valid ? q.data : null;
   const noAccounts = q.errorStatus === 409;
-  const dynKpis = useMemo(() => (d?.kpis ?? []).filter((k) => k.output_type !== "percent"), [d]);
+  const [dynCode, setDynCode] = useState("");
+  const [dynSplit, setDynSplit] = useState<Split>("total");
+  const [cmpSplit, setCmpSplit] = useState<Split>("total");
 
   const storeBars: BarItem[] = useMemo(() => {
     if (!d) return [];
@@ -69,18 +72,29 @@ export default function Dashboard() {
   const pieField = pieFields[0];                                     // показатель круговой — первое поле с отметкой «круговая» (порядок задаёт администратор)
   const storePie: Dash["pie"] = useMemo(() => {                    // круговая: доля каждого магазина в итоге выбранного показателя
     if (!d || !pieField) return null;
-    const slices = d.stores.map((s, i) => ({ code: s.id, name: s.name, color: PALETTE[i % PALETTE.length], unit: pieField.unit, output_type: pieField.output_type, decimals: pieField.decimals, value: s.values[pieField.code] ?? "0", sub: s.title, subColor: MP_COLORS[s.marketplace] }));
-    return { slices };
-  }, [d, pieField]);
+    const extras = pieFields.slice(1);                                  // остальные отмеченные поля — отдельные столбцы справа от «Доли»
+    const slices = d.stores.map((s, i) => ({ code: s.id, name: s.name, color: PALETTE[i % PALETTE.length], unit: pieField.unit, output_type: pieField.output_type, decimals: pieField.decimals, value: s.values[pieField.code] ?? "0", sub: s.title, subColor: MP_COLORS[s.marketplace],
+      extra: Object.fromEntries(extras.map((e) => [e.code, s.values[e.code] ?? null])) }));
+    return { slices, extras };
+  }, [d, pieField, pieFields]);
 
-  const kpi = dynKpis[0];                                         // динамика — по первому виджету (без переключателей)
+  const dynFields = useMemo(() => d?.dynamics?.fields ?? [], [d]);
+  const dyn = dynFields.find((f) => f.code === dynCode) ?? dynFields[0];     // динамика — выбранное поле; по умолчанию первое отмеченное
+  const split: Split = dyn?.output_type === "percent" ? "total" : dynSplit;   // проценты по частям не складываются в столбец — только итог
   const dynBars: BarItem[] = useMemo(() => {
-    if (!d || !kpi) return [];
+    if (!d || !dyn) return [];
+    const ps = parts(dyn, split, d.stores);
     return d.periods.map((p) => ({
       id: p, label: periodLabel(p),
-      segs: [{ key: kpi.code, label: kpi.name, color: kpi.color ?? PALETTE[0], value: num(kpi.series[p]), text: formatCell(kpi.series[p], { ...kpi, negative_style: "plain" }).text }],      // агрегат по выбранным магазинам
+      segs: ps.map((x, i) => ({ key: x.key, label: x.label, color: x.color ?? dyn.color ?? PALETTE[i % PALETTE.length], value: num(x.series[p]), text: formatCell(x.series[p], { ...dyn, negative_style: "plain" }).text })),
     }));
-  }, [d, kpi]);
+  }, [d, dyn, split]);
+  const combo = useMemo(() => (d?.combo ? { ...d.combo, fields: splitFields(d.combo.fields, cmpSplit, d.stores) } : null), [d, cmpSplit]);
+  const splitSelect = (label: string, value: Split, on: (v: Split) => void, noPercent = false) => (
+    <select className="chart-split" aria-label={label} value={noPercent ? "total" : value} disabled={noPercent} onChange={(e) => on(e.target.value as Split)}>
+      {SPLITS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+    </select>
+  );
 
   return (
     <>
@@ -107,13 +121,18 @@ export default function Dashboard() {
                 <PieChart data={storePie} label={`Доли магазинов: ${pieField.name}`} nameHeader="Магазин" valueHeader={pieField.name} />
               </Card>
             )}
-            {d.periods.length > 1 && dynKpis.length > 0 && (
-              <Card title="Динамика" className="chart-card span-2">
-                <StackedBars bars={dynBars} label={`Динамика: ${kpi?.name ?? ""}`} zoomable />
+            {d.periods.length > 1 && dyn && (
+              <Card title="Динамика" className="chart-card span-2" actions={<>
+                {dynFields.length > 1 && <select className="chart-split" aria-label="Показатель динамики" value={dyn.code} onChange={(e) => setDynCode(e.target.value)}>{dynFields.map((f) => <option key={f.code} value={f.code}>{f.name}</option>)}</select>}
+                {splitSelect("Разбивка динамики", dynSplit, setDynSplit, dyn.output_type === "percent")}
+              </>}>
+                <StackedBars bars={dynBars} label={`Динамика: ${dyn.name}`} zoomable />
               </Card>
             )}
-            {d.combo && (
-              <Card title="Сравнение по периодам" className="chart-card span-2"><ComboChart data={d.combo} label="Сравнение показателей по периодам" /></Card>
+            {combo && (
+              <Card title="Сравнение по периодам" className="chart-card span-2" actions={splitSelect("Разбивка сравнения", cmpSplit, setCmpSplit)}>
+                <ComboChart data={combo} label="Сравнение показателей по периодам" />
+              </Card>
             )}
           </div>
         </>
