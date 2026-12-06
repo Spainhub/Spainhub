@@ -167,6 +167,8 @@ async def evaluate_all(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: dat
     keyed = {mp: {f["code"]: f["values"] for f in r["fields"]} for mp, r in parts}
     fields = []
     for code, m in sorted(meta.items(), key=lambda kv: kv[1]["position"]):
+        if m.get("hidden"):                                           # служебное общее поле участвует в расчётах, но в сводке не показывается
+            continue
         cells = {k: merger.value({mp: {c: v.get(k) for c, v in vals.items()} for mp, vals in keyed.items()}, code, m) for k in [*periods, "total"]}
         fields.append({**{k: v for k, v in m.items() if k not in ("position", "errors")}, "error": "; ".join(m["errors"]) or None, "values": cells})
     return {"periods": periods, "fields": fields}

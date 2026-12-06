@@ -36,6 +36,7 @@ class CalculationField(Base):
     combo_line: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))   # в диаграмме сравнения — линия (сравниваемый показатель)
     in_pie: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))       # круговая диаграмма
     in_dynamics: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))  # диаграмма «Динамика»
+    hidden: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))       # служебное поле: не показывается в отчётах/диаграммах
     is_general: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))   # общее поле: одинаковый код в обоих отчётах, правится на вкладке «Общие формулы»
     filters: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))  # условия отбора строк данных: [{field, op, value}]
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
