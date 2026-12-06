@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../../api/client";
-import type { CalcDef, CalcDisplay, CalcOutput, CalcValidation, NegativeStyle } from "../../api/types";
+import type { CalcDef, CalcFieldInfo, CalcDisplay, CalcOutput, CalcValidation, NegativeStyle } from "../../api/types";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
 import { formatCell } from "../../utils/calcFormat";
@@ -85,12 +85,17 @@ function GeneralEditor({ draft, onClose, onSaved, onOpenReport }: { draft: Draft
   const sample = formatCell("-1234.5", { ...d.display, output_type: d.output_type });
   const defs = useAsync(() => Promise.all(MPS.map((m) => api.get<CalcDef[]>(`/admin/calculations/${m.id}/definitions`))), []);
   const own = useMemo(() => Object.fromEntries(MPS.map((m, i) => [m.id, (defs.data?.[i] ?? []).filter((x) => x.row_style !== "header" && x.code !== d.code)])), [defs.data, d.code]);
+  const cat = useAsync(() => Promise.all(MPS.map((m) => api.get<CalcFieldInfo[]>(`/admin/calculations/${m.id}/fields`))), []);      // поля исходных данных каждого маркетплейса
+  const [q, setQ] = useState("");
+  const raw = (mp: string) => (cat.data?.[MPS.findIndex((m) => m.id === mp)] ?? []).filter((f) => !q || f.key.toLowerCase().includes(q.toLowerCase()) || f.label.toLowerCase().includes(q.toLowerCase())).slice(0, 12);
   const expr = (mp: string) => (d.same ? d.expressions.wildberries : d.expressions[mp]) ?? "";
   useEffect(() => { setChecks({}); }, [d.expressions, d.same]);
   useEffect(() => { if (err) errRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" }); }, [err]);       // ошибка у кнопки «Сохранить» всегда в поле зрения
 
   const setExpr = (mp: string, v: string) => setD((x) => ({ ...x, expressions: { ...x.expressions, [mp]: v } }));
-  const insert = (mp: string, code: string) => setExpr(mp, `${d.expressions[mp] ?? ""}${d.expressions[mp] && !/[\s(+\-*/]$/.test(d.expressions[mp]) ? " " : ""}{${code}}`);
+  const append = (mp: string, text: string) => setExpr(mp, `${d.expressions[mp] ?? ""}${d.expressions[mp] && !/[\s(+\-*/]$/.test(d.expressions[mp]) ? " " : ""}${text}`);
+  const insert = (mp: string, code: string) => append(mp, `{${code}}`);
+  const same = (mp: string) => (own[mp] ?? []).filter((x) => x.expression.trim() && x.expression.trim() === expr(mp).trim());        // та же формула уже есть в расчётах маркетплейса — риск дубля в отчёте
 
   async function check(mp: string) {
     setChecks((c) => ({ ...c, [mp]: "busy" }));
@@ -130,6 +135,7 @@ function GeneralEditor({ draft, onClose, onSaved, onOpenReport }: { draft: Draft
       {!header && (
         <div className="general-formulas">
           <label className="check"><input type="checkbox" checked={d.same} onChange={(e) => setD({ ...d, same: e.target.checked })} /> Одна формула для всех маркетплейсов <span className="muted small">(ссылки <code>{"{код}"}</code> должны быть у обоих; если у маркетплейсов разные расходы — снимите галочку)</span></label>
+          <input type="search" className="raw-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Поиск по полям данных (выручка, комиссия, количество…)" aria-label="Поиск поля данных" />
           {MPS.filter((m) => !d.same || m.id === "wildberries").map((m) => {
             const chk = checks[m.id];
             return (
@@ -144,6 +150,11 @@ function GeneralEditor({ draft, onClose, onSaved, onOpenReport }: { draft: Draft
                   {(own[m.id] ?? []).slice(0, 14).map((x) => <button key={x.code} type="button" className="chip" title={x.name} onClick={() => insert(d.same ? "wildberries" : m.id, x.code)}>{`{${x.code}}`}</button>)}
                   {onOpenReport && <button type="button" className="link-btn small" onClick={() => onOpenReport(m.id)}>открыть вкладку</button>}
                 </div>
+                <div className="formula-links" aria-label={`Поля данных ${m.title}`}>
+                  <span className="muted small">Поля данных {d.same ? "Wildberries" : m.title}:</span>
+                  {raw(d.same ? "wildberries" : m.id).map((f) => <button key={f.key} type="button" className="chip" title={f.label} onClick={() => append(d.same ? "wildberries" : m.id, `[${f.key}]`)}>{`[${f.key}]`}</button>)}
+                </div>
+                {same(d.same ? "wildberries" : m.id).length > 0 && <p className="warn-text small">Такая же формула уже есть в расчётах {d.same ? "Wildberries" : m.title}: «{same(d.same ? "wildberries" : m.id)[0].name}». Чтобы значение не дублировалось в отчёте, удалите то поле или сошлитесь на него: <code>{`{${same(d.same ? "wildberries" : m.id)[0].code}}`}</code>.</p>}
               </div>
             );
           })}

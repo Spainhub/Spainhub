@@ -263,6 +263,23 @@ describe("вкладка «Общие формулы»", () => {
     expect(screen.queryByLabelText("Формула Ozon")).toBeNull();
   });
 
+  it("общая формула строится прямо по полям данных маркетплейсов; совпадение с готовым расчётом маркетплейса даёт предупреждение о дубле", async () => {
+    const { calls } = mockFetch({ ...routes([def({ code: "revenue_wb", name: "Выручка WB", expression: "[quantity]" })]), [`GET ${G}`]: [], [`POST ${G}`]: REV });
+    await openTab();
+    await userEvent.click(screen.getByRole("tab", { name: "Общие формулы" }));
+    await userEvent.click(await screen.findByRole("button", { name: "+ Новое поле" }));
+    await userEvent.type(screen.getByLabelText("Название"), "Общая выручка");
+    await userEvent.type(screen.getByLabelText("Код (для ссылок {код})"), "total_revenue");
+    await userEvent.click(await screen.findByRole("button", { name: "[delivery_commission.amount]" }));        // поле данных Ozon — без предварительной настройки в его расчётах
+    expect((screen.getByLabelText("Формула Ozon") as HTMLTextAreaElement).value).toBe("[delivery_commission.amount]");
+    await userEvent.click(screen.getAllByRole("button", { name: "[quantity]" })[0]);
+    expect((screen.getByLabelText("Формула Wildberries") as HTMLTextAreaElement).value).toBe("[quantity]");
+    expect(screen.getByText(/Такая же формула уже есть в расчётах Wildberries: «Выручка WB»/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить для всех маркетплейсов" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.pathname.endsWith("/general"))).toBe(true));
+    expect(JSON.parse(String(calls.find((c) => c.method === "POST")!.init?.body)).expressions).toEqual({ wildberries: "[quantity]", ozon: "[delivery_commission.amount]" });
+  });
+
   it("в списке строк отчёта общее поле помечено и ведёт на вкладку «Общие формулы»", async () => {
     mockFetch({ ...routes([def({ code: "revenue", name: "Выручка", is_general: true })]), [`GET ${G}`]: [REV] });
     await openTab();
