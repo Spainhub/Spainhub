@@ -77,6 +77,26 @@ tr.total-row td.frz{z-index:5;background:var(--total)!important}
 /* Столбец, выделенный оранжевым текстом (STOCKUP: «Total for procurement per month») */
 table.report td.col-accent{color:var(--accent);font-weight:650}
 
+/* Report: столбец месяца и редактируемые ячейки (строки 6.x) */
+table.report td.col-month{font-weight:700;background-color:#f6f3fa}
+table.report tbody tr:nth-child(even) td.col-month{background-color:#f1edf7}
+table.report td.editable{cursor:text;box-shadow:inset 0 -1px 0 rgba(255,127,87,.28)}
+table.report td.editable:hover{background-color:#fff1ec;box-shadow:inset 0 -2px 0 var(--accent)}
+table.report td.editing,table.report td.saving{padding:2px 4px!important;overflow:visible}
+table.report td.saving{opacity:.55}
+.cell-input{width:100%;box-sizing:border-box;border:1.5px solid var(--accent);border-radius:6px;padding:4px 7px;font:inherit;font-size:12.5px;outline:none;background:#fff;color:#222;box-shadow:0 0 0 3px rgba(255,127,87,.15)}
+
+/* STOCKUP: выпадающий «Product Status» */
+.status-sel{max-width:100%;width:100%;appearance:none;-webkit-appearance:none;border:1px solid #dcdce2;border-radius:999px;padding:3px 24px 3px 10px;font:inherit;font-size:11.5px;font-weight:650;cursor:pointer;color:#555;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23999' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 9px center;text-overflow:ellipsis}
+.status-sel:hover{border-color:var(--accent)}
+.status-sel:disabled{opacity:.55;cursor:wait}
+.status-sel.st-top{background-color:#ece6f4;color:#4b3670;border-color:#cfc3e3}
+.status-sel.st-sale{background-color:#f6f3fa;color:#5d467f;border-color:#e0d8ee}
+.status-sel.st-slow{background-color:#fdf0e1;color:#b2600f;border-color:#f4d3ab}
+.status-sel.st-disc{background-color:#f1f1f3;color:#777;border-color:#dcdce2}
+.status-sel.st-del{background-color:#fbe8e8;color:#b03030;border-color:#efc0c0}
+table.report td.status-cell{overflow:visible}
+
 /* WB: строка открывает график во всплывающем окне */
 table.report tbody tr.clickable{cursor:pointer}
 
@@ -131,6 +151,9 @@ tr.total-row td{position:sticky;top:var(--head-h);z-index:2;background:var(--tot
 .abc-chip.abc-C.on{background:#fbe8e8;color:#b03030;border-color:#e49393}
 .cols-btn{margin-left:auto;border:1px solid var(--line);background:#fff;border-radius:7px;padding:5px 11px;font-size:11px;font-weight:650;color:#555;cursor:pointer;white-space:nowrap}
 .cols-btn:hover,.cols-btn.on{border-color:var(--accent);color:var(--accent)}
+.view-right{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.view-right .cols-btn{margin-left:0}
+.pop-empty{padding:8px 10px;font-size:12px;color:#888}
 .pop-title{font-size:11px;font-weight:700;color:#555;margin:0 0 7px}
 .sub-table-title{font-size:12px;font-weight:750;margin:0 0 6px;padding:5px 8px;border-left:3px solid var(--accent);background:#f7f7f7;border-radius:4px;color:#444}
 

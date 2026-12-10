@@ -94,6 +94,18 @@
     });
   }
 
+  function apiSaveCell(sheet, row, col, value) {
+    return new Promise((resolve, reject) => {
+      if (typeof google === 'undefined' || !google.script || !google.script.run) {
+        reject(new Error('Google Apps Script недоступен. Откройте опубликованное Web App.'));
+        return;
+      }
+      google.script.run.withSuccessHandler(resolve)
+        .withFailureHandler(err => reject(new Error(errorText(err))))
+        .saveCell(sheet, row, col, value);
+    });
+  }
+
   // ───────── запуск ─────────
   function boot() {
     if (appBooted) return;
@@ -265,6 +277,11 @@
     } else {
       data.rowObjs = toRows(data.rows, data.fmts);
       data.totalObj = toTotal(data.totalRow);
+      // номер строки на листе и разрешённые для правки ячейки (Report 6.x, STOCKUP — статус)
+      data.rowObjs.forEach((r, i) => {
+        r.n = data.rowNums ? data.rowNums[i] : 0;
+        r.ed = data.editable ? data.editable[i] : null;
+      });
     }
   }
 
@@ -447,7 +464,7 @@
               backgroundColor: color, borderRadius: 6, borderSkipped: false, maxBarThickness: 90
             },
             {
-              label: 'Маржинальная прибыль', data: ch.profit, order: 1, grouped: false,
+              label: ch.profitLabel || 'Маржинальная прибыль', data: ch.profit, order: 1, grouped: false,
               backgroundColor: BRAND_ORANGE, borderRadius: 0, borderSkipped: false, maxBarThickness: 90
             }
           ]
@@ -463,7 +480,7 @@
                 label: c => c.dataset.label + ': ' + fmt(c.parsed.y),
                 afterBody: items => {
                   const m = marginLabel(ch, items[0].dataIndex);
-                  return m ? ['Маржа: ' + m] : [];
+                  return m ? [(ch.marginName || 'Маржа') + ': ' + m] : [];
                 }
               }
             }
@@ -844,11 +861,186 @@
     const hidden = hiddenSet(ts);
     const total = togglableColumns(ts).length;
     const shown = togglableColumns(ts).filter(x => !hidden.has(x.col.label)).length;
+    const right = el('div', 'view-right');
+    const heatN = heatSet(ts).size;
+    const heatBtn = el('button', 'cols-btn heat-btn' + (heatN ? ' on' : ''), 'Тепловая карта' + (heatN ? ' · ' + heatN : '') + ' ▾');
+    heatBtn.type = 'button';
+    heatBtn.title = 'Подсветка значений в столбцах (мягкая тепловая карта)';
+    heatBtn.addEventListener('click', e => { e.stopPropagation(); openHeatPicker(ts, heatBtn, () => redraw(ts)); });
+    right.appendChild(heatBtn);
     const btn = el('button', 'cols-btn' + (shown < total ? ' on' : ''), 'Столбцы ' + shown + '/' + total + ' ▾');
     btn.type = 'button';
     btn.addEventListener('click', e => { e.stopPropagation(); openColumnsPicker(ts, btn, () => redraw(ts)); });
-    bar.appendChild(btn);
+    right.appendChild(btn);
+    bar.appendChild(right);
     return bar;
+  }
+
+  // ───────── тепловая карта: мягкая подсветка значений столбцов (фиолетовый — плюс, оранжевый — минус) ─────────
+  const heatStore = {};
+  const LS_HEAT = 'wc.heat.';
+  function heatSet(ts) {
+    if (!heatStore[ts.key]) heatStore[ts.key] = new Set(lsGet(LS_HEAT + ts.key) || []);
+    return heatStore[ts.key];
+  }
+  /** Числовые столбцы: большинство непустых значений — числа (не идентификаторы). */
+  function numericColumns(ts) {
+    return togglableColumns(ts).filter(({ pos }) => {
+      let nums = 0, other = 0;
+      ts.rows.forEach(r => {
+        if (isBlank(r.v[pos])) return;
+        if (typeof r.v[pos] === 'number' && r.f[pos] !== -1) nums++; else other++;
+      });
+      return nums > 0 && nums >= other;
+    });
+  }
+  function heatScale(ts, pos) {
+    let min = Infinity, max = -Infinity;
+    ts.rows.forEach(r => {
+      const n = r.f[pos] !== -1 ? numOf(r.v[pos]) : NaN;
+      if (!isNaN(n)) { if (n < min) min = n; if (n > max) max = n; }
+    });
+    return isFinite(min) ? { min, max } : null;
+  }
+  function heatBg(sc, v) {
+    if (!sc || typeof v !== 'number') return '';
+    let rgb, a;
+    if (sc.min < 0 && sc.max > 0) {
+      if (v >= 0) { rgb = '123,97,165'; a = 0.22 * v / sc.max; } else { rgb = '255,127,87'; a = 0.22 * v / sc.min; }
+    } else if (sc.max <= 0) {
+      rgb = '255,127,87'; a = sc.min === sc.max ? 0.1 : 0.04 + 0.2 * (sc.max - v) / (sc.max - sc.min);
+    } else {
+      rgb = '123,97,165'; a = sc.min === sc.max ? 0.1 : 0.04 + 0.2 * (v - sc.min) / (sc.max - sc.min);
+    }
+    const c = 'rgba(' + rgb + ',' + Math.max(0, Math.min(0.26, a)).toFixed(3) + ')';
+    return 'linear-gradient(' + c + ',' + c + ')';
+  }
+  function openHeatPicker(ts, anchor, onApply) {
+    closeFilterPop();
+    const heat = heatSet(ts);
+    const items = numericColumns(ts);
+    const pop = el('div', 'filter-pop');
+    pop.appendChild(el('div', 'pop-title', 'Тепловая карта: столбцы'));
+    const list = el('div', 'vals');
+    if (!items.length) list.appendChild(el('div', 'pop-empty', 'В таблице нет числовых столбцов'));
+    const checks = items.map(({ col, pos }) => {
+      const label = el('label');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = heat.has(col.idx);
+      label.append(cb, document.createTextNode(col.label || '(без названия)'));
+      list.appendChild(label);
+      return cb;
+    });
+    pop.appendChild(list);
+    const actions = el('div', 'pop-actions');
+    const all = el('button', '', 'Все'), none = el('button', '', 'Снять'), apply = el('button', 'primary', 'Применить');
+    [all, none, apply].forEach(b => b.type = 'button');
+    actions.append(all, none, apply);
+    pop.appendChild(actions);
+    all.addEventListener('click', () => checks.forEach(c => c.checked = true));
+    none.addEventListener('click', () => checks.forEach(c => c.checked = false));
+    apply.addEventListener('click', () => {
+      heat.clear();
+      items.forEach(({ col }, i) => { if (checks[i].checked) heat.add(col.idx); });
+      lsSet(LS_HEAT + ts.key, Array.from(heat));
+      closeFilterPop();
+      onApply();
+    });
+    document.body.appendChild(pop);
+    const rect = anchor.getBoundingClientRect();
+    pop.style.left = Math.max(8, Math.min(rect.right - 250, window.innerWidth - 260)) + 'px';
+    pop.style.top = Math.max(8, Math.min(rect.bottom + 5, window.innerHeight - 340)) + 'px';
+    activePop = pop;
+    outsideCloseHandler = e => {
+      if (activePop && !activePop.contains(e.target) && e.target !== anchor) closeFilterPop();
+    };
+    setTimeout(() => document.addEventListener('mousedown', outsideCloseHandler), 0);
+  }
+
+  // ───────── правка ячеек из веб-интерфейса (запись в Google Sheets) ─────────
+  function saveAndRefresh(ts, row, pos, value, onFail) {
+    const col = ts.columns[pos];
+    return apiSaveCell(ts.sheetName, row.n, col.idx + 1, value).then(() => {
+      toast('Сохранено в таблице');
+      // пересчитать суммы/проценты по данным листа
+      delete state.cache[ts.sheetName];
+      if (state.activeSheet === ts.sheetName) loadActive(true);
+    }).catch(err => { toast('Не сохранено: ' + errorText(err)); if (onFail) onFail(); });
+  }
+
+  /** Поле ввода прямо в ячейке (Report: строки 6.x). Enter — сохранить, Esc — отмена. */
+  function startEdit(td, ts, row, pos) {
+    if (td.querySelector('input')) return;
+    const col = ts.columns[pos];
+    const isText = col.idx === 1;
+    const old = row.v[pos];
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'cell-input';
+    input.inputMode = isText ? 'text' : 'decimal';
+    input.value = isBlank(old) ? '' : (typeof old === 'number' ? String(old).replace('.', ',') : String(old));
+    const initial = input.value;
+    const prev = td.innerHTML;
+    td.textContent = '';
+    td.classList.add('editing');
+    td.appendChild(input);
+    input.focus(); input.select();
+    let done = false;
+    const cancel = () => { if (done) return; done = true; td.classList.remove('editing'); td.innerHTML = prev; };
+    const commit = () => {
+      if (done) return;
+      const val = input.value.trim();
+      if (val === initial.trim()) { cancel(); return; }
+      done = true;
+      input.disabled = true;
+      td.classList.add('saving');
+      saveAndRefresh(ts, row, pos, val, () => { td.classList.remove('saving', 'editing'); td.innerHTML = prev; });
+    };
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); commit(); }
+      else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+    });
+    input.addEventListener('blur', commit);
+  }
+
+  /** Выпадающий список «Product Status»: значение сразу записывается в таблицу. */
+  function statusSelect(ts, row, pos) {
+    const opts = (ts.meta && ts.meta.statusOptions) || [];
+    const cur = isBlank(row.v[pos]) ? '' : String(row.v[pos]);
+    const sel = document.createElement('select');
+    sel.className = 'status-sel st-' + statusKey(cur);
+    const list = opts.slice();
+    if (cur && list.indexOf(cur) === -1) list.unshift(cur);
+    const empty = document.createElement('option');
+    empty.value = ''; empty.textContent = '— выбрать —';
+    sel.appendChild(empty);
+    list.forEach(o => { const op = document.createElement('option'); op.value = o; op.textContent = o; sel.appendChild(op); });
+    sel.value = cur;
+    sel.addEventListener('click', e => e.stopPropagation());
+    sel.addEventListener('change', () => {
+      const prev = cur;
+      sel.disabled = true;
+      apiSaveCell(ts.sheetName, row.n, ts.columns[pos].idx + 1, sel.value).then(() => {
+        row.v[pos] = sel.value; row.t[pos] = sel.value;
+        sel.className = 'status-sel st-' + statusKey(sel.value);
+        sel.disabled = false;
+        toast('Статус сохранён в таблице');
+      }).catch(err => {
+        sel.value = prev; sel.disabled = false;
+        toast('Не сохранено: ' + errorText(err));
+      });
+    });
+    return sel;
+  }
+  function statusKey(v) {
+    const t = String(v || '').toLowerCase();
+    if (t.indexOf('top') !== -1) return 'top';
+    if (t.indexOf('for sale') !== -1) return 'sale';
+    if (t.indexOf('slow') !== -1) return 'slow';
+    if (t.indexOf('discont') !== -1) return 'disc';
+    if (t.indexOf('delete') !== -1) return 'del';
+    return 'none';
   }
 
   function openColumnsPicker(ts, anchor, onApply) {
@@ -1059,11 +1251,33 @@
     thead.appendChild(headRow);
     table.appendChild(thead);
 
-    const makeCell = (pos, vi, value, text) => {
+    const monthSet = new Set((ts.meta && ts.meta.monthCols) || []);
+    const heat = heatSet(ts);
+    const heatScales = {};
+    visible.forEach(({ col, pos }) => { if (heat.has(col.idx)) heatScales[pos] = heatScale(ts, pos); });
+    const statusPos = ts.meta && ts.meta.statusIdx != null ? ts.meta.statusIdx : -1;
+    const makeCell = (pos, vi, value, text, row) => {
       const td = el('td');
       frzClass(vi).split(' ').filter(Boolean).forEach(c => td.classList.add(c));
       if (accent.has(pos)) td.classList.add('col-accent');
+      if (monthSet.has(pos)) td.classList.add('col-month');
+      if (row && pos === statusPos && row.n) {
+        td.title = text;
+        td.classList.add('status-cell');
+        td.appendChild(statusSelect(ts, row, pos));
+        return td;
+      }
       fillCell(td, ts, pos, value, text);
+      if (row && heatScales[pos]) {
+        const bg = heatBg(heatScales[pos], row.f[pos] !== -1 ? value : null);
+        if (bg) td.style.backgroundImage = bg;
+      }
+      if (row && row.ed && row.ed[pos]) {
+        td.classList.add('editable');
+        td.title = 'Нажмите, чтобы изменить значение (сохранится в таблице)';
+        td.addEventListener('click', e => { e.stopPropagation(); startEdit(td, ts, row, pos); });
+        if (isBlank(value)) td.textContent = '＋';
+      }
       return td;
     };
 
@@ -1079,7 +1293,7 @@
     const frag = document.createDocumentFragment();
     rows.forEach(row => {
       const tr = el('tr');
-      visible.forEach(({ pos }, vi) => tr.appendChild(makeCell(pos, vi, row.v[pos], row.t[pos])));
+      visible.forEach(({ pos }, vi) => tr.appendChild(makeCell(pos, vi, row.v[pos], row.t[pos], row)));
       if (clickable) {
         const td = el('td', 'chart-action-cell');
         const points = seriesPoints(dateSeries, row);
