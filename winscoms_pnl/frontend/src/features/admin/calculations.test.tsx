@@ -93,6 +93,8 @@ describe("вкладка «Расчёты»", () => {
     expect(await screen.findByText(/Циклическая ссылка/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "История изменений" }));
     expect(await screen.findByText("создано")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Вернуть в редактор" }));                      // версия загружается в редактор, сохранять её нужно отдельно
+    expect(screen.getByLabelText("Формула")).toHaveValue("[quantity]");
   });
 
   it("вкладка доступна только в администрировании платформы", async () => {
