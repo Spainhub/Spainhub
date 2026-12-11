@@ -459,6 +459,14 @@ class OzonClient:
         return Page(records=records, next_cursor=cursor + 1, done=last, replace_range=(base, base + ROW_SPACE - 1),
                     source_endpoint=DAY_ENDPOINT, meta={"mode": "premium", "loaded_day": day.isoformat()})
 
+    async def finance_balance(self, token: str, *, client_id: str | None, date_from: date, date_to: date) -> dict:
+        """Баланс Ozon за окно (≤ 30 дней): начисления, возвраты, комиссии, услуги, выплаты. Для сверки."""
+        resp = await self._post("/v1/finance/balance", token, client_id, {"date_from": date_from.isoformat(), "date_to": date_to.isoformat()})
+        if resp.status_code != 200:
+            raise self._error_for(resp, daily=False)
+        data = self._json(resp, "баланс")
+        return data
+
     async def validate(self, token: str, *, client_id: str | None = None) -> None:
         """Проверка ключей методом, доступным без Premium: список отчётов (новый способ) или месячный отчёт (прежний) за прошлый месяц.
         200 и 404 (отчёта ещё нет) означают, что ключи приняты; 401/403 — нет."""

@@ -18,7 +18,7 @@ const ICON = {
 };
 const GROUPS = [
   { title: "Отчёты", items: [{ to: "/", label: "Дашборд", end: true, icon: ICON.home }, { to: "/pnl", label: "P&L отчёт", icon: ICON.chart }] },
-  { title: "Данные", items: [{ to: "/connections", label: "Подключения", icon: ICON.plug }, { to: "/costs", label: "Себестоимость", icon: ICON.tag }, { to: "/expenses", label: "Расходы и корректировки", icon: ICON.wallet }] },
+  { title: "Данные", items: [{ to: "/connections", label: "Подключения", icon: ICON.plug }, { to: "/costs", label: "Себестоимость", icon: ICON.tag }, { to: "/expenses", label: "Расходы и корректировки", icon: ICON.wallet }, { to: "/reconciliation", label: "Сверка", icon: ICON.chart }] },
   { title: "Управление", items: [{ to: "/settings", label: "Настройки", icon: ICON.gear }] },
 ];
 

@@ -25,6 +25,7 @@ from app.integrations.errors import (
 log = logging.getLogger("winscoms.wb")
 
 ENDPOINT_PATH = "/api/finance/v1/sales-reports/detailed"
+LIST_PATH = "/api/finance/v1/sales-reports/list"      # сводки отчётов (лимит 1 запрос/мин)
 
 
 def _retry_after(resp: httpx.Response) -> float | None:
@@ -56,10 +57,10 @@ class WildberriesClient:
             "period": self._period,
         }
 
-    async def _post(self, token: str, body: dict) -> httpx.Response:
+    async def _post(self, token: str, body: dict, path: str = ENDPOINT_PATH) -> httpx.Response:
         try:
             # token передаётся только в заголовке и нигде не логируется
-            return await self._http.post(self._base + ENDPOINT_PATH, json=body, headers={"Authorization": token})
+            return await self._http.post(self._base + path, json=body, headers={"Authorization": token})
         except httpx.TimeoutException as e:
             raise TemporaryError("Таймаут запроса к Wildberries") from e
         except httpx.HTTPError as e:
@@ -106,6 +107,16 @@ class WildberriesClient:
         if resp.status_code != 200:
             raise self._error_for(resp)
         return Page(records=self._parse(resp))
+
+    async def sales_reports(self, token: str, *, date_from: date, date_to: date, period: str = "weekly", **_: object) -> list[dict]:
+        """Список отчётов реализации с итогами (для сверки). Один запрос, до 1000 отчётов; суммы приходят строками."""
+        body = {"dateFrom": date_from.isoformat(), "dateTo": date_to.isoformat(), "limit": 1000, "offset": 0, "period": period}
+        resp = await self._post(token, body, LIST_PATH)
+        if resp.status_code == 204:
+            return []
+        if resp.status_code != 200:
+            raise self._error_for(resp)
+        return self._parse(resp)
 
     async def validate(self, token: str, *, client_id: str | None = None) -> None:
         """Проверка токена одним минимальным запросом (расходует лимит так же, как обычный)."""
