@@ -577,3 +577,6 @@ input.flt-text::placeholder { color: inherit; opacity: .6; }
 @media (min-width: 861px) { .sidenav { position: sticky; top: 56px; align-self: start; height: calc(100vh - 56px); overflow-y: auto; } }
 .card-actions .chart-split { height: 30px; font-size: 13px; padding: 0 28px 0 10px; max-width: 220px; }
 .card-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+
+/* ---- v17: пометка неполного итога ---- */
+.warn-mark { color: #b7791f; cursor: help; font-size: 12px; }

@@ -24,7 +24,7 @@ export function Kpi({ k, prevLabel }: { k: DashKpi; prevLabel: string }) {
   const pc = k.total !== null && k.previous !== null ? pctChange(k.total, k.previous) : null;
   return (
     <div className="kpi has-tip" tabIndex={0} data-testid={`kpi-${k.code}`}>
-      <div className="kpi-title">{k.name}</div>
+      <div className="kpi-title">{k.name}{k.errors.length > 0 && <span className="warn-mark" role="img" aria-label={k.errors.join("; ")} title={k.errors.join("; ")}> ⚠</span>}</div>
       <div className={`kpi-value ${shown.negative ? "neg" : ""} ${k.total === null ? "muted" : ""}`}>{shown.text}</div>
       {k.total === null && k.by_marketplace.some((m) => m.value !== null) && <div className="kpi-note">{k.by_marketplace.filter((m) => m.value !== null).map((m) => `${m.title}: ${formatCell(m.value, k).text}`).join(" · ")}</div>}
       <div className="kpi-foot">                                                         {/* бейдж изменения — всегда внизу карточки, одинаково у всех */}

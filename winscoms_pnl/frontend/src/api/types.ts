@@ -36,7 +36,7 @@ export interface CalcDef extends CalcDisplay { is_general: boolean; filters: Cal
 export interface CalcVersion { version: number; action: "create" | "update" | "delete"; name: string; expression: string; output_type: CalcOutput; is_active: boolean; display: (Partial<CalcDisplay> & { filters?: CalcFilter[] }) | null; changed_by: string | null; changed_at: string }
 export interface CalcFieldInfo { key: string; label: string; type: "number" | "string" | "date"; in_data: boolean; sample: string | null }
 export interface CalcValidation { ok: boolean; mode?: "row" | "aggregate"; mode_hint?: string; fields?: string[]; calcs?: string[]; error?: { message: string; pos: number | null }; preview?: { value: string | null; error: string | null } }
-export interface CalcRow extends CalcDisplay { code: string; name: string; error: string | null; values: Record<string, string | null> }
+export interface CalcRow extends CalcDisplay { code: string; name: string; error: string | null; warning?: string | null; values: Record<string, string | null> }  // warning — итог неполный (маркетплейс без формулы или с ошибкой)
 export interface CalcValues { periods: string[]; fields: CalcRow[] }
 
 export interface DashKpi {

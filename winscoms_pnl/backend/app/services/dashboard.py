@@ -114,8 +114,11 @@ async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: 
         by_store = {s["id"]: {p: store_v[s["id"]][code].get(p) for p in plist} for s in stores if code in store_v[s["id"]]}
         return {"series": {p: merged(cur_v, code, p) for p in plist}, "by_marketplace": by_mp, "by_store": by_store}
 
+    in_scope = {a.marketplace for a in accounts}
     kpis = []
     for k in sorted(kpi.values(), key=lambda x: x["position"]):
+        have = {m["marketplace"] for m in k["by_marketplace"]}
+        k["errors"] += [f"{REPORTS[mp]}: нет формулы — маркетплейс в итог не входит" for mp in REPORTS if mp in in_scope and mp not in have and metas[k["code"]]["general"]]
         kpis.append({**{x: k[x] for x in ("code", "name", "output_type", "decimals", "unit", "description", "color", "negative_style", "errors")},
                      "total": merged(cur_v, k["code"], "total"), "previous": merged(prev_v, k["code"], "total"),
                      "by_marketplace": k["by_marketplace"], "series": {p: merged(cur_v, k["code"], p) for p in plist},
