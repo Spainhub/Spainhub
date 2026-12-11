@@ -5,6 +5,7 @@ import { Notice } from "./ui";
 const STALE_MS = 48 * 3600 * 1000;
 const fmt = (iso: string) => new Date(iso).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
+export interface CogsCoverage { units_total: number; units_costed: number; share: number | null; missing_products: number; missing: { marketplace: string; nm_id: number | null; vendor_code: string | null; units: number }[] }
 export interface Coverage { days_in_period: number; accounts: Record<string, { first_date: string; last_date: string; days_with_data: number }> }
 const LAG_DAYS = 7;                                                  // отчёты маркетплейсов приходят с задержкой — меньшее отставание не считается проблемой
 const ruDate = (iso: string) => iso.split("-").reverse().join(".").slice(0, 5);
@@ -32,19 +33,25 @@ export function issuesOf(a: SellerAccount, now = Date.now()): string[] {
 }
 
 /** Полнота данных рядом с цифрами: пользователь видит, по каким магазинам отчёт может быть неполным. */
-export default function DataStatus({ accounts, selected, marketplace, coverage, periodTo }: { accounts: SellerAccount[]; selected?: string[]; marketplace?: string; coverage?: Coverage | null; periodTo?: string }) {
+export default function DataStatus({ accounts, selected, marketplace, coverage, periodTo, cogs }: { accounts: SellerAccount[]; selected?: string[]; marketplace?: string; coverage?: Coverage | null; periodTo?: string; cogs?: CogsCoverage | null }) {
   const scope = accounts.filter((a) => a.status !== "disconnected" && (!marketplace || a.marketplace === marketplace) && (!selected?.length || selected.includes(a.id)));
   if (!scope.length) return null;
   const bad = scope.map((a) => ({ a, issues: [...issuesOf(a), ...[coverageIssue(a, coverage, periodTo)].filter((x): x is string => !!x)] })).filter((x) => x.issues.length);
-  if (!bad.length) {
+  const cogsNote = cogs && cogs.share !== null && cogs.share < 1
+    ? `Себестоимость задана для ${Math.floor(cogs.share * 100)}% проданных единиц (товаров без неё: ${cogs.missing_products}${cogs.missing[0] ? `, например ${cogs.missing.slice(0, 3).map((m) => m.vendor_code ?? m.nm_id).join(", ")}` : ""}) — прибыль завышена.`
+    : null;
+  if (!bad.length && !cogsNote) {
     const last = scope.map((a) => a.last_sync_at).filter((x): x is string => !!x).sort()[0];
     return last ? <p className="muted small data-status" data-testid="data-status">Данные актуальны: {scope.length > 1 ? "самое раннее обновление магазинов" : "обновлено"} {fmt(last)}</p> : null;
   }
   return (
     <Notice kind="warn">
       <b>Отчёт может быть неполным:</b>
-      <ul className="data-issues">{bad.map(({ a, issues }) => <li key={a.id}><b>{a.name}</b> — {issues.join("; ")}</li>)}</ul>
-      <Link to="/connections">Проверить загрузку</Link>
+      <ul className="data-issues">
+        {bad.map(({ a, issues }) => <li key={a.id}><b>{a.name}</b> — {issues.join("; ")}</li>)}
+        {cogsNote && <li>{cogsNote} <Link to="/costs">Задать себестоимость</Link></li>}
+      </ul>
+      {bad.length > 0 && <Link to="/connections">Проверить загрузку</Link>}
     </Notice>
   );
 }

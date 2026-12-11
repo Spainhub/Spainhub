@@ -269,6 +269,14 @@ describe("дашборд: магазин, комбинированная и кр
     expect(box).toHaveTextContent("данные только до");
   });
 
+  it("себестоимость: доля проданных единиц без себестоимости — предупреждение о завышенной прибыли со ссылкой", async () => {
+    mockFetch(base({ [ACCS]: [acc({ last_sync_at: new Date().toISOString() })], [`GET /api/v1/orgs/${ORG}/reports/cogs-coverage`]: { units_total: 100, units_costed: 60, share: 0.6, missing_products: 4, missing: [{ marketplace: "wildberries", nm_id: 1, vendor_code: "B-2", units: 20 }] }, [DASH]: dashboard() }));
+    renderApp("/");
+    const li = (await screen.findByText(/Себестоимость задана для 60% проданных единиц/)).closest("li") as HTMLElement;
+    expect(li).toHaveTextContent("товаров без неё: 4, например B-2");
+    expect(within(li).getByRole("link", { name: "Задать себестоимость" })).toHaveAttribute("href", "/costs");
+  });
+
   it("панель полноты данных: когда всё в порядке — одна спокойная строка с временем обновления", async () => {
     mockFetch(base({ [ACCS]: [acc({ last_sync_at: new Date().toISOString() })], [DASH]: dashboard() }));
     renderApp("/");
