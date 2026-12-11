@@ -306,8 +306,9 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
       </div>
       {history && (
         <Modal title={`История: ${d.name}`} onClose={() => setHistory(null)} wide>
-          <div className="table-wrap"><table className="plain"><thead><tr><th>Версия</th><th>Действие</th><th>Когда</th><th>Формула</th><th>Статус</th></tr></thead><tbody>
-            {history.map((h) => <tr key={h.version + h.action}><td>v{h.version}</td><td>{{ create: "создано", update: "изменено", delete: "удалено" }[h.action]}</td><td>{formatDateTime(h.changed_at)}</td><td className="small calc-expr">{h.expression}</td><td>{h.is_active ? "включено" : "выключено"}</td></tr>)}
+          <div className="table-wrap"><table className="plain"><thead><tr><th>Версия</th><th>Действие</th><th>Когда</th><th>Формула</th><th>Статус</th><th /></tr></thead><tbody>
+            {history.map((h) => <tr key={h.version + h.action}><td>v{h.version}</td><td>{{ create: "создано", update: "изменено", delete: "удалено" }[h.action]}</td><td>{formatDateTime(h.changed_at)}</td><td className="small calc-expr">{h.expression}</td><td>{h.is_active ? "включено" : "выключено"}</td>
+              <td>{h.action !== "delete" && <button type="button" className="link-btn" onClick={() => { setD((x) => ({ ...x, name: h.name, expression: h.expression, output_type: h.output_type, is_active: h.is_active, ...(h.display ?? {}), filters: (h.display?.filters ?? x.filters).map((f) => ({ ...f })) })); setHistory(null); setErr(null); }}>Вернуть в редактор</button>}</td></tr>)}
           </tbody></table></div>
         </Modal>
       )}
