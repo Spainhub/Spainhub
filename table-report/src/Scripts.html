@@ -405,17 +405,18 @@
     const fmt = v => Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 0 });
     const grid = el('div', 'chart-grid single');
     const card = el('div', 'chart-card');
-    card.appendChild(el('div', 'chart-card-title', 'Заказы по дням · всего за период: ' + fmt(sum)));
+    const ttl = (data.meta && data.meta.overallTitle) || 'Заказы по дням';
+    card.appendChild(el('div', 'chart-card-title', ttl + ' · всего за период: ' + fmt(sum)));
     const wrap = el('div', 'chart-card-canvas');
     const canvas = document.createElement('canvas');
     wrap.appendChild(canvas); card.appendChild(wrap); grid.appendChild(card);
     ref.chartBox.appendChild(grid);
     plCharts.push(new Chart(canvas.getContext('2d'), {
       type: 'bar',
-      data: { labels: series.map(d => d.label), datasets: [{ label: 'Заказы', data: values, backgroundColor: '#7b61a5', borderRadius: 4, maxBarThickness: 46 }] },
+      data: { labels: series.map(d => d.label), datasets: [{ label: ttl.split(' ')[0], data: values, backgroundColor: '#7b61a5', borderRadius: 4, maxBarThickness: 46 }] },
       options: {
         responsive: true, maintainAspectRatio: false, animation: false,
-        plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => 'Заказы: ' + fmt(c.parsed.y) } } },
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => c.dataset.label + ': ' + fmt(c.parsed.y) } } },
         scales: {
           x: { grid: { display: false }, ticks: { font: { size: 10 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 16 } },
           y: { beginAtZero: true, ticks: { font: { size: 10 }, callback: v => fmt(v) } }
@@ -1162,7 +1163,8 @@
 
     const dateSeries = (ts.meta && ts.meta.dateSeries) || [];
     const dateSet = new Set(ts.meta && ts.meta.dateColumns && !ts.meta.showDates ? dateSeries.map(d => d.pos) : []);
-    const clickable = dateSeries.length > 0; // WB: клик по строке открывает график во всплывающем окне
+    const rowClick = dateSeries.length > 0; // клик по строке открывает график продаж во всплывающем окне
+    const clickable = rowClick && !(ts.meta && ts.meta.noSpark); // столбец с мини-графиком (sparkline)
     const hiddenCols = hiddenSet(ts);
     const focusCols = new Set((ts.meta && ts.meta.focusCols) || []);
     const focusKeep = new Set((ts.meta && ts.meta.focusKeep) || []);
@@ -1283,7 +1285,7 @@
 
     const tbody = el('tbody');
     if (ts.total) {
-      const tr = el('tr', 'total-row');
+      const tr = el('tr', 'total-row' + (ts.meta && ts.meta.totalScroll ? ' total-scroll' : ''));
       visible.forEach(({ pos }, vi) => tr.appendChild(makeCell(pos, vi, ts.total.v[pos], ts.total.t[pos])));
       if (clickable) tr.appendChild(el('td', 'chart-action-cell', ''));
       tr.appendChild(el('td', 'filler'));
@@ -1301,9 +1303,9 @@
         tr.appendChild(td);
       }
       tr.appendChild(el('td', 'filler'));
-      if (clickable) {
+      if (rowClick) {
         tr.classList.add('clickable');
-        tr.title = 'Нажмите, чтобы открыть график по датам';
+        tr.title = 'Нажмите, чтобы открыть график продаж';
         tr.addEventListener('click', e => {
           if (e.target.closest('a, button')) return;
           openRowChart(rowInfo(row, ts), seriesPoints(dateSeries, row));

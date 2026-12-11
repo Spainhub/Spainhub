@@ -111,6 +111,8 @@ table.report tbody tr.clickable{cursor:pointer}
 .abc-pill.abc-C{background:#fbe8e8;color:#b03030;border-color:#efc0c0}
 
 tr.total-row td{position:sticky;top:var(--head-h);z-index:2;background:var(--total)!important;font-weight:750;border-bottom:1px solid var(--accent)}
+tr.total-row.total-scroll td{top:auto}
+tr.total-row.total-scroll td:not(.frz){position:static}
 
 .chart-action-cell{text-align:left;overflow:hidden}
 .spark{display:block;width:110px;height:26px}

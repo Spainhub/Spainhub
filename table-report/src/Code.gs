@@ -31,7 +31,7 @@ const SHEETS_CONFIG = {
   //   editRowRe — строки, которые можно править из веб-интерфейса (значения записываются в таблицу)
   //   monthCharts — диаграммы по месяцам: выручка и прибыль (строки находятся по названию параметра)
   'Report': {
-    title: 'Report', infoRows: 4, headRow: 5, sortable: false, freezeCols: 2,
+    title: 'REPORT', infoRows: 4, headRow: 5, sortable: false, freezeCols: 2,
     monthGroup: 5, monthFirstCol: 3, rowLabelIdx: 1, editRowRe: '^6\\.\\d+$',
     chartsLayout: 'pair', doughnut: false,
     monthCharts: [
@@ -42,33 +42,39 @@ const SHEETS_CONFIG = {
     ]
   },
   // freezeCols — сколько первых столбцов закрепить при горизонтальной прокрутке
-  'OZ_UNIT1': { title: 'Товары Озон 1', stickyTotal: true, marketplace: true, freezeCols: 2 },
-  'OZ_UNIT2': { title: 'Товары Озон 2', stickyTotal: true, marketplace: true, freezeCols: 2 },
-  'WB_UNIT1': { title: 'Товары ВБ 1', stickyTotal: true, dateColumns: true, marketplace: true, freezeCols: 2 },
-  'WB_UNIT2': { title: 'Товары ВБ 2', stickyTotal: true, dateColumns: true, marketplace: true, freezeCols: 2 },
-  'OZPL1':    { title: 'Склад Озон 1', infoRows: 4, headRow: 5, stickyTotal: true, freezeCols: 2 },
-  'OZPL2':    { title: 'Склад Озон 2', infoRows: 4, headRow: 5, stickyTotal: true, freezeCols: 2 },
-  // Планирование закупок: шапка в строке 5, «Итого» в строке 6.
-  //   nameCols   — столбцы с названиями (C–F): строки, где все они пусты, исключаются;
-  //                по этим столбцам есть быстрые фильтры «есть в …»
-  //   accentCols — столбцы, текст которых выводится оранжевым (L — «Total for procurement per month»)
+  //   noSpark — без мини-графика в конце строки (клик по строке по-прежнему открывает график)
+  'OZ_UNIT1': { title: 'ABC OZ-1', stickyTotal: true, marketplace: true, freezeCols: 2 },
+  'OZ_UNIT2': { title: 'ABC OZ-2', stickyTotal: true, marketplace: true, freezeCols: 2 },
+  'WB_UNIT1': { title: 'ABC WB-1', stickyTotal: true, dateColumns: true, noSpark: true, marketplace: true, freezeCols: 2 },
+  'WB_UNIT2': { title: 'ABC WB-2', stickyTotal: true, dateColumns: true, noSpark: true, marketplace: true, freezeCols: 2 },
+  // FBO и STOCK: шапка в строке 5, строка 6 — «Итого», но она НЕ закреплена (прокручивается вместе с таблицей)
+  'FBO':      { title: 'FBO', infoRows: 4, headRow: 5, plainTotal: true, freezeCols: 2 },
+  'STOCK':    { title: 'STOCK', infoRows: 4, headRow: 5, plainTotal: true, freezeCols: 2 },
+  // Заказы / продажи: шапка в строке 5, строка 6 — закреплённый «Итого», с 4-го столбца в шапке — даты.
+  // Сверху общий график (сумма по датам), клик по строке — график этой строки.
+  //   showDates — столбцы-даты остаются видимыми в таблице
+  'OZS1':     { title: 'ORDERS OZ-1', infoRows: 4, headRow: 5, stickyTotal: true, dateColumns: true, showDates: true,
+                overallChart: true, overallTitle: 'Заказы по дням', freezeCols: 2 },
+  'OZS2':     { title: 'ORDERS OZ-2', infoRows: 4, headRow: 5, stickyTotal: true, dateColumns: true, showDates: true,
+                overallChart: true, overallTitle: 'Заказы по дням', freezeCols: 2 },
+  // SALES WB1/2 — продажи WB по датам (названия листов WBS1/WBS2 — при другом имени листа измените ключ)
+  'WBS1':     { title: 'SALES WB1', infoRows: 4, headRow: 5, stickyTotal: true, dateColumns: true, showDates: true,
+                overallChart: true, overallTitle: 'Продажи по дням', freezeCols: 2 },
+  'WBS2':     { title: 'SALES WB2', infoRows: 4, headRow: 5, stickyTotal: true, dateColumns: true, showDates: true,
+                overallChart: true, overallTitle: 'Продажи по дням', freezeCols: 2 },
+  // PLAN (планирование закупок): шапка в строке 5, «Итого» в строке 6.
+  //   nameCols   — столбцы с названиями: строки, где все они пусты, исключаются; по ним есть быстрые фильтры «есть в …»
+  //   accentCols — столбцы, текст которых выводится оранжевым («Total for procurement per month»)
   //   focusOnNames — клик по заголовку столбца-названия оставляет только этот столбец (focusKeep — номера столбцов, которые остаются всегда)
-  // Заказы: шапка в строке 5 (Date | Name | 30 Days | даты…). Сверху — общий график заказов (сумма по датам),
-  // клик по строке — график этой строки. stickyTotal:'auto' — строка «Итого» закрепляется, только если она есть.
-  //   showDates — столбцы-даты остаются видимыми в таблице (и дополнительно дают график по строке)
-  'OZS1':     { title: 'Заказы Озон 1', infoRows: 4, headRow: 5, stickyTotal: 'auto', dateColumns: true, showDates: true,
-                overallChart: true, freezeCols: 2 },
-  'OZS2':     { title: 'Заказы Озон 2', infoRows: 4, headRow: 5, stickyTotal: 'auto', dateColumns: true, showDates: true,
-                overallChart: true, freezeCols: 2 },
   //   statusCol — столбец «Product Status» (D): выбор значения из выпадающего списка в веб-интерфейсе (запись в таблицу).
   //               Столбец ищется по заголовку «Product Status / Статус», иначе берётся номер из statusCol.
   //               Варианты — из проверки данных ячейки Google Sheets, иначе statusOptions.
   //   nameCols / accentCols — запасные номера столбцов; основной способ — по заголовкам («Name …», «Total for procurement …»)
-  'STOCKUP':  { title: 'План.закупок', infoRows: 4, headRow: 5, stickyTotal: true, freezeCols: 2,
+  'STOCKUP':  { title: 'PLAN', infoRows: 4, headRow: 5, stickyTotal: true, freezeCols: 2,
                 nameCols: [3, 4, 5, 6], accentCols: [12], focusOnNames: true, focusKeep: [],
                 statusCol: 4,
                 statusOptions: ['Slow-moving (Non-liquid)', 'For sale', 'Delete', 'Discontinued', 'Top performer (Leader)'] },
-  'LINK':     { title: 'Ссылки', view: true, range: 'A1:J30' }
+  'LINK':     { title: 'LINK', view: true, range: 'A1:J30' }
 };
 
 /** Если проект НЕ привязан к Google-таблице, укажите её ID. */
@@ -462,7 +468,7 @@ function buildUnitTable(cfg, raw, fmts, tz, labels, width, head) {
   for (let c = 0; c < width; c++) if (!isBlank(labels[c])) colCount = c + 1;
 
   const rowLabelIdx = cfg.rowLabelIdx != null ? cfg.rowLabelIdx : -1;
-  const hasTotal = cfg.stickyTotal === 'auto' ? detectTotalRow(raw[head], tz) : !!cfg.stickyTotal;
+  const hasTotal = cfg.stickyTotal === 'auto' ? detectTotalRow(raw[head], tz) : !!(cfg.stickyTotal || cfg.plainTotal);
   const firstDataRow = head + (hasTotal ? 1 : 0); // индекс (0-based): строка после шапки / после «Итого»
   const columnHasData = c => {
     for (let r = firstDataRow; r < raw.length; r++) if (!isBlank(raw[r][c])) return true;
@@ -519,7 +525,7 @@ function buildUnitTable(cfg, raw, fmts, tz, labels, width, head) {
   return {
     meta: {
       dateColumns: !!cfg.dateColumns, showDates: !!cfg.showDates, overallChart: !!cfg.overallChart,
-      stickyTotal: hasTotal, abcIdx, monthCols: cfg.monthGroup ? getMonthCols(cfg, raw[head - 1]).map(posOfIdx => posOfIdx).map(c => columns.findIndex(x => x.idx === c)).filter(p => p >= 0) : [],
+      stickyTotal: hasTotal, totalScroll: !!cfg.plainTotal, noSpark: !!cfg.noSpark, overallTitle: cfg.overallTitle || '', abcIdx, monthCols: cfg.monthGroup ? getMonthCols(cfg, raw[head - 1]).map(posOfIdx => posOfIdx).map(c => columns.findIndex(x => x.idx === c)).filter(p => p >= 0) : [],
       freezeCols: cfg.freezeCols || 0, accentIdx, nameColIdx,
       focusCols: cfg.focusOnNames ? nameColIdx : [],
       focusKeep: (cfg.focusKeep || []).map(posOf).filter(p => p >= 0)
