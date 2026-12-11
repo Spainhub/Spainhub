@@ -9,6 +9,7 @@ class SellerAccountCreate(BaseModel):
     marketplace: Literal["wildberries", "ozon"] = "wildberries"
     name: str = Field(min_length=1, max_length=200)
     token: SecretStr = Field(min_length=10, max_length=4096)       # WB: API-токен; Ozon: Api-Key
+    legal_entity: str | None = Field(default=None, max_length=200)   # юрлицо/ИП магазина
     client_id: str | None = Field(default=None, max_length=64, pattern=r"^[0-9A-Za-z_-]+$")   # Ozon: Client-Id
 
     @model_validator(mode="after")
@@ -33,6 +34,7 @@ class SellerAccountOut(BaseModel):
     marketplace: str
     name: str
     client_id: str | None
+    legal_entity: str | None = None
     token_hint: str | None
     status: str
     last_validated_at: datetime | None

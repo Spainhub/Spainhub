@@ -258,6 +258,20 @@ describe("дашборд: магазин, комбинированная и кр
     expect(box).not.toHaveTextContent("WB основной");                                              // у исправного магазина замечаний нет
   });
 
+  it("юрлица: фильтр выбирает все магазины юрлица; динамика раскладывается по юрлицам", async () => {
+    const f = { code: "revenue", name: "Выручка", color: null, unit: null, output_type: "currency" as const, decimals: 0, series: { "2026-06": "30", "2026-07": "70" },
+      by_marketplace: {}, by_store: { s1: { "2026-06": "10", "2026-07": "20" }, s2: { "2026-06": "5", "2026-07": "10" }, s3: { "2026-06": "15", "2026-07": "40" } } };
+    const d = dashboard();
+    const { calls } = mockFetch(base({ [ACCS]: [acc({ id: "s1", name: "WB-1", legal_entity: "ООО Ромашка" }), acc({ id: "s2", name: "WB-2", legal_entity: "ООО Ромашка" }), acc({ id: "s3", name: "Ozon-1", marketplace: "ozon", legal_entity: "ИП Иванов" })],
+      [DASH]: { ...d, stores: d.stores.map((s, i) => ({ ...s, legal_entity: i < 2 ? "ООО Ромашка" : "ИП Иванов" })), dynamics: { periods: ["2026-06", "2026-07"], fields: [f] } } }));
+    renderApp("/");
+    const card = (await screen.findByText("Динамика", { exact: true })).closest("section") as HTMLElement;
+    await userEvent.selectOptions(within(card).getByRole("combobox", { name: "Разбивка динамики" }), "entity");
+    expect(screen.getByRole("img", { name: /Динамика:/ }).querySelectorAll("g[data-bar]:first-of-type rect.seg")).toHaveLength(2);       // два юрлица
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Юрлицо" }), "ООО Ромашка");
+    await waitFor(() => expect(calls.some((c) => c.url.pathname.endsWith("/reports/dashboard") && c.url.searchParams.get("account_ids") === "s1,s2")).toBe(true));      // выбраны оба магазина юрлица
+  });
+
   it("покрытие периода: данные магазина кончаются раньше конца периода — предупреждение с датой", async () => {
     const today = new Date();
     const iso = (d: Date) => d.toISOString().slice(0, 10);

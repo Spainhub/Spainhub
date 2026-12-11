@@ -101,7 +101,7 @@ async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: 
         for a in mp_accounts:                                     # значения по каждому магазину отдельно (итог и по периодам)
             per = await calc.evaluate(db, org_id=org_id, report=mp, d1=d1, d2=d2, granularity=granularity, account_id=a.id, codes=codes, row_filters=row_filters)
             store_v[str(a.id)] = {f["code"]: f["values"] for f in per["fields"]}
-            stores.append({"id": str(a.id), "name": a.name, "marketplace": mp, "title": REPORTS[mp],
+            stores.append({"id": str(a.id), "name": a.name, "marketplace": mp, "title": REPORTS[mp], "legal_entity": a.legal_entity,
                            "values": {f["code"]: f["values"].get("total") for f in per["fields"]}})
     plist = sorted(periods)
     merger = Merger(defs_by_mp, metas)

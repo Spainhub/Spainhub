@@ -5,7 +5,7 @@ export interface Membership { organization_id: string; organization_name: string
 export interface Me { user: User; memberships: Membership[]; csrf_token: string }
 
 export type Marketplace = "wildberries" | "ozon";
-export interface SellerAccount { id: string; marketplace: Marketplace; name: string; client_id: string | null; token_hint: string | null; status: "active" | "auth_error" | "disconnected"; last_validated_at: string | null; last_sync_at: string | null; created_at: string; ozon_mode?: "premium" | "base" | null; ozon_mode_checked_at?: string | null; last_job?: LastJob | null }
+export interface SellerAccount { id: string; marketplace: Marketplace; name: string; client_id: string | null; legal_entity?: string | null; token_hint: string | null; status: "active" | "auth_error" | "disconnected"; last_validated_at: string | null; last_sync_at: string | null; created_at: string; ozon_mode?: "premium" | "base" | null; ozon_mode_checked_at?: string | null; last_job?: LastJob | null }
 export interface LastJob { id: string; kind: string; status: SyncJob["status"]; mode: string | null; error_code: string | null; error_message: string | null; pages_fetched: number; records_saved: number; started_at: string | null; finished_at: string | null; created_at: string }
 export interface SyncJob {
   id: string; seller_account_id: string; kind: string; period_from: string; period_to: string;
@@ -46,7 +46,7 @@ export interface DashKpi {
   series: Record<string, string | null>; series_by_marketplace: Record<string, Record<string, string | null>>;
 }
 export interface DashChartField { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null }
-export interface DashStore { id: string; name: string; marketplace: Marketplace; title: string; values: Record<string, string | null> }
+export interface DashStore { id: string; name: string; legal_entity?: string | null; marketplace: Marketplace; title: string; values: Record<string, string | null> }
 export type DashSeries = Record<string, string | null>;
 /** Ряд по периодам: итог по выборке + срезы по маркетплейсам и по магазинам (для разбивки в диаграммах). */
 export interface DashSeriesField { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null; line?: boolean; series: DashSeries; by_marketplace?: Record<string, DashSeries>; by_store?: Record<string, DashSeries> }

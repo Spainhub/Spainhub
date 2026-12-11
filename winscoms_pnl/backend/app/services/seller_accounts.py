@@ -39,11 +39,11 @@ def set_token(acc: SellerAccount, token: str) -> None:
     acc.status = "active"
 
 
-async def create_account(db: AsyncSession, *, org_id, user_id, marketplace: str, name: str, token: str, ip, client_id: str | None = None) -> SellerAccount:
+async def create_account(db: AsyncSession, *, org_id, user_id, marketplace: str, name: str, token: str, ip, client_id: str | None = None, legal_entity: str | None = None) -> SellerAccount:
     if marketplace == "ozon" and not client_id:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Для Ozon укажите Client-Id")
     acc = SellerAccount(organization_id=org_id, marketplace=marketplace, name=name, created_by=user_id,
-                        client_id=client_id if marketplace == "ozon" else None)
+                        client_id=client_id if marketplace == "ozon" else None, legal_entity=(legal_entity or "").strip() or None)
     set_token(acc, token)
     db.add(acc)
     await db.flush()

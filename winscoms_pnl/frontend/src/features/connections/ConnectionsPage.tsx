@@ -29,6 +29,7 @@ function AddAccount({ orgId, onDone, marketplace, setMarketplace }: { orgId: str
   const [name, setName] = useState("");
   const [token, setToken] = useState("");
   const [clientId, setClientId] = useState("");
+  const [entity, setEntity] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const ozon = marketplace === "ozon";
@@ -36,8 +37,8 @@ function AddAccount({ orgId, onDone, marketplace, setMarketplace }: { orgId: str
     e.preventDefault();
     setBusy(true); setErr(null);
     try {
-      await api.post(`/orgs/${orgId}/seller-accounts`, { marketplace, name: name.trim(), token: token.trim(), client_id: ozon ? clientId.trim() : undefined });
-      setName(""); setToken(""); setClientId(""); onDone();
+      await api.post(`/orgs/${orgId}/seller-accounts`, { marketplace, name: name.trim(), token: token.trim(), client_id: ozon ? clientId.trim() : undefined, legal_entity: entity.trim() || undefined });
+      setName(""); setEntity(""); setToken(""); setClientId(""); onDone();
     } catch (x) { setErr(x instanceof ApiError ? x.message : "Не удалось добавить"); } finally { setBusy(false); }
   }
   return (
@@ -48,6 +49,7 @@ function AddAccount({ orgId, onDone, marketplace, setMarketplace }: { orgId: str
         ))}
       </div>
       <Field label="Название магазина" hint="Для вас, например «Основной магазин»"><input value={name} onChange={(e) => setName(e.target.value)} required maxLength={200} autoFocus /></Field>
+      <Field label="Юрлицо / ИП" hint="Необязательно: по нему отчёты можно фильтровать, если у вас несколько юрлиц"><input value={entity} onChange={(e) => setEntity(e.target.value)} maxLength={200} aria-label="Юрлицо" /></Field>
       {ozon && <Field label="Client-Id Ozon" hint="Числовой идентификатор из раздела API ключей личного кабинета Ozon"><input inputMode="numeric" value={clientId} onChange={(e) => setClientId(e.target.value)} required maxLength={64} pattern="[0-9A-Za-z_\-]+" /></Field>}
       <Field label={ozon ? "Api-Key Ozon" : "API-токен Wildberries"} hint={ozon ? "Ключ с доступом к финансовым отчётам. После сохранения он не показывается и хранится в зашифрованном виде." : "Токен категории «Финансы». После сохранения он не показывается и хранится в зашифрованном виде."}>
         <input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} required minLength={10} />
@@ -132,6 +134,10 @@ function Account({ orgId, acc, canManage, reload }: { orgId: string; acc: Seller
     <Card title={<>{acc.name} <Badge tone="neutral">{MP_TITLE[acc.marketplace] ?? acc.marketplace}</Badge> <Badge tone={tone}>{label}</Badge></>} className="account">
       <dl className="meta">
         <div><dt>Маркетплейс</dt><dd>{MP_TITLE[acc.marketplace] ?? acc.marketplace}</dd></div>
+        <div><dt>Юрлицо</dt><dd>{canManage
+          ? <input className="inline-edit" aria-label={`Юрлицо магазина ${acc.name}`} defaultValue={acc.legal_entity ?? ""} maxLength={200} placeholder="не указано"
+              onBlur={(e) => { const v = e.target.value.trim(); if (v !== (acc.legal_entity ?? "")) act(async () => { await api.patch(base, { legal_entity: v }); reload(); }); }} />
+          : (acc.legal_entity ?? "—")}</dd></div>
         {acc.client_id && <div><dt>Client-Id</dt><dd>{acc.client_id}</dd></div>}
         <div><dt>{acc.marketplace === "ozon" ? "Api-Key" : "Токен"}</dt><dd>•••• {acc.token_hint ?? ""}</dd></div>
         <div><dt>Проверен</dt><dd>{formatDateTime(acc.last_validated_at)}</dd></div>
