@@ -79,7 +79,7 @@ docker compose exec backend alembic upgrade head                                
 ```bash
 mkdir -p ~/backups && docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > ~/backups/winscoms_$(date +%F_%H%M).sql.gz
 ```
-**Ежедневный бэкап:** `deploy/scripts/backup.sh` (таймер `winscoms-backup.timer` ставится `install-systemd.sh`; на уже работающем сервере выполните его один раз повторно). Хранятся последние 14 копий; для копии вне сервера задайте `OFFSITE_DIR`. Раз в квартал проверяйте восстановление на тестовой БД.
+**Ежедневный бэкап:** `deploy/scripts/backup.sh` (таймер `winscoms-backup.timer` ставится `install-systemd.sh`; на уже работающем сервере выполните его один раз повторно). Хранятся последние 14 ежедневных копий и 10 копий перед миграциями (`pre-migration_*`); для копии вне сервера задайте `OFFSITE_DIR`. Раз в квартал проверяйте восстановление на тестовой БД.
 
 Перед каждой миграцией `deploy.sh` делает бэкап сам (`~/backups/pre-migration_*.sql.gz`). Храните `ENCRYPTION_KEYS` из `.env` отдельно: без него сохранённые ключи магазинов не расшифровать.
 
