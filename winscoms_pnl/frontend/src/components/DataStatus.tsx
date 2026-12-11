@@ -5,6 +5,21 @@ import { Notice } from "./ui";
 const STALE_MS = 48 * 3600 * 1000;
 const fmt = (iso: string) => new Date(iso).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
+export interface Coverage { days_in_period: number; accounts: Record<string, { first_date: string; last_date: string; days_with_data: number }> }
+const LAG_DAYS = 7;                                                  // отчёты маркетплейсов приходят с задержкой — меньшее отставание не считается проблемой
+const ruDate = (iso: string) => iso.split("-").reverse().join(".").slice(0, 5);
+
+/** Покрытие периода данными: данные магазина заканчиваются раньше конца периода или за период их нет совсем. */
+export function coverageIssue(a: SellerAccount, cov: Coverage | null | undefined, to: string | undefined, today = new Date().toISOString().slice(0, 10)): string | null {
+  if (!cov || !to) return null;
+  const c = cov.accounts[a.id];
+  if (!c) return a.last_sync_at ? "за выбранный период данных нет" : null;                 // «ещё не загружались» уже сообщается отдельно
+  if (c.days_with_data === 0) return `за выбранный период данных нет (данные есть с ${ruDate(c.first_date)} по ${ruDate(c.last_date)})`;
+  const end = to < today ? to : today;
+  const lag = (Date.parse(end) - Date.parse(c.last_date)) / 86400_000;
+  return lag > LAG_DAYS ? `данные только до ${ruDate(c.last_date)} — период после этой даты не заполнен` : null;
+}
+
 /** Проблемы с данными магазина, которые влияют на достоверность цифр: ключ, ошибка последней загрузки, давность обновления. */
 export function issuesOf(a: SellerAccount, now = Date.now()): string[] {
   const out: string[] = [];
@@ -17,10 +32,10 @@ export function issuesOf(a: SellerAccount, now = Date.now()): string[] {
 }
 
 /** Полнота данных рядом с цифрами: пользователь видит, по каким магазинам отчёт может быть неполным. */
-export default function DataStatus({ accounts, selected, marketplace }: { accounts: SellerAccount[]; selected?: string[]; marketplace?: string }) {
+export default function DataStatus({ accounts, selected, marketplace, coverage, periodTo }: { accounts: SellerAccount[]; selected?: string[]; marketplace?: string; coverage?: Coverage | null; periodTo?: string }) {
   const scope = accounts.filter((a) => a.status !== "disconnected" && (!marketplace || a.marketplace === marketplace) && (!selected?.length || selected.includes(a.id)));
   if (!scope.length) return null;
-  const bad = scope.map((a) => ({ a, issues: issuesOf(a) })).filter((x) => x.issues.length);
+  const bad = scope.map((a) => ({ a, issues: [...issuesOf(a), ...[coverageIssue(a, coverage, periodTo)].filter((x): x is string => !!x)] })).filter((x) => x.issues.length);
   if (!bad.length) {
     const last = scope.map((a) => a.last_sync_at).filter((x): x is string => !!x).sort()[0];
     return last ? <p className="muted small data-status" data-testid="data-status">Данные актуальны: {scope.length > 1 ? "самое раннее обновление магазинов" : "обновлено"} {fmt(last)}</p> : null;

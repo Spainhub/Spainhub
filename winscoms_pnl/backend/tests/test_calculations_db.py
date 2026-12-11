@@ -670,3 +670,12 @@ async def test_incomplete_totals_are_flagged(world, maker):
     assert (await ac.put(f"{A}/general/rev", headers=ah, json={"name": "Выручка", "on_dashboard": True, "expressions": {"wildberries": "[retailPriceWithDisc] * [quantity]", "ozon": "[delivery_commission.amount]"}})).status_code == 200
     allv = (await c.get(f"/api/v1/orgs/{org}/reports/calculations", params={**q, "marketplace": "all"})).json()
     assert allv["fields"][0]["values"]["total"] == "1200.00" and allv["fields"][0]["warning"] is None
+
+
+async def test_data_coverage_reports_last_date_per_store(world, maker):
+    org = world["a"]["id"]
+    c, _ = world["ua"]
+    acc = await seed(maker, org, "wildberries", [P(100, 1)], day=date(2026, 7, 5))
+    r = (await c.get(f"/api/v1/orgs/{org}/reports/data-coverage", params={"date_from": "2026-07-01", "date_to": "2026-07-31"})).json()
+    assert r["days_in_period"] == 31 and r["accounts"][str(acc)] == {"first_date": "2026-07-05", "last_date": "2026-07-05", "days_with_data": 1}
+    assert (await c.get(f"/api/v1/orgs/{org}/reports/data-coverage", params={"date_from": "2026-08-01", "date_to": "2026-07-01"})).status_code == 422

@@ -4,6 +4,7 @@ from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import OrgContext, client_ip, org_context, require_platform_admin
@@ -361,6 +362,20 @@ async def dashboard(
         raise HTTPException(422, "date_to раньше date_from")
     return await dash.build_dashboard(db, org_id=oc.org_id, d1=date_from, d2=date_to, granularity=granularity, account_id=parse_accounts(account_id, account_ids),
                                       marketplace=marketplace or None, row_filters=await rfs.selected(db, filters))
+
+
+@org_router.get("/reports/data-coverage")
+async def data_coverage(date_from: date, date_to: date, oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session)):
+    """Покрытие периода данными по каждому магазину: первая и последняя дата операций, число дней с данными за период.
+    Пользователь видит, что отчёт за период может быть неполным (данные кончаются раньше конца периода)."""
+    if date_to < date_from:
+        raise HTTPException(422, "date_to раньше date_from")
+    rows = (await db.execute(text("""
+        SELECT seller_account_id::text, min(entry_date), max(entry_date),
+               count(DISTINCT entry_date) FILTER (WHERE entry_date BETWEEN :d1 AND :d2)
+        FROM financial_transactions WHERE organization_id = :org GROUP BY seller_account_id"""), {"org": oc.org_id, "d1": date_from, "d2": date_to})).all()
+    return {"days_in_period": (date_to - date_from).days + 1,
+            "accounts": {r[0]: {"first_date": r[1].isoformat(), "last_date": r[2].isoformat(), "days_with_data": r[3]} for r in rows}}
 
 
 @org_router.get("/report-filters")

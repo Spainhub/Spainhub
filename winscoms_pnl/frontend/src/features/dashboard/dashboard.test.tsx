@@ -258,6 +258,17 @@ describe("дашборд: магазин, комбинированная и кр
     expect(box).not.toHaveTextContent("WB основной");                                              // у исправного магазина замечаний нет
   });
 
+  it("покрытие периода: данные магазина кончаются раньше конца периода — предупреждение с датой", async () => {
+    const today = new Date();
+    const iso = (d: Date) => d.toISOString().slice(0, 10);
+    const last = new Date(today.getTime() - 20 * 86400_000);
+    mockFetch(base({ [ACCS]: [acc({ last_sync_at: today.toISOString() })], [`GET /api/v1/orgs/${ORG}/reports/data-coverage`]: { days_in_period: 31, accounts: { a1: { first_date: "2026-01-01", last_date: iso(last), days_with_data: 10 } } }, [DASH]: dashboard({ date_to: iso(today) }) }));
+    renderApp("/");
+    await screen.findByTestId("kpi-revenue");
+    const box = (await screen.findByText("Отчёт может быть неполным:")).closest(".notice") as HTMLElement;
+    expect(box).toHaveTextContent("данные только до");
+  });
+
   it("панель полноты данных: когда всё в порядке — одна спокойная строка с временем обновления", async () => {
     mockFetch(base({ [ACCS]: [acc({ last_sync_at: new Date().toISOString() })], [DASH]: dashboard() }));
     renderApp("/");
