@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
-import type { DashKpi, Dashboard as Dash } from "../../api/types";
+import type { DashKpi, Dashboard as Dash, SellerAccount } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
+import DataStatus from "../../components/DataStatus";
 import ComboChart from "../../components/ComboChart";
 import PieChart from "../../components/PieChart";
 import StackedBars, { BarItem, PALETTE } from "../../components/StackedBars";
@@ -24,7 +25,7 @@ export function Kpi({ k, prevLabel }: { k: DashKpi; prevLabel: string }) {
   const pc = k.total !== null && k.previous !== null ? pctChange(k.total, k.previous) : null;
   return (
     <div className="kpi has-tip" tabIndex={0} data-testid={`kpi-${k.code}`}>
-      <div className="kpi-title">{k.name}</div>
+      <div className="kpi-title">{k.name}{k.errors.length > 0 && <span className="warn-mark" role="img" aria-label={k.errors.join("; ")} title={k.errors.join("; ")}> ⚠</span>}</div>
       <div className={`kpi-value ${shown.negative ? "neg" : ""} ${k.total === null ? "muted" : ""}`}>{shown.text}</div>
       {k.total === null && k.by_marketplace.some((m) => m.value !== null) && <div className="kpi-note">{k.by_marketplace.filter((m) => m.value !== null).map((m) => `${m.title}: ${formatCell(m.value, k).text}`).join(" · ")}</div>}
       <div className="kpi-foot">                                                         {/* бейдж изменения — всегда внизу карточки, одинаково у всех */}
@@ -54,6 +55,7 @@ export default function Dashboard() {
   const { period, valid, stores, dashMp, filtersJson } = usePeriod();
   const q = useAsync(() => api.get<Dash>(`/orgs/${org}/reports/dashboard`, { date_from: period.from, date_to: period.to, granularity: period.gran, account_ids: stores.length ? stores.join(",") : undefined, marketplace: dashMp || undefined, filters: filtersJson }),
     [org, period.from, period.to, period.gran, stores, dashMp, filtersJson], valid);
+  const accs = useAsync(() => api.get<SellerAccount[]>(`/orgs/${org}/seller-accounts`), [org]);
   const d = valid ? q.data : null;
   const noAccounts = q.errorStatus === 409;
   const [dynCode, setDynCode] = useState("");
@@ -98,6 +100,7 @@ export default function Dashboard() {
 
   return (
     <>
+      {accs.data && d && d.has_formulas && <DataStatus accounts={accs.data} selected={stores} marketplace={dashMp || undefined} />}
       {valid && q.loading && !d && <Spinner />}
       {q.error && !noAccounts && <ErrorState message={q.error} onRetry={q.reload} />}
       {noAccounts && <EmptyState title="Магазины ещё не подключены" hint="Подключите Wildberries или Ozon, чтобы увидеть сводку."><Link className="btn btn-primary" to="/connections">+ Добавить магазин</Link></EmptyState>}

@@ -1,4 +1,5 @@
 """Правила синхронизации Ozon (раздел 4 ТЗ): помесячный + дневной методы, режимы, 404/401, повторы, двойной счёт, хранение."""
+from app.core.config import get_settings
 import json
 import uuid
 from datetime import date, timedelta
@@ -285,7 +286,18 @@ async def test_partial_daily_month_keeps_monthly_and_drops_partial_days(maker, o
     assert all(i != day_base(date(2026, 10, 30)) + 1 for _, i in raw)           # одного и того же периода дважды нет
 
 
-async def test_retention_deletes_old_monthly_and_old_daily_rows(maker, org):
+async def test_history_is_kept_by_default(maker, org):
+    acc, _ = await new_job(maker, org)
+    today = date(2026, 11, 28)
+    rows = [(MONTH_ENDPOINT, month_base(date(2026, 7, 1)) + 1), (DAY_ENDPOINT, day_base(today - timedelta(days=91)) + 1)]
+    for ep, sid in rows:
+        await seed_raw(maker, org, acc, ep, sid)
+    await reconcile(maker, org, acc, today)
+    assert await raw_of(maker, org, acc) == sorted(rows)                       # старые строки не удаляются: историю нельзя терять
+
+
+async def test_retention_deletes_old_monthly_and_old_daily_rows(maker, org, monkeypatch):
+    monkeypatch.setattr(get_settings(), "ozon_keep_history", False)           # удаление включается явно
     acc, _ = await new_job(maker, org)
     today = date(2026, 11, 28)                                                   # окно: авг, сен, окт (+ ноябрь текущий)
     await seed_raw(maker, org, acc, MONTH_ENDPOINT, month_base(date(2026, 7, 1)) + 1)     # старше 3 полных месяцев

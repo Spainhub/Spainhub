@@ -54,7 +54,7 @@ export default function ReportTable({ data, label }: { data: CalcValues; label: 
                   {group
                     ? <button type="button" className="fold" aria-expanded={open} aria-label={`${open ? "Свернуть" : "Развернуть"}: ${f.name}`} onClick={() => toggle(f.code)}>{open ? "▾" : "▸"}</button>
                     : <span className="fold-gap" aria-hidden="true" />}
-                  {f.name}
+                  {f.name}{f.warning && <span className="warn-mark" role="img" aria-label={f.warning} title={f.warning}> ⚠</span>}
                 </th>
                 {header ? <td colSpan={cols.length} />
                   : f.error ? <td colSpan={cols.length} className="rep-error" title={f.error}>Формула не вычислена: {f.error}</td>

@@ -651,3 +651,22 @@ async def test_hidden_fields_are_computed_and_referenced_but_not_shown(world, ma
     assert defs["wb_rev"]["hidden"] is True and defs["wb_rev"]["on_dashboard"] is False                  # флаги диаграмм у служебного сняты
     d = (await c.get(f"/api/v1/orgs/{org}/reports/dashboard", params={"date_from": "2026-07-01", "date_to": "2026-07-31", "granularity": "month"})).json()
     assert [k["code"] for k in d["kpis"]] == ["total_rev"] and d["kpis"][0]["total"] == "1100.00"
+
+
+async def test_incomplete_totals_are_flagged(world, maker):
+    """Общее поле без формулы у одного из маркетплейсов в выборке: итог «по всем» не молчит о том, что маркетплейс не вошёл."""
+    org = world["a"]["id"]
+    c, _ = world["ua"]
+    await seed(maker, org, "wildberries", [P(100, 2, pay="150")])
+    await seed(maker, org, "ozon", [{"_day": "2026-07-05", "rowNumber": 1, "delivery_commission": {"amount": 1000}}])
+    assert (await general(world, "rev", {"wildberries": "[retailPriceWithDisc] * [quantity]"}, name="Выручка", on_dashboard=True)).status_code == 201
+    q = {"date_from": "2026-07-01", "date_to": "2026-07-31", "granularity": "total"}
+    allv = (await c.get(f"/api/v1/orgs/{org}/reports/calculations", params={**q, "marketplace": "all"})).json()
+    assert allv["fields"][0]["values"]["total"] == "200.00" and "Ozon: нет формулы" in allv["fields"][0]["warning"]
+    d = (await c.get(f"/api/v1/orgs/{org}/reports/dashboard", params={**q, "granularity": "month"})).json()
+    assert any("Ozon: нет формулы" in e for e in d["kpis"][0]["errors"])
+    assert (await general(world, "rev", {"ozon": "[delivery_commission.amount]"})).status_code == 409           # код занят — правим через PUT
+    ac, ah, _ = world["admin"]
+    assert (await ac.put(f"{A}/general/rev", headers=ah, json={"name": "Выручка", "on_dashboard": True, "expressions": {"wildberries": "[retailPriceWithDisc] * [quantity]", "ozon": "[delivery_commission.amount]"}})).status_code == 200
+    allv = (await c.get(f"/api/v1/orgs/{org}/reports/calculations", params={**q, "marketplace": "all"})).json()
+    assert allv["fields"][0]["values"]["total"] == "1200.00" and allv["fields"][0]["warning"] is None

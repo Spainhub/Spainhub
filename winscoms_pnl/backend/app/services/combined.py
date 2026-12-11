@@ -170,7 +170,11 @@ async def evaluate_all(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: dat
         if m.get("hidden"):                                           # служебное общее поле участвует в расчётах, но в сводке не показывается
             continue
         cells = {k: merger.value({mp: {c: v.get(k) for c, v in vals.items()} for mp, vals in keyed.items()}, code, m) for k in [*periods, "total"]}
-        fields.append({**{k: v for k, v in m.items() if k not in ("position", "errors")}, "error": "; ".join(m["errors"]) or None, "values": cells})
+        holders = {mp for mp, d in defs.items() if code in d}
+        gaps = [f"{REPORTS[mp]}: нет формулы" for mp in by_mp if mp not in holders]                    # маркетплейс в выборке, но поле для него не задано
+        gaps += [e for e in m["errors"]]                                                              # формула маркетплейса не вычислилась
+        warn = f"Итог неполный — {'; '.join(gaps)}" if gaps and any(c is not None for c in cells.values()) else None
+        fields.append({**{k: v for k, v in m.items() if k not in ("position", "errors")}, "error": "; ".join(m["errors"]) or None, "warning": warn, "values": cells})
     return {"periods": periods, "fields": fields}
 
 

@@ -236,6 +236,34 @@ describe("дашборд: магазин, комбинированная и кр
     { code: "costs", name: "Расходы", color: null, unit: null, output_type: "currency" as const, decimals: 0 },
   ], slices: [{ code: "profit", name: "Прибыль", color: "#23a26d", unit: null, output_type: "currency" as const, decimals: 0, value: "75000" }, { code: "costs", name: "Расходы", color: null, unit: null, output_type: "currency" as const, decimals: 0, value: "25000" }] };
 
+  it("неполный итог помечается ⚠ с причиной (маркетплейс без формулы)", async () => {
+    const d = dashboard();
+    mockFetch(base({ [DASH]: dashboard({ kpis: [{ ...d.kpis[0], errors: ["Ozon: нет формулы — маркетплейс в итог не входит"] }, d.kpis[1]] }) }));
+    renderApp("/");
+    expect(await screen.findByRole("img", { name: /Ozon: нет формулы/ })).toBeInTheDocument();
+  });
+
+  it("панель полноты данных: ошибка загрузки, недействительный ключ и устаревшие данные помечаются у цифр", async () => {
+    const old = new Date(Date.now() - 5 * 86400_000).toISOString();
+    mockFetch(base({ [ACCS]: [
+      acc({ id: "a1", name: "WB основной", last_sync_at: new Date().toISOString() }),
+      acc({ id: "a2", name: "Ozon ООО-2", marketplace: "ozon", last_sync_at: old, last_job: { status: "failed", error_message: "Ozon отклонил ключ" } }),
+      acc({ id: "a3", name: "Ozon ИП", marketplace: "ozon", status: "auth_error", last_sync_at: new Date().toISOString() }),
+    ], [DASH]: dashboard() }));
+    renderApp("/");
+    const note = await screen.findByText("Отчёт может быть неполным:");
+    const box = note.closest(".notice") as HTMLElement;
+    expect(box).toHaveTextContent("Ozon ООО-2 — последняя загрузка завершилась ошибкой: Ozon отклонил ключ; не обновлялись с");
+    expect(box).toHaveTextContent("Ozon ИП — ключ недействителен");
+    expect(box).not.toHaveTextContent("WB основной");                                              // у исправного магазина замечаний нет
+  });
+
+  it("панель полноты данных: когда всё в порядке — одна спокойная строка с временем обновления", async () => {
+    mockFetch(base({ [ACCS]: [acc({ last_sync_at: new Date().toISOString() })], [DASH]: dashboard() }));
+    renderApp("/");
+    expect(await screen.findByTestId("data-status")).toHaveTextContent("Данные актуальны");
+  });
+
   it("сравнение по периодам: разбивка по маркетплейсам и магазинам; круговая — «Магазин» и доп. столбцы по отмеченным общим полям", async () => {
     const combo = { periods: ["2026-06", "2026-07"], fields: [{ ...COMBO.fields[0], by_marketplace: { wildberries: { "2026-06": "60000", "2026-07": "90000" }, ozon: { "2026-06": "40000", "2026-07": "60000" } },
       by_store: { s1: { "2026-06": "60000", "2026-07": "90000" }, s3: { "2026-06": "40000", "2026-07": "60000" } } }] };
