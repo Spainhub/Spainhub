@@ -104,3 +104,43 @@ async def reorder(db: AsyncSession, codes: list[str]) -> None:
         slots = sorted(r.position for r in mine.values())
         for pos, c in zip(slots, [c for c in codes if c in mine]):
             mine[c].position = pos
+
+
+async def health(db: AsyncSession) -> list[dict]:
+    """Проверка целостности расчётов для администратора: ошибки формул, дубли, общие поля без формулы у маркетплейса, неиспользуемые служебные поля.
+    severity: error — отчёт считается неверно или не считается; warn — вероятная ошибка настройки; info — можно убрать."""
+    from app.calc.catalog import REPORTS
+    from app.calc.expr import CalcError, dependencies, parse
+    out: list[dict] = []
+    defs = {r: [d for d in await svc.list_defs(db, r) if d.row_style != "header"] for r in REPORTS}
+
+    def add(sev: str, report: str | None, code: str, msg: str):
+        out.append({"severity": sev, "report": report, "code": code, "message": msg})
+
+    for r, ds in defs.items():
+        active = [d for d in ds if d.is_active]
+        known = {d.code for d in active}
+        catalog = await svc.catalog_for(db, r)
+        refs: set[str] = set()
+        seen: dict[str, str] = {}
+        for d in active:
+            try:
+                svc.analyze_for(d.expression, catalog, known, d.code)
+                refs |= dependencies(parse(d.expression))
+            except CalcError as e:
+                add("error", r, d.code, f"«{d.name}»: формула не вычисляется — {e.message}")
+                continue
+            norm = " ".join(d.expression.split())
+            if norm in seen and not d.is_general and norm:
+                add("warn", r, d.code, f"«{d.name}» — та же формула, что у «{seen[norm]}»: значение может дублироваться в отчёте")
+            seen.setdefault(norm, d.name)
+        for d in active:
+            if d.hidden and d.code not in refs:
+                add("info", r, d.code, f"Служебное поле «{d.name}» нигде не используется")
+    codes = {r: {d.code for d in ds if d.is_general and d.is_active} for r, ds in defs.items()}
+    names = {d.code: d.name for ds in defs.values() for d in ds if d.is_general}
+    for c in sorted(set().union(*codes.values())):
+        for r in REPORTS:
+            if c not in codes[r]:
+                add("warn", r, c, f"Общее поле «{names.get(c, c)}» не задано для {REPORTS[r]} — оно не войдёт в итог по этому маркетплейсу")
+    return out

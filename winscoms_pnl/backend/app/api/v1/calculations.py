@@ -158,6 +158,13 @@ class GeneralOrderIn(BaseModel):
     codes: list[str] = Field(max_length=200)
 
 
+@admin_router.get("/health")
+async def calc_health(_: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    """Проверка целостности расчётов (ошибки формул, дубли, общие поля без формулы, неиспользуемые служебные поля)."""
+    issues = await general_svc.health(db)
+    return {"ok": not any(i["severity"] in ("error", "warn") for i in issues), "issues": issues}
+
+
 @admin_router.get("/general")
 async def list_general(_: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
     """Общие формулы: название, отображение и флаги диаграмм — общие, формула — по маркетплейсу."""
