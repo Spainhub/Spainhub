@@ -120,10 +120,29 @@ function getSpreadsheet() {
   return ss;
 }
 
+/** Ключ для сравнения имён листов: регистр, пробелы, «_»/«-» и русские буквы-двойники (О, С, А …) не мешают. */
+function normSheetName(name) {
+  const twin = { 'А': 'A', 'В': 'B', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'С': 'C', 'Т': 'T', 'Х': 'X', 'У': 'Y' };
+  return String(name).toUpperCase().replace(/[АВЕКМНОРСТХУ]/g, ch => twin[ch]).replace(/[^A-Z0-9\u0400-\u04FF]/g, '');
+}
+
+/** Лист по имени: сначала точное совпадение, затем — «похожее» (FBO ≈ «fbo », «OZS 1» ≈ OZS1). */
+function findSheet(ss, name) {
+  const exact = ss.getSheetByName(name);
+  if (exact) return exact;
+  if (typeof ss.getSheets !== 'function') return null;
+  const key = normSheetName(name);
+  const sheets = ss.getSheets();
+  for (let i = 0; i < sheets.length; i++) {
+    if (normSheetName(sheets[i].getName()) === key) return sheets[i];
+  }
+  return null;
+}
+
 function getSheetsList() {
   const ss = getSpreadsheet();
   return Object.keys(SHEETS_CONFIG)
-    .filter(name => ss.getSheetByName(name))
+    .filter(name => findSheet(ss, name))
     .map(name => ({
       name,
       title: SHEETS_CONFIG[name].title,
@@ -218,7 +237,7 @@ function getSheetData(sheetName) {
   if (!cfg) throw new Error('Неизвестный лист: ' + sheetName);
 
   const ss = getSpreadsheet();
-  const sheet = ss.getSheetByName(sheetName);
+  const sheet = findSheet(ss, sheetName);
   if (!sheet) throw new Error('Лист не найден: ' + sheetName);
 
   const tz = ss.getSpreadsheetTimeZone();
@@ -386,7 +405,7 @@ function saveCell(sheetName, row, col, value) {
   if (!isFinite(row) || !isFinite(col) || row < 1 || col < 1 || row !== Math.floor(row) || col !== Math.floor(col)) {
     throw new Error('Некорректная ячейка');
   }
-  const sheet = getSpreadsheet().getSheetByName(sheetName);
+  const sheet = findSheet(getSpreadsheet(), sheetName);
   if (!sheet) throw new Error('Лист не найден: ' + sheetName);
   const cell = sheet.getRange(row, col);
   const head = cfg.headRow || TABLE_HEAD_ROW;
@@ -663,5 +682,11 @@ function buildSheetView(ss, sheet, cfg) {
 
 function testConnection() {
   const ss = getSpreadsheet();
-  return { success: true, spreadsheet: ss.getName(), sheets: getSheetsList(), timestamp: new Date().toISOString() };
+  const shown = getSheetsList().map(x => x.name);
+  return {
+    success: true, spreadsheet: ss.getName(), sheets: getSheetsList(),
+    allSheetsInFile: ss.getSheets().map(x => x.getName()),            // реальные имена листов в файле
+    configuredButNotFound: Object.keys(SHEETS_CONFIG).filter(n => shown.indexOf(n) === -1),
+    timestamp: new Date().toISOString()
+  };
 }
