@@ -1,0 +1,8 @@
+[Unit]
+Description=WINSCOMS PnL: ежедневный бэкап БД
+After=docker.service
+
+[Service]
+Type=oneshot
+Environment=APP_DIR=@APP_DIR@
+ExecStart=/usr/bin/env bash @APP_DIR@/deploy/scripts/backup.sh

@@ -11,7 +11,7 @@
 Месячный отчёт перезагружается при каждом обновлении, поэтому месяц, потерявший дневные строки по возрасту,
 восстанавливается из месячного отчёта.
 
-Хранение: месячные строки старше `ozon_full_months` полных месяцев и дневные старше `ozon_daily_retention_days` дней удаляются.
+Хранение (только при ozon_keep_history=False; по умолчанию история хранится без срока): месячные строки старше `ozon_full_months` полных месяцев и дневные старше `ozon_daily_retention_days` дней удаляются.
 Удаление raw_records каскадно убирает нормализованные транзакции и суммы.
 """
 import logging
@@ -72,10 +72,11 @@ async def reconcile(db: AsyncSession, org_id: uuid.UUID, account_id: uuid.UUID, 
     first_kept = add_months(today, -cfg.ozon_full_months)                 # старейший сохраняемый полный месяц
     daily_cutoff = today - timedelta(days=cfg.ozon_daily_retention_days)
 
-    # 1. хранение
-    await _delete_raw(db, account_id, MONTH_ENDPOINT, 0, month_base(first_kept) - 1)
-    await _delete_raw(db, account_id, DAY_ENDPOINT, 0, day_base(daily_cutoff) - 1)
-    await db.execute(delete(OzonLoadedDay).where(OzonLoadedDay.seller_account_id == account_id, OzonLoadedDay.day < daily_cutoff))
+    # 1. хранение (по умолчанию история хранится без срока; удаление включается ozon_keep_history=False)
+    if not cfg.ozon_keep_history:
+        await _delete_raw(db, account_id, MONTH_ENDPOINT, 0, month_base(first_kept) - 1)
+        await _delete_raw(db, account_id, DAY_ENDPOINT, 0, day_base(daily_cutoff) - 1)
+        await db.execute(delete(OzonLoadedDay).where(OzonLoadedDay.seller_account_id == account_id, OzonLoadedDay.day < daily_cutoff))
 
     # 2. один источник на месяц (от старейшего сохраняемого до текущего)
     m, current = first_kept, add_months(today, 0)

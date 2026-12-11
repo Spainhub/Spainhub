@@ -32,7 +32,8 @@ class Settings(BaseSettings):
     ozon_full_months: int = 3             # сколько последних полных месяцев грузится помесячным методом при каждом обновлении
     ozon_initial_daily_days: int = 30     # первичная загрузка: дней дневного метода (Premium)
     ozon_update_daily_days: int = 3       # ежедневное обновление: дней дневного метода
-    ozon_daily_retention_days: int = 90   # дневные строки старше — удаляются
+    ozon_daily_retention_days: int = 90   # дневные строки старше — удаляются (только при ozon_keep_history=False)
+    ozon_keep_history: bool = True        # хранить исходные строки Ozon без срока: финансовую историю нельзя терять (пересчёт, новые формулы задним числом)
     ozon_retry_attempts: int = 4          # попыток на запрос при 429/5xx
     ozon_retry_base_seconds: float = 1.0  # базовая задержка повтора (растёт ×2)
     ozon_request_timeout_seconds: int = 60

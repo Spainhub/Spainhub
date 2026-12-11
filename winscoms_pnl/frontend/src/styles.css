@@ -580,3 +580,4 @@ input.flt-text::placeholder { color: inherit; opacity: .6; }
 
 /* ---- v17: пометка неполного итога ---- */
 .warn-mark { color: #b7791f; cursor: help; font-size: 12px; }
+.data-status { margin: 0 0 12px; } .data-issues { margin: 4px 0 6px; padding-left: 18px; }

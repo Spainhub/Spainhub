@@ -1,3 +1,4 @@
+import DataStatus from "../../components/DataStatus";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, download } from "../../api/client";
@@ -61,6 +62,7 @@ export default function PnlPage() {
       </div>
       {exportErr && <ErrorState message={exportErr} />}
 
+      {accounts.data && has(mp) && <DataStatus accounts={accounts.data} selected={stores} marketplace={mp || undefined} />}
       {accounts.error && <ErrorState message={accounts.error} onRetry={accounts.reload} />}
       {accounts.data && !has(mp) && (
         <EmptyState title={mp ? `Магазины ${MP_TABS.find((t) => t.id === mp)!.title} не подключены` : "Магазины ещё не подключены"} hint="Подключите магазин, чтобы увидеть его отчёт.">
