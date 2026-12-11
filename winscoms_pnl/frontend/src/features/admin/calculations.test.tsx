@@ -225,6 +225,15 @@ describe("вкладка «Расчёты»", () => {
   });
 });
 
+describe("проверка расчётов", () => {
+  it("замечания целостности показываются администратору над вкладками", async () => {
+    mockFetch({ ...routes(), [`GET ${A}/health`]: { ok: false, issues: [{ severity: "warn", report: "ozon", code: "total", message: "Общее поле «Итого» не задано для Ozon — оно не войдёт в итог по этому маркетплейсу" }] }, [`GET ${A}/general`]: [] });
+    await openTab();
+    expect(await screen.findByText("Проверка расчётов: замечаний 1")).toBeInTheDocument();
+    expect(screen.getByText(/Ozon: Общее поле «Итого» не задано для Ozon/)).toBeInTheDocument();
+  });
+});
+
 describe("вкладка «Общие формулы»", () => {
   const REV = { code: "revenue", name: "Выручка", output_type: "currency", is_active: true, position: 10, display: { ...display(), unit: "₽" }, expressions: { wildberries: "{wb_rev}", ozon: "{oz_rev}" }, versions: { wildberries: 1, ozon: 1 } };
   const G = `${A}/general`;

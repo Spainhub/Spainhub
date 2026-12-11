@@ -701,3 +701,24 @@ async def test_cogs_coverage_counts_units_without_cost(world, maker):
     r = (await c.get(f"/api/v1/orgs/{org}/reports/cogs-coverage", params={"date_from": "2026-07-01", "date_to": "2026-07-31"})).json()
     assert r["units_total"] == 4 and r["units_costed"] == 3 and abs(r["share"] - 0.75) < 1e-9
     assert r["missing_products"] == 1 and r["missing"][0]["vendor_code"] == "B-2" and r["missing"][0]["units"] == 1
+
+
+async def test_calc_health_reports_duplicates_missing_formulas_and_unused_hidden(world):
+    ac, ah, _ = world["admin"]
+    assert (await define2(world, "rev_a", "[retailPriceWithDisc] * [quantity]", name="Выручка A")).status_code == 201
+    assert (await define2(world, "rev_b", "[retailPriceWithDisc] * [quantity]", name="Выручка B")).status_code == 201
+    assert (await define2(world, "tmp", "[quantity]", name="Служебное", hidden=True)).status_code == 201
+    assert (await general(world, "total", {"wildberries": "{rev_a}"}, name="Итого")).status_code == 201
+    h = (await ac.get(f"{A}/health")).json()
+    msgs = {(i["severity"], i["code"]): i["message"] for i in h["issues"]}
+    assert h["ok"] is False
+    assert "та же формула, что у «Выручка A»" in msgs[("warn", "rev_b")]
+    assert "не задано для Ozon" in msgs[("warn", "total")]
+    assert "нигде не используется" in msgs[("info", "tmp")]
+    # исправили: Ozon-формула и ссылка на служебное поле — замечаний по ним нет
+    assert (await ac.put(f"{A}/wildberries/definitions/rev_b", headers=ah, json={"name": "Выручка B", "expression": "[quantity] * 2"})).status_code == 200
+    assert (await ac.put(f"{A}/general/total", headers=ah, json={"name": "Итого", "expressions": {"wildberries": "{rev_a} + {tmp}", "ozon": "[delivery_commission.amount]"}})).status_code == 200
+    h = (await ac.get(f"{A}/health")).json()
+    assert h["ok"] is True and h["issues"] == []
+    c, _ = world["ua"]
+    assert (await c.get(f"{A}/health")).status_code == 403                                            # только администратор платформы

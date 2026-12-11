@@ -51,6 +51,22 @@ const displayOf = (d: Draft): CalcDisplay => ({
   show_total: d.show_total, description: d.description?.trim() || null, color: d.color, on_dashboard: d.on_dashboard, in_chart: d.in_chart, in_combo: d.in_combo, combo_line: d.combo_line, in_pie: d.in_pie, in_dynamics: d.in_dynamics, hidden: d.hidden,
 });
 
+interface HealthIssue { severity: "error" | "warn" | "info"; report: string | null; code: string; message: string }
+
+/** Проверка целостности расчётов: ошибки формул, дубли, общие поля без формулы у маркетплейса, неиспользуемые служебные поля. */
+function Health() {
+  const h = useAsync(() => api.get<{ ok: boolean; issues: HealthIssue[] }>("/admin/calculations/health"), []);
+  if (!h.data) return null;
+  if (!h.data.issues.length) return <Notice kind="ok">Проверка расчётов: замечаний нет</Notice>;
+  const tone = { error: "error", warn: "warn", info: "info" } as const;
+  return (
+    <Notice kind={h.data.ok ? "info" : "warn"}>
+      <b>Проверка расчётов: замечаний {h.data.issues.length}</b>
+      <ul className="data-issues">{h.data.issues.map((i) => <li key={`${i.report}:${i.code}:${i.message}`} data-sev={tone[i.severity]}>{i.report ? `${i.report === "ozon" ? "Ozon" : "Wildberries"}: ` : ""}{i.message}</li>)}</ul>
+    </Notice>
+  );
+}
+
 export default function CalculationsTab() {
   const [report, setReport] = useState("wildberries");
   const base = `/admin/calculations/${report}`;
@@ -73,6 +89,7 @@ export default function CalculationsTab() {
 
   return (
     <>
+      <Health />
       <div className="mp-tabs" role="tablist" aria-label="Отчёт">
         {REPORTS.map((r) => <button key={r.id} role="tab" aria-selected={report === r.id} className={report === r.id ? "active" : ""} onClick={() => setReport(r.id)}>{r.color && <i className="sw" style={{ background: r.color }} />}{r.title}</button>)}
       </div>
