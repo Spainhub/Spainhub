@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Identity, Index, Integer, Numeric, String, Text, func, text
+from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Identity, Index, Integer, Numeric, String, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -62,3 +62,21 @@ class FinancialEntry(Base):
     __table_args__ = (
         Index("ix_fin_entries_report", "organization_id", "seller_account_id", "entry_date", "line_type"),
     )
+
+
+class FinanceSummary(Base):
+    """Сводка самого маркетплейса (WB: отчёт из списка отчётов; Ozon: баланс за окно) — эталон для сверки наших расчётов."""
+
+    __tablename__ = "finance_summaries"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    seller_account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("seller_accounts.id", ondelete="CASCADE"))
+    marketplace: Mapped[str] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(String(32))                       # wb_report | ozon_balance
+    external_id: Mapped[str] = mapped_column(String(64))
+    period_from: Mapped[date] = mapped_column(Date)
+    period_to: Mapped[date] = mapped_column(Date)
+    payload: Mapped[dict] = mapped_column(JSONB)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (UniqueConstraint("seller_account_id", "kind", "external_id", name="uq_finance_summaries"),)

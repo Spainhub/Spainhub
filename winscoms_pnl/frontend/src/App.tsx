@@ -8,6 +8,7 @@ import Dashboard from "./features/dashboard/Dashboard";
 import CostsPage from "./features/costs/CostsPage";
 import ExpensesPage from "./features/expenses/ExpensesPage";
 import LoginPage from "./features/LoginPage";
+import ReconciliationPage from "./features/reconciliation/ReconciliationPage";
 import PnlPage from "./features/pnl/PnlPage";
 import SettingsPage from "./features/settings/SettingsPage";
 import { EmptyState } from "./components/ui";
@@ -22,6 +23,7 @@ export function App() {
         <Route path="connections" element={<RequireOrg><ConnectionsPage /></RequireOrg>} />
         <Route path="costs" element={<RequireOrg><CostsPage /></RequireOrg>} />
         <Route path="expenses" element={<RequireOrg><ExpensesPage /></RequireOrg>} />
+        <Route path="reconciliation" element={<RequireOrg><ReconciliationPage /></RequireOrg>} />
         <Route path="settings" element={<RequireOrg><SettingsPage /></RequireOrg>} />
         <Route path="admin" element={<RequirePlatformAdmin><AdminPage /></RequirePlatformAdmin>} />
         <Route path="logs" element={<RequirePlatformAdmin><LogsPage /></RequirePlatformAdmin>} />

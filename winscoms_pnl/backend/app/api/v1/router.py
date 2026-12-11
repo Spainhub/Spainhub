@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.v1 import admin, auth, calculations, logs, health, orgs, overview, pnl, seller_accounts
+from app.api.v1 import admin, auth, calculations, logs, health, orgs, overview, pnl, reconciliation, seller_accounts
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(health.router)
@@ -11,5 +11,6 @@ api_router.include_router(orgs.router)
 api_router.include_router(seller_accounts.router)
 api_router.include_router(pnl.router)
 api_router.include_router(overview.router)
+api_router.include_router(reconciliation.router)
 api_router.include_router(calculations.admin_router)
 api_router.include_router(calculations.org_router)
