@@ -54,6 +54,9 @@ export default function PeriodBar({ mode = "dashboard" }: { mode?: "dashboard" |
   useEffect(() => {
     if (allowed && allowed.length && !allowed.includes(period.gran)) setGran(grans.data!.default);
   }, [allowed, period.gran]); // eslint-disable-line react-hooks/exhaustive-deps
+  const scoped = (accounts.data ?? []).filter((a) => a.status !== "disconnected" && (!scopeMp || a.marketplace === scopeMp));
+  const entities = Array.from(new Set(scoped.map((a) => a.legal_entity).filter((x): x is string => !!x))).sort();            // юрлица подключённых магазинов
+  const entityValue = entities.find((n) => { const ids = scoped.filter((a) => a.legal_entity === n).map((a) => a.id); return ids.length === stores.length && ids.every((i) => stores.includes(i)); }) ?? "";
   const shown = (filters.data ?? []).filter((f) => mode === "dashboard" || f.report === marketplace);       // на P&L — фильтры выбранного маркетплейса
   return (
     <div className="period-bar" role="group" aria-label="Фильтры отчётов">
@@ -68,6 +71,11 @@ export default function PeriodBar({ mode = "dashboard" }: { mode?: "dashboard" |
       ) : (
         <select aria-label="Маркетплейс" value={marketplace} onChange={(e) => { setMarketplace(e.target.value as "" | Marketplace); setStores([]); }}>
           <option value="">Все маркетплейсы</option><option value="wildberries">Wildberries</option><option value="ozon">Ozon</option>
+        </select>
+      )}
+      {entities.length > 0 && (
+        <select aria-label="Юрлицо" value={entityValue} onChange={(e) => setStores(e.target.value ? scoped.filter((a) => (a.legal_entity ?? "") === e.target.value).map((a) => a.id) : [])}>
+          <option value="">Все юрлица</option>{entities.map((n) => <option key={n} value={n}>{n}</option>)}
         </select>
       )}
       <MultiSelect label="Магазин" allLabel="Все магазины" value={stores} onChange={setStores}

@@ -96,7 +96,7 @@ export default function Dashboard() {
   const combo = useMemo(() => (d?.combo ? { ...d.combo, fields: splitFields(d.combo.fields, cmpSplit, d.stores) } : null), [d, cmpSplit]);
   const splitSelect = (label: string, value: Split, on: (v: Split) => void, noPercent = false) => (
     <select className="chart-split" aria-label={label} value={noPercent ? "total" : value} disabled={noPercent} onChange={(e) => on(e.target.value as Split)}>
-      {SPLITS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      {SPLITS.filter((o) => o.value !== "entity" || d?.stores.some((x) => x.legal_entity)).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
     </select>
   );
 

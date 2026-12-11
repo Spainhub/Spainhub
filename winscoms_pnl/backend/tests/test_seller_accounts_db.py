@@ -196,3 +196,17 @@ async def test_daily_scheduler_starts_initial_for_never_synced_store(world, make
     c, _ = world["adm"]
     jobs = (await c.get(f"/api/v1/orgs/{world['a']['id']}/seller-accounts/{acc['id']}/sync-jobs")).json()
     assert [j["kind"] for j in jobs if j["status"] == "queued"] == ["initial"]                  # ещё раз первичная, а не 7-дневное окно
+
+
+async def test_legal_entity_is_set_on_create_and_edited_by_admin_only(world):
+    c, h = world["adm"]
+    r = await c.post(f"/api/v1/orgs/{world['a']['id']}/seller-accounts", headers=h, json={"name": "WB-1", "token": TOKEN, "legal_entity": "  ООО Ромашка "})
+    assert r.status_code == 201 and r.json()["legal_entity"] == "ООО Ромашка"
+    acc = r.json()["id"]
+    url = f"/api/v1/orgs/{world['a']['id']}/seller-accounts/{acc}"
+    p = await c.patch(url, headers=h, json={"legal_entity": "ИП Иванов", "name": "WB-основной"})
+    assert p.status_code == 200 and p.json()["legal_entity"] == "ИП Иванов" and p.json()["name"] == "WB-основной"
+    assert (await c.patch(url, headers=h, json={"name": "Новое имя"})).json()["legal_entity"] == "ИП Иванов"        # не переданное поле не трогаем
+    assert (await c.patch(url, headers=h, json={"legal_entity": ""})).json()["legal_entity"] is None                # пусто — снять
+    mc, mh = world["mem"]
+    assert (await mc.patch(url, headers=mh, json={"legal_entity": "X"})).status_code == 403                         # участник не управляет магазинами

@@ -21,6 +21,7 @@ class SellerAccount(Base):
     marketplace: Mapped[str] = mapped_column(String(32))
     name: Mapped[str] = mapped_column(String(200))
     encrypted_token: Mapped[bytes | None] = mapped_column(LargeBinary)
+    legal_entity: Mapped[str | None] = mapped_column(String(200))        # юрлицо/ИП, на которое оформлен магазин (для группировки и фильтра)
     client_id: Mapped[str | None] = mapped_column(String(64))           # Ozon: Client-Id (не секрет); у WB пусто
     token_hint: Mapped[str | None] = mapped_column(String(8))           # последние 4 символа
     status: Mapped[str] = mapped_column(String(20), server_default="active")  # active|auth_error|disconnected

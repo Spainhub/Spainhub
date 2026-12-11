@@ -69,10 +69,27 @@ async def create_account(body: SellerAccountCreate, request: Request, oc: OrgCon
     await _check_key(clients, body.marketplace, body.token.get_secret_value(), body.client_id)
     acc = await svc.create_account(
         db, org_id=oc.org_id, user_id=oc.auth.user.id, marketplace=body.marketplace, name=body.name,
-        token=body.token.get_secret_value(), ip=client_ip(request), client_id=body.client_id,
+        token=body.token.get_secret_value(), ip=client_ip(request), client_id=body.client_id, legal_entity=body.legal_entity,
     )
     acc.last_validated_at = datetime.now(timezone.utc)
     await svc.ensure_initial(db, acc, user_id=oc.auth.user.id, ip=client_ip(request))       # автоимпорт за 3 месяца при первом подключении
+    return (await _out(db, oc.org_id, [acc]))[0]
+
+
+class AccountPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    legal_entity: str | None = Field(default=None, max_length=200)      # пустая строка — снять юрлицо
+
+
+@router.patch("/{account_id}", response_model=SellerAccountOut)
+async def update_account(account_id: uuid.UUID, body: AccountPatch, request: Request, oc: OrgContext = Depends(_manage), db: AsyncSession = Depends(get_session)):
+    """Название магазина и юрлицо (для группировки и фильтра отчётов). Ключи не затрагиваются."""
+    acc = await svc.get_account(db, oc.org_id, account_id)
+    if body.name is not None:
+        acc.name = body.name.strip()
+    if "legal_entity" in body.model_fields_set:
+        acc.legal_entity = (body.legal_entity or "").strip() or None
+    audit.record(db, "seller_account.updated", actor=oc.auth.user.id, org=oc.org_id, ip=client_ip(request), account_id=str(acc.id))
     return (await _out(db, oc.org_id, [acc]))[0]
 
 
