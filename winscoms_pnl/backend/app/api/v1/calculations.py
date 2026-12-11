@@ -378,6 +378,28 @@ async def data_coverage(date_from: date, date_to: date, oc: OrgContext = Depends
             "accounts": {r[0]: {"first_date": r[1].isoformat(), "last_date": r[2].isoformat(), "days_with_data": r[3]} for r in rows}}
 
 
+@org_router.get("/reports/cogs-coverage")
+async def cogs_coverage(date_from: date, date_to: date, account_id: uuid.UUID | None = None, account_ids: str | None = Query(None, max_length=1000),
+                        oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session)):
+    """Какая доля проданных за период единиц имеет заданную себестоимость. Без неё прибыль завышена — пользователь должен это видеть.
+    missing — товары без себестоимости, по убыванию проданных штук (до 10)."""
+    if date_to < date_from:
+        raise HTTPException(422, "date_to раньше date_from")
+    accs = parse_accounts(account_id, account_ids)
+    from app.calc.compile import _COST_SQL                           # то же сопоставление, что у расчётного поля «cogs»: по артикулу продавца или nmId/SKU
+    rows = (await db.execute(text(f"""
+        SELECT ft.marketplace, ft.nm_id, max(ft.vendor_code), coalesce(sum(ft.quantity), 0), (cost IS NOT NULL) AS has_cost
+        FROM (SELECT ft.*, {_COST_SQL} AS cost FROM financial_transactions ft
+              WHERE ft.organization_id = :org AND ft.category = 'sale' AND ft.status IN ('ok','review') AND ft.entry_date BETWEEN :d1 AND :d2
+                {"AND ft.seller_account_id = ANY(:acc)" if accs else ""}) ft
+        GROUP BY ft.marketplace, ft.nm_id, (cost IS NOT NULL)"""), {"org": oc.org_id, "d1": date_from, "d2": date_to, **({"acc": accs} if accs else {})})).all()
+    total = sum(int(r[3]) for r in rows)
+    costed = sum(int(r[3]) for r in rows if r[4])
+    miss = sorted((r for r in rows if not r[4]), key=lambda r: -int(r[3]))
+    return {"units_total": total, "units_costed": costed, "share": (costed / total) if total else None, "missing_products": len(miss),
+            "missing": [{"marketplace": r[0], "nm_id": r[1], "vendor_code": r[2], "units": int(r[3])} for r in miss[:10]]}
+
+
 @org_router.get("/report-filters")
 async def report_filters(oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session)):
     """Фильтры для панели отчётов (создаёт администратор): порядок — по отчёту и позиции; report показывает, к какому маркетплейсу относится."""

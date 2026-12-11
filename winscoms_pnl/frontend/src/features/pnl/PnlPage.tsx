@@ -1,4 +1,4 @@
-import DataStatus, { Coverage } from "../../components/DataStatus";
+import DataStatus, { CogsCoverage, Coverage } from "../../components/DataStatus";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, download } from "../../api/client";
@@ -21,6 +21,7 @@ export default function PnlPage() {
   const org = orgId!;
   const { period, valid, stores, setStores, marketplace: mp, setMarketplace: setMp, filtersJson } = usePeriod();
 
+  const cogs = useAsync(() => api.get<CogsCoverage>(`/orgs/${org}/reports/cogs-coverage`, { date_from: period.from, date_to: period.to, account_ids: stores.length ? stores.join(",") : undefined }), [org, period.from, period.to, stores], valid);
   const cov = useAsync(() => api.get<Coverage>(`/orgs/${org}/reports/data-coverage`, { date_from: period.from, date_to: period.to }), [org, period.from, period.to], valid);
   const accounts = useAsync(() => api.get<SellerAccount[]>(`/orgs/${org}/seller-accounts`), [org]);
   const mpStores = (accounts.data ?? []).filter((a) => (!mp || a.marketplace === mp) && stores.includes(a.id)).map((a) => a.id);   // выбранные магазины (среди магазинов текущего маркетплейса)
@@ -63,7 +64,7 @@ export default function PnlPage() {
       </div>
       {exportErr && <ErrorState message={exportErr} />}
 
-      {accounts.data && has(mp) && <DataStatus accounts={accounts.data} selected={stores} marketplace={mp || undefined} coverage={valid ? cov.data : null} periodTo={period.to} />}
+      {accounts.data && has(mp) && <DataStatus accounts={accounts.data} selected={stores} marketplace={mp || undefined} coverage={valid ? cov.data : null} periodTo={period.to} cogs={valid ? cogs.data : null} />}
       {accounts.error && <ErrorState message={accounts.error} onRetry={accounts.reload} />}
       {accounts.data && !has(mp) && (
         <EmptyState title={mp ? `Магазины ${MP_TABS.find((t) => t.id === mp)!.title} не подключены` : "Магазины ещё не подключены"} hint="Подключите магазин, чтобы увидеть его отчёт.">

@@ -679,3 +679,25 @@ async def test_data_coverage_reports_last_date_per_store(world, maker):
     r = (await c.get(f"/api/v1/orgs/{org}/reports/data-coverage", params={"date_from": "2026-07-01", "date_to": "2026-07-31"})).json()
     assert r["days_in_period"] == 31 and r["accounts"][str(acc)] == {"first_date": "2026-07-05", "last_date": "2026-07-05", "days_with_data": 1}
     assert (await c.get(f"/api/v1/orgs/{org}/reports/data-coverage", params={"date_from": "2026-08-01", "date_to": "2026-07-01"})).status_code == 422
+
+
+async def test_cogs_coverage_counts_units_without_cost(world, maker):
+    from decimal import Decimal
+
+    from app.models import ProductCost
+    org = world["a"]["id"]
+    c, _ = world["ua"]
+    acc = await seed(maker, org, "wildberries", [P(100, 1)])
+    async with maker() as db:
+        await set_rls_context(db, platform_admin=True)
+        for i, (vc, qty) in enumerate([("A-1", 3), ("B-2", 1)]):
+            raw = RawRecord(organization_id=org, seller_account_id=acc, source_endpoint="wb:sales-reports/detailed", source_id=900_000 + i, payload={})
+            db.add(raw)
+            await db.flush()
+            db.add(FinancialTransaction(organization_id=org, seller_account_id=acc, raw_record_id=raw.id, marketplace="wildberries", source_id=raw.source_id,
+                                        entry_date=date(2026, 7, 6), category="sale", status="ok", normalizer_version=1, vendor_code=vc, quantity=qty, currency="RUB"))
+        db.add(ProductCost(organization_id=org, marketplace="wildberries", vendor_code="A-1", nm_id=None, currency="RUB", valid_from=date(1970, 1, 1), cost_per_unit=Decimal("10")))
+        await db.commit()
+    r = (await c.get(f"/api/v1/orgs/{org}/reports/cogs-coverage", params={"date_from": "2026-07-01", "date_to": "2026-07-31"})).json()
+    assert r["units_total"] == 4 and r["units_costed"] == 3 and abs(r["share"] - 0.75) < 1e-9
+    assert r["missing_products"] == 1 and r["missing"][0]["vendor_code"] == "B-2" and r["missing"][0]["units"] == 1

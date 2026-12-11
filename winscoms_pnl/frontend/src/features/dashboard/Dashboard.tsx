@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import type { DashKpi, Dashboard as Dash, SellerAccount } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
-import DataStatus, { Coverage } from "../../components/DataStatus";
+import DataStatus, { CogsCoverage, Coverage } from "../../components/DataStatus";
 import ComboChart from "../../components/ComboChart";
 import PieChart from "../../components/PieChart";
 import StackedBars, { BarItem, PALETTE } from "../../components/StackedBars";
@@ -56,6 +56,7 @@ export default function Dashboard() {
   const q = useAsync(() => api.get<Dash>(`/orgs/${org}/reports/dashboard`, { date_from: period.from, date_to: period.to, granularity: period.gran, account_ids: stores.length ? stores.join(",") : undefined, marketplace: dashMp || undefined, filters: filtersJson }),
     [org, period.from, period.to, period.gran, stores, dashMp, filtersJson], valid);
   const accs = useAsync(() => api.get<SellerAccount[]>(`/orgs/${org}/seller-accounts`), [org]);
+  const cogs = useAsync(() => api.get<CogsCoverage>(`/orgs/${org}/reports/cogs-coverage`, { date_from: period.from, date_to: period.to, account_ids: stores.length ? stores.join(",") : undefined }), [org, period.from, period.to, stores], valid);
   const cov = useAsync(() => api.get<Coverage>(`/orgs/${org}/reports/data-coverage`, { date_from: period.from, date_to: period.to }), [org, period.from, period.to], valid);
   const d = valid ? q.data : null;
   const noAccounts = q.errorStatus === 409;
@@ -101,7 +102,7 @@ export default function Dashboard() {
 
   return (
     <>
-      {accs.data && d && d.has_formulas && <DataStatus accounts={accs.data} selected={stores} marketplace={dashMp || undefined} coverage={valid ? cov.data : null} periodTo={period.to} />}
+      {accs.data && d && d.has_formulas && <DataStatus accounts={accs.data} selected={stores} marketplace={dashMp || undefined} coverage={valid ? cov.data : null} periodTo={period.to} cogs={valid ? cogs.data : null} />}
       {valid && q.loading && !d && <Spinner />}
       {q.error && !noAccounts && <ErrorState message={q.error} onRetry={q.reload} />}
       {noAccounts && <EmptyState title="Магазины ещё не подключены" hint="Подключите Wildberries или Ozon, чтобы увидеть сводку."><Link className="btn btn-primary" to="/connections">+ Добавить магазин</Link></EmptyState>}
