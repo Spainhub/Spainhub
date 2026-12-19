@@ -124,3 +124,17 @@ async def test_member_cannot_refresh_and_orgs_are_isolated(world, maker, fake, l
     cb, hb, _ = world["admin"]
     r = await c.get(f"/api/v1/orgs/{world['b']['id']}/reconciliation", headers=h, params=Q)
     assert r.status_code in (403, 404)
+
+
+async def test_summary_unmatched_reports_and_ozon_self_check(world, maker, fake):
+    c, h = world["ua"]
+    await seed(maker, world["a"]["id"], "wildberries", [{"reportId": int(RID), "rrDate": "2026-07-03T00:00:00", "retailAmount": 300},
+                                                       {"reportId": 4242, "rrDate": "2026-07-04T00:00:00", "retailAmount": 5}])
+    await seed(maker, world["a"]["id"], "ozon", [], name="oz")
+    await c.post(url(world, "/refresh"), headers=h, json=BODY)
+    r = (await c.get(url(world), headers=h, params=Q)).json()
+    assert r["summary"]["wb_reports"] == 1 and r["summary"]["wb_diff"] + r["summary"]["wb_ok"] == 1
+    assert [u["report_id"] for u in r["unmatched"]] == ["4242"]            # строки есть, сводки WB нет
+    assert r["wildberries"][0]["info"] and r["wildberries"][0]["items"][0]["hint"]
+    oz = r["ozon"][0]
+    assert float(oz["self_check_diff"]) == 0 and float(oz["computed_accrued"]) == 690

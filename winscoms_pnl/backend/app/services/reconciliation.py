@@ -26,6 +26,21 @@ WB_PAIRS = [
     ("penaltySum", "penalty", "Штрафы"),
     ("additionalPaymentSum", "additionalPayment", "Доплаты"),
 ]
+HINTS = {
+    "retailAmountSum": "Розничные продажи: расхождение — не все строки продаж загружены или WB пересчитал отчёт после загрузки.",
+    "forPaySum": "К перечислению за товар: сначала проверьте продажи и комиссию; расхождение здесь обычно следствие расхождения выше.",
+    "deliveryServiceSum": "Логистика: у нас меньше — часть строк «Логистика» не загружена; больше — строки попали в другой отчёт.",
+    "paidStorageSum": "Хранение: WB начисляет его отдельными строками — проверьте загрузку за последние дни отчёта.",
+    "paidAcceptanceSum": "Приёмка: строки «Обработка товара».",
+    "deductionSum": "Удержания (в т.ч. реклама «WB Продвижение»): знак у WB может отличаться от нашего.",
+    "penaltySum": "Штрафы: знак строки у WB не подтверждён — проверьте на первой реальной выгрузке.",
+    "additionalPaymentSum": "Доплаты: знак строки у WB не подтверждён.",
+    "sales": "Продажи: Ozon считает по начислениям, мы — по отчёту реализации; небольшое расхождение на стыке месяцев — норма.",
+    "returns": "Возвраты: сравниваем модуль суммы.",
+    "commission": "Комиссия с продаж: сравниваем модуль суммы.",
+}
+WB_INFO = [("bankPaymentSum", "К выплате на банк"), ("avgSalePercent", "Средний процент продаж"), ("cashbackAmountSum", "Кешбэк"),
+           ("cashbackDiscountSum", "Скидка по кешбэку"), ("cashbackCommissionChangeSum", "Изменение комиссии из-за кешбэка"), ("paymentSchedule", "График выплат")]
 TOLERANCE = Decimal("1.00")          # ₽: ниже — считаем совпадением (округления WB)
 
 
@@ -98,12 +113,15 @@ async def compare(db: AsyncSession, org_id: uuid.UUID, d1: date, d2: date, accou
         items = []
         for i, (sf, _f, title) in enumerate(WB_PAIRS):
             theirs, mine = num(p.get(sf)), Decimal(ours[i + 1])
-            items.append({"code": sf, "title": title, "marketplace": theirs, "ours": mine, "diff": mine - theirs, "status": _status(mine - theirs)})
+            items.append({"code": sf, "title": title, "marketplace": theirs, "ours": mine, "diff": mine - theirs, "status": _status(mine - theirs),
+                          "pct": (float((mine - theirs) / abs(theirs) * 100) if theirs else None), "hint": HINTS.get(sf)})
         wb_reports.append({
             "account_id": str(s.seller_account_id), "account": names.get(str(s.seller_account_id), ""), "report_id": s.external_id,
             "date_from": s.period_from.isoformat(), "date_to": s.period_to.isoformat(), "created": p.get("createDate"),
             "type": p.get("reportType"), "rows_loaded": int(ours[0]), "payout": num(p.get("bankPaymentSum")), "currency": p.get("currency"),
             "loaded": int(ours[0]) > 0, "items": items,
+            "info": [{"code": c, "title": t, "value": p.get(c)} for c, t in WB_INFO if p.get(c) not in (None, "")],
+            "diff_total": sum(abs(i["diff"]) for i in items if i["status"] == "diff"),
             "status": "missing" if int(ours[0]) == 0 else ("diff" if any(i["status"] == "diff" for i in items) else "ok")})
 
     for s in (x for x in rows if x.kind == "ozon_balance"):
@@ -112,12 +130,16 @@ async def compare(db: AsyncSession, org_id: uuid.UUID, d1: date, d2: date, accou
         ours = dict((await db.execute(text("""
             SELECT line_type, coalesce(sum(amount), 0) FROM financial_entries
             WHERE organization_id = :o AND seller_account_id = :a AND entry_date BETWEEN :d1 AND :d2
-              AND line_type IN ('sale_revenue', 'return_revenue') GROUP BY line_type"""),
+              AND line_type IN ('sale_revenue', 'return_revenue', 'commission_gross') GROUP BY line_type"""),
             {"o": org_id, "a": s.seller_account_id, "d1": s.period_from, "d2": s.period_to})).all())
         pairs = []
         for code, title, theirs, mine in (("sales", "Продажи", num(sales.get("amount")), Decimal(ours.get("sale_revenue", 0))),
-                                          ("returns", "Возвраты", abs(num(rets.get("amount"))), Decimal(abs(ours.get("return_revenue", 0))))):
-            pairs.append({"code": code, "title": title, "marketplace": theirs, "ours": mine, "diff": mine - theirs, "status": _status(mine - theirs)})
+                                          ("returns", "Возвраты", abs(num(rets.get("amount"))), Decimal(abs(ours.get("return_revenue", 0)))),
+                                          ("commission", "Комиссия с продаж", abs(num(sales.get("fee"))), Decimal(abs(ours.get("commission_gross", 0))))):
+            pairs.append({"code": code, "title": title, "marketplace": theirs, "ours": mine, "diff": mine - theirs, "status": _status(mine - theirs),
+                          "pct": (float((mine - theirs) / abs(theirs) * 100) if theirs else None), "hint": HINTS.get(code)})
+        services_sum = sum((num(x.get("amount")) for x in (cf.get("services") or []) if isinstance(x, dict)), Decimal(0))
+        computed = num(sales.get("amount")) + num(sales.get("fee")) + num(rets.get("amount")) + num(rets.get("fee")) + services_sum
         ozon.append({
             "account_id": str(s.seller_account_id), "account": names.get(str(s.seller_account_id), ""),
             "date_from": s.period_from.isoformat(), "date_to": s.period_to.isoformat(),
@@ -126,8 +148,24 @@ async def compare(db: AsyncSession, org_id: uuid.UUID, d1: date, d2: date, accou
             "services": [{"name": x.get("name"), "amount": num(x.get("amount"))} for x in (cf.get("services") or []) if isinstance(x, dict)],
             "accrued": num(tot.get("accrued")), "opening_balance": num(tot.get("opening_balance")), "closing_balance": num(tot.get("closing_balance")),
             "payments": sum((num(x) if not isinstance(x, dict) else num(x.get("amount") if "amount" in x else x)) for x in (tot.get("payments") or [])),
+            "services_total": services_sum, "computed_accrued": computed, "self_check_diff": computed - num(tot.get("accrued")),
             "items": pairs, "status": "diff" if any(i["status"] == "diff" for i in pairs) else "ok"})
 
+    have = {(str(r.seller_account_id), r.external_id) for r in rows if r.kind == "wb_report"}
+    unmatched = []
+    for acc_id, rid, n, d_from, d_to in (await db.execute(text("""
+            SELECT seller_account_id::text, payload->>'reportId', count(*), min(left(payload->>'rrDate', 10)), max(left(payload->>'rrDate', 10))
+            FROM raw_records WHERE organization_id = :o AND source_endpoint = 'wb:sales-reports/detailed' AND payload->>'reportId' IS NOT NULL
+              AND left(payload->>'rrDate', 10) BETWEEN :d1 AND :d2 """ + ("AND seller_account_id = ANY(:acc) " if accounts else "") + """
+            GROUP BY 1, 2 ORDER BY 4"""), {"o": org_id, "d1": d1.isoformat(), "d2": d2.isoformat(), **({"acc": accounts} if accounts else {})})).all():
+        if (acc_id, rid) not in have:
+            unmatched.append({"account_id": acc_id, "account": names.get(acc_id, ""), "report_id": rid, "rows": int(n), "date_from": d_from, "date_to": d_to})
+
+    def cnt(lst, st):
+        return sum(1 for x in lst if x["status"] == st)
+    summary = {"wb_reports": len(wb_reports), "wb_ok": cnt(wb_reports, "ok"), "wb_diff": cnt(wb_reports, "diff"), "wb_missing": cnt(wb_reports, "missing"),
+               "wb_unmatched": len(unmatched), "ozon_windows": len(ozon), "ozon_ok": cnt(ozon, "ok"), "ozon_diff": cnt(ozon, "diff"),
+               "wb_diff_total": sum((r["diff_total"] for r in wb_reports), Decimal(0))}
     fetched = max((r.fetched_at for r in rows), default=None)
-    return {"wildberries": wb_reports, "ozon": ozon, "fetched_at": fetched.isoformat() if fetched else None, "tolerance": TOLERANCE,
+    return {"summary": summary, "unmatched": unmatched, "wildberries": wb_reports, "ozon": ozon, "fetched_at": fetched.isoformat() if fetched else None, "tolerance": TOLERANCE,
             "note": "Ozon: баланс (начисления/кассовый) и отчёт реализации построены на разных основаниях — расхождение не обязательно ошибка."}

@@ -1,6 +1,6 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { SellerAccount } from "../api/types";
-import { Notice } from "./ui";
 
 const STALE_MS = 48 * 3600 * 1000;
 const fmt = (iso: string) => new Date(iso).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -44,14 +44,35 @@ export default function DataStatus({ accounts, selected, marketplace, coverage, 
     const last = scope.map((a) => a.last_sync_at).filter((x): x is string => !!x).sort()[0];
     return last ? <p className="muted small data-status" data-testid="data-status">Данные актуальны: {scope.length > 1 ? "самое раннее обновление магазинов" : "обновлено"} {fmt(last)}</p> : null;
   }
+  const count = bad.length + (cogsNote ? 1 : 0);
+  const sig = `${bad.map((x) => x.a.id + x.issues.join()).join("|")}${cogsNote ?? ""}`;
+  return <Collapsed count={count} sig={sig}>
+    <ul className="data-issues">
+      {bad.map(({ a, issues }) => <li key={a.id}><b>{a.name}</b> — {issues.join("; ")}</li>)}
+      {cogsNote && <li>{cogsNote} <Link to="/costs">Задать себестоимость</Link></li>}
+    </ul>
+    {bad.length > 0 && <Link to="/connections">Проверить загрузку</Link>}
+  </Collapsed>;
+}
+
+const KEY = "winscoms.data-status";
+const read = (): { open: boolean; hidden: string } => { try { return { open: false, hidden: "", ...JSON.parse(localStorage.getItem(KEY) ?? "{}") }; } catch { return { open: false, hidden: "" }; } };
+const write = (v: { open: boolean; hidden: string }) => { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch { /* хранилище недоступно — состояние только на время страницы */ } };
+
+/** Предупреждение, которое не закрывает дашборд: по умолчанию одна тонкая строка, детали раскрываются, а скрытое возвращается значком. Новые замечания снова показываются. */
+function Collapsed({ count, sig, children }: { count: number; sig: string; children: React.ReactNode }) {
+  const [st, setSt] = useState(read);
+  const upd = (p: Partial<typeof st>) => setSt((v) => { const n = { ...v, ...p }; write(n); return n; });
+  if (st.hidden === sig) return <button type="button" className="notice-chip" onClick={() => upd({ hidden: "" })} title="Показать замечания к данным">⚠ Замечания к данным: {count}</button>;
   return (
-    <Notice kind="warn">
-      <b>Отчёт может быть неполным:</b>
-      <ul className="data-issues">
-        {bad.map(({ a, issues }) => <li key={a.id}><b>{a.name}</b> — {issues.join("; ")}</li>)}
-        {cogsNote && <li>{cogsNote} <Link to="/costs">Задать себестоимость</Link></li>}
-      </ul>
-      {bad.length > 0 && <Link to="/connections">Проверить загрузку</Link>}
-    </Notice>
+    <div className="notice notice-warn notice-slim" role="status">
+      <div className="notice-bar">
+        <button type="button" className="notice-toggle" aria-expanded={st.open} onClick={() => upd({ open: !st.open })}>
+          <span aria-hidden>⚠</span> <b>Отчёт может быть неполным:</b> <span className="muted">замечаний — {count}</span> <span aria-hidden>{st.open ? "▴" : "▾"}</span>
+        </button>
+        <button type="button" className="notice-close" aria-label="Скрыть замечания" title="Скрыть, пока не появятся новые" onClick={() => upd({ hidden: sig })}>×</button>
+      </div>
+      {st.open && <div className="notice-body">{children}</div>}
+    </div>
   );
 }

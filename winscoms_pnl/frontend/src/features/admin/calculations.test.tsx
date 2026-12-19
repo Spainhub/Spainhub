@@ -234,6 +234,19 @@ describe("проверка расчётов", () => {
     expect(await screen.findByText("Проверка расчётов: замечаний 1")).toBeInTheDocument();
     expect(screen.getByText(/Ozon: Общее поле «Итого» не задано для Ozon/)).toBeInTheDocument();
   });
+
+  it("структура отчётов: пропавшее поле из формулы видно, псевдоним добавляется", async () => {
+    const drift = { new: [{ id: 1, endpoint: "wb:sales-reports/detailed", field: "newCol", type: "int", first_seen: "2026-12-01T00:00:00Z", last_seen: "2026-12-10T00:00:00Z", seen_count: 50, acknowledged: false }],
+      missing: [{ id: 2, endpoint: "wb:sales-reports/detailed", field: "vwNds", type: "float", first_seen: "2026-07-01T00:00:00Z", last_seen: "2026-12-01T00:00:00Z", seen_count: 900, acknowledged: false, used_in: ["wildberries:commission"] }], aliases: [] };
+    const { calls } = mockFetch({ ...routes(), [`GET ${A}/health`]: { ok: true, issues: [] }, [`GET ${A}/general`]: [], "GET /api/v1/admin/schema-drift": drift, "POST /api/v1/admin/schema-drift/aliases": { ...drift, aliases: [{ id: 9, marketplace: "wildberries", canonical: "vwNds", alias: "ndsOnCommission" }] } });
+    await openTab();
+    expect(await screen.findByText(/используется в: wildberries:commission/)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Прежнее имя поля"), "vwNds");
+    await userEvent.type(screen.getByLabelText("Новое имя поля"), "ndsOnCommission");
+    await userEvent.click(screen.getByRole("button", { name: "Добавить псевдоним" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.pathname.endsWith("/schema-drift/aliases"))).toBe(true));
+    expect(JSON.parse(String(calls.find((c) => c.method === "POST")!.init?.body))).toEqual({ marketplace: "wildberries", canonical: "vwNds", alias: "ndsOnCommission" });
+  });
 });
 
 describe("вкладка «Общие формулы»", () => {

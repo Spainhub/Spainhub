@@ -581,3 +581,24 @@ input.flt-text::placeholder { color: inherit; opacity: .6; }
 /* ---- v17: пометка неполного итога ---- */
 .warn-mark { color: #b7791f; cursor: help; font-size: 12px; }
 .data-status { margin: 0 0 12px; } .data-issues { margin: 4px 0 6px; padding-left: 18px; }
+
+/* сворачиваемые предупреждения: не закрывают дашборд */
+.notice-slim { padding: 4px 10px; margin: 0 0 8px; }
+.notice-bar { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.notice-toggle { all: unset; cursor: pointer; flex: 1; font-size: 13px; padding: 4px 0; }
+.notice-toggle:focus-visible, .notice-close:focus-visible, .notice-chip:focus-visible { outline: 2px solid var(--accent, #4a6cf7); outline-offset: 2px; }
+.notice-close { all: unset; cursor: pointer; font-size: 18px; line-height: 1; padding: 2px 6px; opacity: .6; } .notice-close:hover { opacity: 1; }
+.notice-body { padding: 4px 0 8px; font-size: 13px; }
+.notice-chip { all: unset; cursor: pointer; display: inline-block; font-size: 12px; padding: 2px 10px; margin: 0 0 8px; border-radius: 999px; background: #fff8e8; border: 1px solid #f0d9a8; }
+
+/* сверка */
+.recon-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin: 0 0 12px; }
+.recon-tile { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-soft); } .recon-tile b { font-size: 20px; }
+.recon-filter { display: inline-flex; gap: 6px; align-items: center; margin: 0 0 10px; }
+.recon-fold { padding: 0; margin-bottom: 10px; } .recon-body { padding: 4px 16px 14px; }
+.recon-head { all: unset; box-sizing: border-box; width: 100%; display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 12px 16px; cursor: pointer; font-weight: 600; font-size: 14px; }
+.recon-head:focus-visible { outline: 2px solid var(--accent, #4a6cf7); outline-offset: -2px; }
+.recon-table td.indent { padding-left: 24px; } .recon-table .row-warn { background: #fff8e8; }
+.recon-info { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 4px 16px; margin: 10px 0 0; } .recon-info div { display: flex; justify-content: space-between; gap: 8px; } .recon-info dt { color: var(--muted, #667); } .recon-info dd { margin: 0; }
+.recon-help { margin-top: 10px; } .recon-help summary { cursor: pointer; font-size: 13px; }
+.ok-mark { color: #2e7d4f; }
