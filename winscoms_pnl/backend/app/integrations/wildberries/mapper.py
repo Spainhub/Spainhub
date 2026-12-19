@@ -7,6 +7,7 @@
 from datetime import date, datetime
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 
+from app.integrations.aliases import Lookup
 from app.financial.model import (
     INCONSISTENT, OK, REVIEW, UNCLASSIFIED, Entry, NormalizedRecord,
 )
@@ -50,9 +51,10 @@ EXPECTED = {
 class _Reader:
     def __init__(self, payload: dict, issues: list[str]) -> None:
         self.p, self.issues = payload, issues
+        self.lk = Lookup(payload, "wildberries")
 
     def num(self, key: str) -> Decimal | None:
-        v = self.p.get(key)
+        v = self.lk.get(key)
         if v is None or v == "":
             return None
         if isinstance(v, bool):
@@ -65,15 +67,15 @@ class _Reader:
             return None
 
     def text(self, key: str) -> str | None:
-        v = self.p.get(key)
+        v = self.lk.get(key)
         return None if v is None or v == "" else str(v)
 
     def integer(self, key: str) -> int | None:
-        v = self.p.get(key)
+        v = self.lk.get(key)
         return v if isinstance(v, int) and not isinstance(v, bool) else None
 
     def day(self, key: str) -> date | None:
-        v = self.p.get(key)
+        v = self.lk.get(key)
         if not v:
             return None
         try:
@@ -99,7 +101,7 @@ def normalize(payload: dict) -> NormalizedRecord:
             vendor_code=r.text("vendorCode"), sku=r.text("sku"), product_name=r.text("title"), brand=r.text("brandName"),
             quantity=r.integer("quantity"), source_operation=op, doc_type=r.text("docTypeName"),
             bonus_type=r.text("bonusTypeName"),
-            source_report_id=None if payload.get("reportId") is None else str(payload.get("reportId")),
+            source_report_id=None if r.lk.get("reportId") is None else str(r.lk.get("reportId")),
             srid=r.text("srid"), order_id=r.integer("orderId"),
         )
         if rec.entry_date is None:

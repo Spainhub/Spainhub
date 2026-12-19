@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Identity, Index, Integer, Numeric, String, Text, UniqueConstraint, func, text
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Identity, Index, Integer, Numeric, String, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -80,3 +80,33 @@ class FinanceSummary(Base):
     payload: Mapped[dict] = mapped_column(JSONB)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     __table_args__ = (UniqueConstraint("seller_account_id", "kind", "external_id", name="uq_finance_summaries"),)
+
+
+class SchemaField(Base):
+    """Реестр полей, которые встречались в строках отчётов (глобальный, без данных — только имена и типы)."""
+
+    __tablename__ = "schema_fields"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    endpoint: Mapped[str] = mapped_column(String(100))
+    field: Mapped[str] = mapped_column(String(160))
+    baseline: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    value_type: Mapped[str | None] = mapped_column(String(16))
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    seen_count: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (UniqueConstraint("endpoint", "field", name="uq_schema_fields"),)
+
+
+class FieldAlias(Base):
+    """Псевдоним: маркетплейс переименовал поле `canonical` в `alias` — нормализатор читает и новое имя."""
+
+    __tablename__ = "field_aliases"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    marketplace: Mapped[str] = mapped_column(String(32))
+    canonical: Mapped[str] = mapped_column(String(80))
+    alias: Mapped[str] = mapped_column(String(160))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (UniqueConstraint("marketplace", "alias", name="uq_field_aliases"),)

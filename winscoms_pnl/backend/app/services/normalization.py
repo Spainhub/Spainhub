@@ -42,6 +42,11 @@ async def normalize_pending(db: AsyncSession, *, org_id: uuid.UUID, account_id: 
             return total
 
         tx_rows, results = [], {}
+        from app.integrations import aliases as _al
+        from app.models import FieldAlias
+        from app.services import schema_drift
+        _al.set_aliases([tuple(r) for r in (await db.execute(select(FieldAlias.marketplace, FieldAlias.canonical, FieldAlias.alias))).all()])
+        await schema_drift.observe(db, [(r[1], r[3]) for r in rows])
         for raw_id, endpoint, source_id, payload in rows:
             normalize = NORMALIZERS.get(endpoint)
             if normalize is None:

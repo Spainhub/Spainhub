@@ -11,6 +11,13 @@ const base = (extra: Record<string, unknown> = {}) => ({ "GET /api/v1/auth/me": 
 
 beforeEach(() => localStorage.clear());
 
+async function openStatus(): Promise<HTMLElement> {
+  const box = (await screen.findByText("Отчёт может быть неполным:")).closest(".notice") as HTMLElement;
+  const toggle = within(box).getByRole("button", { name: /Отчёт может быть неполным/ });
+  if (toggle.getAttribute("aria-expanded") !== "true") await userEvent.click(toggle);
+  return box;
+}
+
 describe("дашборд: ключевые показатели и диаграммы только из формул", () => {
   it("показывает ключевые показатели по всем магазинам; без пояснительного заголовка и блока расчётов", async () => {
     mockFetch(base({ [DASH]: dashboard() }));
@@ -251,8 +258,7 @@ describe("дашборд: магазин, комбинированная и кр
       acc({ id: "a3", name: "Ozon ИП", marketplace: "ozon", status: "auth_error", last_sync_at: new Date().toISOString() }),
     ], [DASH]: dashboard() }));
     renderApp("/");
-    const note = await screen.findByText("Отчёт может быть неполным:");
-    const box = note.closest(".notice") as HTMLElement;
+    const box = await openStatus();
     expect(box).toHaveTextContent("Ozon ООО-2 — последняя загрузка завершилась ошибкой: Ozon отклонил ключ; не обновлялись с");
     expect(box).toHaveTextContent("Ozon ИП — ключ недействителен");
     expect(box).not.toHaveTextContent("WB основной");                                              // у исправного магазина замечаний нет
@@ -279,16 +285,33 @@ describe("дашборд: магазин, комбинированная и кр
     mockFetch(base({ [ACCS]: [acc({ last_sync_at: today.toISOString() })], [`GET /api/v1/orgs/${ORG}/reports/data-coverage`]: { days_in_period: 31, accounts: { a1: { first_date: "2026-01-01", last_date: iso(last), days_with_data: 10 } } }, [DASH]: dashboard({ date_to: iso(today) }) }));
     renderApp("/");
     await screen.findByTestId("kpi-revenue");
-    const box = (await screen.findByText("Отчёт может быть неполным:")).closest(".notice") as HTMLElement;
+    const box = await openStatus();
     expect(box).toHaveTextContent("данные только до");
   });
 
   it("себестоимость: доля проданных единиц без себестоимости — предупреждение о завышенной прибыли со ссылкой", async () => {
     mockFetch(base({ [ACCS]: [acc({ last_sync_at: new Date().toISOString() })], [`GET /api/v1/orgs/${ORG}/reports/cogs-coverage`]: { units_total: 100, units_costed: 60, share: 0.6, missing_products: 4, missing: [{ marketplace: "wildberries", nm_id: 1, vendor_code: "B-2", units: 20 }] }, [DASH]: dashboard() }));
     renderApp("/");
+    await openStatus();
     const li = (await screen.findByText(/Себестоимость задана для 60% проданных единиц/)).closest("li") as HTMLElement;
     expect(li).toHaveTextContent("товаров без неё: 4, например B-2");
     expect(within(li).getByRole("link", { name: "Задать себестоимость" })).toHaveAttribute("href", "/costs");
+  });
+
+  it("замечания к данным свёрнуты в тонкую строку: раскрываются, скрываются и возвращаются значком; новые замечания показываются снова", async () => {
+    localStorage.clear();
+    const bad = acc({ id: "a2", name: "Ozon ООО-2", marketplace: "ozon", status: "auth_error", last_sync_at: new Date().toISOString() });
+    mockFetch(base({ [ACCS]: [bad], [DASH]: dashboard() }));
+    renderApp("/");
+    const box = (await screen.findByText("Отчёт может быть неполным:")).closest(".notice") as HTMLElement;
+    expect(within(box).queryByText(/ключ недействителен/)).toBeNull();                                // по умолчанию подробностей нет
+    await userEvent.click(within(box).getByRole("button", { name: /Отчёт может быть неполным/ }));
+    expect(within(box).getByText(/ключ недействителен/)).toBeInTheDocument();
+    await userEvent.click(within(box).getByRole("button", { name: "Скрыть замечания" }));
+    expect(screen.queryByText("Отчёт может быть неполным:")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /Замечания к данным: 1/ }));              // значок возвращает строку
+    expect(await screen.findByText("Отчёт может быть неполным:")).toBeInTheDocument();
+    localStorage.clear();
   });
 
   it("панель полноты данных: когда всё в порядке — одна спокойная строка с временем обновления", async () => {

@@ -161,7 +161,8 @@ class GeneralOrderIn(BaseModel):
 @admin_router.get("/health")
 async def calc_health(_: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
     """Проверка целостности расчётов (ошибки формул, дубли, общие поля без формулы, неиспользуемые служебные поля)."""
-    issues = await general_svc.health(db)
+    from app.services import schema_drift
+    issues = await general_svc.health(db) + await schema_drift.issues(db)
     return {"ok": not any(i["severity"] in ("error", "warn") for i in issues), "issues": issues}
 
 

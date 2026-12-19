@@ -53,17 +53,50 @@ const displayOf = (d: Draft): CalcDisplay => ({
 
 interface HealthIssue { severity: "error" | "warn" | "info"; report: string | null; code: string; message: string }
 
-/** Проверка целостности расчётов: ошибки формул, дубли, общие поля без формулы у маркетплейса, неиспользуемые служебные поля. */
+/** Проверка целостности расчётов: ошибки формул, дубли, общие поля без формулы, структура отчётов. Свёрнута в тонкую строку, чтобы не закрывать вкладку. */
 function Health() {
   const h = useAsync(() => api.get<{ ok: boolean; issues: HealthIssue[] }>("/admin/calculations/health"), []);
   if (!h.data) return null;
   if (!h.data.issues.length) return <Notice kind="ok">Проверка расчётов: замечаний нет</Notice>;
   const tone = { error: "error", warn: "warn", info: "info" } as const;
   return (
-    <Notice kind={h.data.ok ? "info" : "warn"}>
-      <b>Проверка расчётов: замечаний {h.data.issues.length}</b>
+    <details className={`notice notice-slim ${h.data.ok ? "notice-info" : "notice-warn"}`} open={!h.data.ok}>
+      <summary><b>Проверка расчётов: замечаний {h.data.issues.length}</b></summary>
       <ul className="data-issues">{h.data.issues.map((i) => <li key={`${i.report}:${i.code}:${i.message}`} data-sev={tone[i.severity]}>{i.report ? `${i.report === "ozon" ? "Ozon" : "Wildberries"}: ` : ""}{i.message}</li>)}</ul>
-    </Notice>
+    </details>
+  );
+}
+
+interface DriftField { id: number; endpoint: string; field: string; type: string | null; first_seen: string; last_seen: string; seen_count: number; acknowledged: boolean; used_in?: string[] }
+interface Drift { new: DriftField[]; missing: DriftField[]; aliases: { id: number; marketplace: string; canonical: string; alias: string }[] }
+
+/** Структура отчётов маркетплейсов: новые и пропавшие поля, псевдонимы для переименованных колонок. */
+function SchemaDrift() {
+  const d = useAsync(() => api.get<Drift>("/admin/schema-drift"), []);
+  const [canonical, setCanonical] = useState("");
+  const [alias, setAlias] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  if (!d.data) return null;
+  const { new: fresh, missing, aliases } = d.data;
+  const act = async (f: () => Promise<unknown>) => { setErr(null); try { await f(); d.reload(); } catch (x) { setErr(x instanceof ApiError ? x.message : "Не удалось выполнить"); } };
+  const open = missing.some((m) => m.used_in?.length);
+  return (
+    <details className="notice notice-slim notice-info" open={open}>
+      <summary><b>Структура отчётов маркетплейсов</b> <span className="muted">новых полей: {fresh.filter((n) => !n.acknowledged).length} · пропавших: {missing.length} · псевдонимов: {aliases.length}</span></summary>
+      <div className="notice-body">
+        <p className="muted small">Маркетплейсы меняют колонки отчётов. Новые поля сразу доступны в формулах как поля данных. Если поле переименовано — задайте псевдоним, и нормализатор будет читать новое имя (данные пересчитаются при ближайшей загрузке).</p>
+        {err && <Notice kind="error">{err}</Notice>}
+        {fresh.length > 0 && <><b className="small">Новые поля</b><ul className="data-issues">{fresh.map((n) => <li key={n.id}>{n.field} <span className="muted">({n.endpoint}, с {formatDateTime(n.first_seen)})</span>{!n.acknowledged && <> <Button className="sm" onClick={() => act(() => api.post(`/admin/schema-drift/fields/${n.id}/ack`))}>Принято</Button></>}</li>)}</ul></>}
+        {missing.length > 0 && <><b className="small">Пропали из свежих данных</b><ul className="data-issues">{missing.map((m) => <li key={m.id} data-sev={m.used_in?.length ? "error" : "info"}>{m.field} <span className="muted">({m.endpoint}, последний раз {formatDateTime(m.last_seen)})</span>{m.used_in?.length ? <> — используется в: {m.used_in.join(", ")}</> : null}</li>)}</ul></>}
+        <b className="small">Псевдонимы (Wildberries)</b>
+        <ul className="data-issues">{aliases.map((a) => <li key={a.id}>{a.canonical} ← {a.alias} <Button className="sm" onClick={() => act(() => api.del(`/admin/schema-drift/aliases/${a.id}`))}>Удалить</Button></li>)}</ul>
+        <form className="form-two" aria-label="Новый псевдоним" onSubmit={(e) => { e.preventDefault(); void act(async () => { await api.post("/admin/schema-drift/aliases", { marketplace: "wildberries", canonical: canonical.trim(), alias: alias.trim() }); setCanonical(""); setAlias(""); }); }}>
+          <label>Прежнее имя поля <input aria-label="Прежнее имя поля" value={canonical} onChange={(e) => setCanonical(e.target.value)} placeholder="vwNds" required /></label>
+          <label>Новое имя у маркетплейса <input aria-label="Новое имя поля" value={alias} onChange={(e) => setAlias(e.target.value)} placeholder="ndsOnCommission" required /></label>
+          <Button type="submit">Добавить псевдоним</Button>
+        </form>
+      </div>
+    </details>
   );
 }
 
@@ -90,6 +123,7 @@ export default function CalculationsTab() {
   return (
     <>
       <Health />
+      <SchemaDrift />
       <div className="mp-tabs" role="tablist" aria-label="Отчёт">
         {REPORTS.map((r) => <button key={r.id} role="tab" aria-selected={report === r.id} className={report === r.id ? "active" : ""} onClick={() => setReport(r.id)}>{r.color && <i className="sw" style={{ background: r.color }} />}{r.title}</button>)}
       </div>
