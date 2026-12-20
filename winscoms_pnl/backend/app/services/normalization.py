@@ -32,6 +32,7 @@ async def normalize_pending(db: AsyncSession, *, org_id: uuid.UUID, account_id: 
                 .where(
                     RawRecord.organization_id == org_id,
                     RawRecord.seller_account_id == account_id,
+                    RawRecord.source_endpoint.in_(list(NORMALIZERS)),     # начисления разбирает services.accruals
                     (FinancialTransaction.id.is_(None)) | (FinancialTransaction.normalizer_version < NORMALIZER_VERSION),
                 )
                 .order_by(RawRecord.id)

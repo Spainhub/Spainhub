@@ -40,7 +40,8 @@ from app.integrations.errors import (
     AuthError, BadRequest, MarketplaceError, ParseError, RateLimited, TemporaryError,
 )
 from app.integrations.ozon.xlsx import MAX_FILE_BYTES, parse_realization_xlsx
-from app.jobs.periods import add_months, ozon_steps, today_msk
+from app.integrations.ozon.accruals import DAY_ENDPOINT as ACCR_DAY_ENDPOINT, POSTINGS_ENDPOINT, day_source_id, posting_source_id
+from app.jobs.periods import add_months, ozon_accrual_steps, ozon_steps, today_msk
 
 log = logging.getLogger("winscoms.ozon")
 
@@ -53,6 +54,7 @@ REPORT_TYPE = "FINANCE_REALIZATION_NUMBER"
 DAY_ENDPOINT = "ozon:realization/by-day"
 MONTH_ENDPOINT = "ozon:realization/month"
 ROW_SPACE = 100_000              # день: source_id = ГГГГММДД × 100000 + rowNumber
+POSTINGS_BATCH = 200            # /v1/finance/accrual/postings: до 200 номеров отправлений за запрос
 MONTH_ROW_SPACE = 10_000_000     # месяц: source_id = ГГГГММ × 10^7 + rowNumber
 
 
@@ -85,12 +87,13 @@ class OzonClient:
     source_endpoint = DAY_ENDPOINT
 
     def __init__(self, http: httpx.AsyncClient | None = None, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-                 api: str | None = None) -> None:
+                 api: str | None = None, accruals: bool | None = None) -> None:
         cfg = get_settings()
         self._api = api or cfg.ozon_realization_api          # "new" | "legacy"
         self._base = cfg.ozon_api_url.rstrip("/")
         self._http = http or httpx.AsyncClient(timeout=cfg.ozon_request_timeout_seconds)
         self._sleep = sleep
+        self._accruals = cfg.ozon_accruals_enabled if accruals is None else accruals
 
     # ------------------------------- HTTP -------------------------------
     async def _post_once(self, path: str, api_key: str, client_id: str | None, body: dict) -> httpx.Response:
@@ -162,6 +165,12 @@ class OzonClient:
 
     # ------------------------------- идентификаторы -------------------------------
     def record_id(self, record: dict) -> int:
+        if record.get("_kind") == "accr_day":
+            return day_source_id(record)
+        if record.get("_kind") == "accr_posting":
+            if not record.get("_posting"):
+                raise ParseError("В записи начислений отправления нет номера отправления")
+            return posting_source_id(str(record["_posting"]))
         n = record.get("rowNumber")
         if isinstance(n, bool) or not isinstance(n, int) or n < 0:
             raise ParseError("В строке Ozon нет корректного rowNumber — дедупликация невозможна")
@@ -178,15 +187,26 @@ class OzonClient:
         raise ParseError("В строке Ozon нет корректных _day/_month/rowNumber — дедупликация невозможна")
 
     # ------------------------------- шаги -------------------------------
+    @staticmethod
+    def _skip_days(steps) -> Page:
+        """Нет Premium: пропускаем дневные отчёты реализации, но не шаги начислений и баланса, которые идут за ними."""
+        nxt = next((i for i, st in enumerate(steps) if st[0] not in ("month", "day")), len(steps))
+        return Page(records=[], next_cursor=nxt, done=nxt >= len(steps), source_endpoint=DAY_ENDPOINT, meta={"mode": "base"})
+
     async def fetch_page(self, token: str, *, date_from: date, date_to: date, cursor: int, limit: int,
-                         client_id: str | None = None, kind: str | None = None) -> Page:
+                         client_id: str | None = None, kind: str | None = None, pending_postings=None) -> Page:
         cfg = get_settings()
-        steps = ozon_steps(date_from, date_to, kind or "daily", full_months=cfg.ozon_full_months,
-                           initial_days=cfg.ozon_initial_daily_days, update_days=cfg.ozon_update_daily_days)
+        steps: list[tuple] = ozon_steps(date_from, date_to, kind or "daily", full_months=cfg.ozon_full_months,
+                                        initial_days=cfg.ozon_initial_daily_days, update_days=cfg.ozon_update_daily_days)
+        if self._accruals:
+            steps += ozon_accrual_steps(date_from, date_to, kind or "daily", update_days=cfg.ozon_accrual_update_days,
+                                        max_days=cfg.ozon_accrual_max_days)
         if cursor >= len(steps):
             return Page(records=[], next_cursor=cursor, done=True)
-        what, d = steps[cursor]
+        what, d = steps[cursor][0], steps[cursor][1]
         last = cursor + 1 >= len(steps)
+        if what in ("accr_types", "accr_day", "balance", "accr_postings"):
+            return await self._accrual_step(token, client_id, steps[cursor], cursor, last, pending_postings)
         if self._api == "legacy":
             return await (self._month_step if what == "month" else self._day_step)(token, client_id, d, cursor, last, steps)
         return await (self._month_report if what == "month" else self._day_report)(token, client_id, d, cursor, last, steps)
@@ -208,7 +228,7 @@ class OzonClient:
         resp = await self._post(DAY_PATH, token, client_id, {"day": day.day, "month": day.month, "year": day.year})
         log.info("ozon response", extra={"ctx": {"method": "day", "status": resp.status_code, "period": day.isoformat()}})
         if resp.status_code == 403:                     # нет Premium: переходим на базовый (помесячный) режим, дни пропускаем
-            return Page(records=[], next_cursor=len(steps), done=True, source_endpoint=DAY_ENDPOINT, meta={"mode": "base"})
+            return self._skip_days(steps)
         if resp.status_code == 404:                     # день ещё не сформирован — не ошибка, ранее загруженное не затираем
             return Page(records=[], next_cursor=cursor + 1, done=last, source_endpoint=DAY_ENDPOINT,
                         meta={"mode": "premium", "missing": day.isoformat()})
@@ -442,7 +462,7 @@ class OzonClient:
         resp = await self._list_resp(token, client_id, day, day)
         log.info("ozon response", extra={"ctx": {"method": "report-list/day", "status": resp.status_code, "period": day.isoformat()}})
         if resp.status_code == 403:                       # нет Premium: дневные отчёты недоступны — базовый (помесячный) режим
-            return Page(records=[], next_cursor=len(steps), done=True, source_endpoint=DAY_ENDPOINT, meta={"mode": "base"})
+            return self._skip_days(steps)
         if resp.status_code == 404:
             return Page(records=[], next_cursor=cursor + 1, done=last, source_endpoint=DAY_ENDPOINT, meta={"missing": day.isoformat()})
         if resp.status_code != 200:
@@ -451,13 +471,116 @@ class OzonClient:
         daily = [r for r in reports if r[1] == r[2] == day]
         if not daily:
             if any(r[1] < r[2] for r in reports):         # вместо отчёта за сутки — только периодные: суточных отчётов у аккаунта нет
-                return Page(records=[], next_cursor=len(steps), done=True, source_endpoint=DAY_ENDPOINT, meta={"mode": "base"})
+                return self._skip_days(steps)
             return Page(records=[], next_cursor=cursor + 1, done=last, source_endpoint=DAY_ENDPOINT, meta={"missing": day.isoformat()})
         rows = await self._load(token, client_id, daily)
         records = [{"_day": day.isoformat(), "_granularity": "day", **r} for r in rows]
         base = day_base(day)
         return Page(records=records, next_cursor=cursor + 1, done=last, replace_range=(base, base + ROW_SPACE - 1),
                     source_endpoint=DAY_ENDPOINT, meta={"mode": "premium", "loaded_day": day.isoformat()})
+
+
+    # ------------------------------- начисления и баланс -------------------------------
+    async def _accrual_step(self, token, client_id, step: tuple, cursor: int, last: bool, pending_postings) -> Page:
+        what, d = step[0], step[1]
+        nxt = cursor + 1
+
+        def skipped(endpoint: str, status: int, method: str) -> Page:
+            # метод недоступен ключу/аккаунту — не роняем всё задание (отчёт реализации и остальные методы уже загружены)
+            log.warning("ozon accrual method unavailable", extra={"ctx": {"method": method, "status": status}})
+            return Page(records=[], next_cursor=nxt, done=last, source_endpoint=endpoint,
+                        meta={"warning": f"Ozon не отдал {method}: HTTP {status}. Проверьте права ключа (роль «Финансы»)."})
+
+        if what == "accr_types":
+            resp = await self._post("/v1/finance/accrual/types", token, client_id, {})
+            log.info("ozon response", extra={"ctx": {"method": "accrual/types", "status": resp.status_code}})
+            if resp.status_code in (403, 404):
+                return skipped(ACCR_DAY_ENDPOINT, resp.status_code, "справочник начислений")
+            if resp.status_code != 200:
+                raise self._error_for(resp, daily=False)
+            types = self._json(resp, "справочник начислений").get("accrual_types")
+            if types is None:
+                types = []
+            if not isinstance(types, list) or not all(isinstance(t, dict) for t in types):
+                raise ParseError("Справочник начислений Ozon имеет неожиданную структуру")
+            return Page(records=[], next_cursor=nxt, done=last, source_endpoint=ACCR_DAY_ENDPOINT, meta={"accrual_types": types})
+
+        if what == "balance":
+            d2 = step[2]
+            resp = await self._post("/v1/finance/balance", token, client_id, {"date_from": d.isoformat(), "date_to": d2.isoformat()})
+            log.info("ozon response", extra={"ctx": {"method": "balance", "status": resp.status_code, "period": f"{d}:{d2}"}})
+            if resp.status_code in (403, 404):
+                return skipped(ACCR_DAY_ENDPOINT, resp.status_code, "баланс")
+            if resp.status_code != 200:
+                raise self._error_for(resp, daily=False)
+            return Page(records=[], next_cursor=nxt, done=last, source_endpoint=ACCR_DAY_ENDPOINT,
+                        meta={"balance": {"from": d.isoformat(), "to": d2.isoformat(), "data": self._json(resp, "баланс")}})
+
+        if what == "accr_day":
+            return await self._accrual_day(token, client_id, d, nxt, last)
+
+        # accr_postings: одна пачка ≤ 200 номеров; шаг повторяется, пока есть отправления без свежих данных
+        numbers = list(await pending_postings(POSTINGS_BATCH)) if pending_postings else []
+        if not numbers:
+            return Page(records=[], next_cursor=nxt, done=last, source_endpoint=POSTINGS_ENDPOINT)
+        resp = await self._post("/v1/finance/accrual/postings", token, client_id, {"posting_numbers": numbers})
+        log.info("ozon response", extra={"ctx": {"method": "accrual/postings", "status": resp.status_code, "count": len(numbers)}})
+        if resp.status_code in (403, 404):
+            return skipped(POSTINGS_ENDPOINT, resp.status_code, "начисления по отправлениям")
+        if resp.status_code != 200:
+            raise self._error_for(resp, daily=False)
+        items = self._json(resp, "начисления по отправлениям").get("posting_accruals")
+        if items is None:
+            items = []
+        if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+            raise ParseError("Начисления по отправлениям Ozon имеют неожиданную структуру")
+        found: dict[str, dict] = {}
+        for it in items:
+            pn = it.get("posting_number")
+            if pn:
+                found.setdefault(str(pn), it)
+        # номер, по которому Ozon ничего не вернул, тоже сохраняется (пустой): иначе он вечно оставался бы «ожидающим»
+        records = [{"_kind": "accr_posting", "_posting": pn, **({k: v for k, v in found[pn].items()} if pn in found else {"posting_number": pn, "accruals": []})}
+                   for pn in numbers]
+        for pn in found:
+            if pn not in numbers:
+                records.append({"_kind": "accr_posting", "_posting": pn, **found[pn]})
+        ids = [posting_source_id(r["_posting"]) for r in records]
+        return Page(records=records, next_cursor=cursor, done=False, replace_ids=ids, source_endpoint=POSTINGS_ENDPOINT,
+                    meta={"postings_requested": len(numbers), "postings_unmatched": sum(1 for pn in numbers if pn not in found)})
+
+    async def _accrual_day(self, token, client_id, day: date, nxt: int, last: bool) -> Page:
+        cfg = get_settings()
+        records: list[dict] = []
+        last_id, seen = "", set()
+        for _ in range(max(1, cfg.ozon_accrual_max_pages)):
+            resp = await self._post("/v1/finance/accrual/by-day", token, client_id, {"date": day.isoformat(), "last_id": last_id})
+            log.info("ozon response", extra={"ctx": {"method": "accrual/by-day", "status": resp.status_code, "period": day.isoformat()}})
+            if resp.status_code in (403, 404):
+                log.warning("ozon accrual method unavailable", extra={"ctx": {"method": "by-day", "status": resp.status_code}})
+                return Page(records=[], next_cursor=nxt, done=last, source_endpoint=ACCR_DAY_ENDPOINT,
+                            meta={"warning": f"Ozon не отдал начисления за день: HTTP {resp.status_code}. Проверьте права ключа (роль «Финансы»)."})
+            if resp.status_code != 200:
+                raise self._error_for(resp, daily=False)
+            data = self._json(resp, "начисления за день")
+            accruals = data.get("accruals")
+            if accruals is None:
+                accruals = []
+            if not isinstance(accruals, list) or not all(isinstance(a, dict) for a in accruals):
+                raise ParseError("Начисления Ozon за день имеют неожиданную структуру")
+            records += [{"_kind": "accr_day", "_day": day.isoformat(), **a} for a in accruals]
+            nid = data.get("last_id") or ""
+            if not nid or not accruals:
+                break
+            if nid in seen or nid == last_id:
+                raise ParseError("Ozon вернул повторяющийся last_id — остановлено, чтобы не зациклиться")
+            seen.add(nid)
+            last_id = nid
+            await self._sleep(get_settings().ozon_min_interval_seconds)
+        else:
+            raise TemporaryError("Слишком много страниц начислений за день — повтор будет позже")
+        return Page(records=records, next_cursor=nxt, done=last, replace_where=("_day", day.isoformat()),
+                    source_endpoint=ACCR_DAY_ENDPOINT, meta={"accrual_day": day.isoformat()})
 
     async def finance_balance(self, token: str, *, client_id: str | None, date_from: date, date_to: date) -> dict:
         """Баланс Ozon за окно (≤ 30 дней): начисления, возвраты, комиссии, услуги, выплаты. Для сверки."""

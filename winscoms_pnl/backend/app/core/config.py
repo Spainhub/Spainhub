@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     ozon_retry_attempts: int = 4          # попыток на запрос при 429/5xx
     ozon_retry_base_seconds: float = 1.0  # базовая задержка повтора (растёт ×2)
     ozon_request_timeout_seconds: int = 60
+    ozon_accruals_enabled: bool = True    # загружать начисления (/v1/finance/accrual/*) и баланс вместе с отчётом реализации
+    ozon_accrual_update_days: int = 7     # ежедневное обновление: дней начислений (недавние даты меняются — перезагружаем)
+    ozon_accrual_max_days: int = 400      # потолок дней начислений за одно задание (защита от слишком длинного периода)
+    ozon_accrual_max_pages: int = 500     # потолок страниц одного дня (защита от зацикливания last_id)
     ozon_realization_api: str = "new"     # new — цепочка /v1/report/finance/realization/list → number/create → /v1/report/info (XLSX);
                                           # legacy — прежние /v2/finance/realization и /by-day (Ozon отключает их 2027-01-17)
     ozon_report_poll_seconds: float = 2.0     # интервал опроса /v1/report/info, пока отчёт формируется

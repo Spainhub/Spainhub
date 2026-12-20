@@ -21,6 +21,8 @@ from app.integrations.registry import interval_seconds
 from app.jobs import ozon_policy
 from app.jobs.periods import today_msk
 from app.models import RawRecord, SellerAccount, SyncJob
+from app.integrations.ozon.accruals import ACCRUAL_ENDPOINTS
+from app.services import accruals
 from app.services.normalization import normalize_pending
 
 log = logging.getLogger("winscoms.sync")
@@ -29,6 +31,7 @@ STALE_AFTER = timedelta(minutes=10)     # running без heartbeat дольше 
 MAX_TEMP_ATTEMPTS = 5
 MAX_RATE_ATTEMPTS = 10
 INSERT_CHUNK = 4000
+ACCRUAL_WARNING = "accrual_unavailable"      # предупреждение (не ошибка): метод начислений/баланса недоступен ключу
 
 
 def _now() -> datetime:
@@ -105,8 +108,9 @@ async def _finish_error(maker, c: dict, now: datetime, exc: MarketplaceError | N
     log.warning("sync step failed", extra={"ctx": {"job": str(c["job_id"]), "code": getattr(exc, "code", code)}})
 
 
-async def _insert_raw(db: AsyncSession, job: SyncJob, endpoint: str, records: list[dict], ids: list[int]) -> int:
-    saved = 0
+async def _insert_raw(db: AsyncSession, job: SyncJob, endpoint: str, records: list[dict], ids: list[int]) -> list[int]:
+    """Вставляет сырые записи; возвращает id новых (дубликаты по (аккаунт, endpoint, source_id) пропускаются)."""
+    saved: list[int] = []
     for i in range(0, len(records), INSERT_CHUNK):
         rows = [
             {
@@ -119,7 +123,7 @@ async def _insert_raw(db: AsyncSession, job: SyncJob, endpoint: str, records: li
         res = await db.execute(
             pg_insert(RawRecord).values(rows).on_conflict_do_nothing(constraint="uq_raw_records_source").returning(RawRecord.id)
         )
-        saved += len(res.fetchall())
+        saved += [r[0] for r in res.fetchall()]
     return saved
 
 
@@ -159,7 +163,20 @@ async def _finish_ok(maker, client: SalesReportClient, c: dict, now: datetime, p
             await db.execute(delete(RawRecord).where(
                 RawRecord.seller_account_id == job.seller_account_id, RawRecord.source_endpoint == endpoint,
                 RawRecord.source_id.between(lo, hi)))
-        saved = await _insert_raw(db, job, endpoint, records, ids) if records else 0
+        if page.replace_where is not None:
+            # начисления дня: состав дня меняется (новые начисления) — день заменяется целиком, строки уходят каскадом
+            key, value = page.replace_where
+            await db.execute(delete(RawRecord).where(
+                RawRecord.seller_account_id == job.seller_account_id, RawRecord.source_endpoint == endpoint,
+                RawRecord.payload[key].astext == value))
+        if page.replace_ids:
+            await db.execute(delete(RawRecord).where(
+                RawRecord.seller_account_id == job.seller_account_id, RawRecord.source_endpoint == endpoint,
+                RawRecord.source_id.in_(page.replace_ids)))
+        new_ids = await _insert_raw(db, job, endpoint, records, ids) if records else []
+        saved = len(new_ids)
+        if new_ids and endpoint in ACCRUAL_ENDPOINTS:
+            await accruals.build_lines(db, org_id=job.organization_id, account_id=job.seller_account_id, raw_ids=new_ids)
         if account.marketplace == "ozon":
             await ozon_policy.apply_page_meta(db, job, account, page.meta, now)
         await normalize_pending(db, org_id=job.organization_id, account_id=job.seller_account_id)
@@ -168,7 +185,11 @@ async def _finish_ok(maker, client: SalesReportClient, c: dict, now: datetime, p
         job.records_fetched += len(records)
         job.records_saved += saved
         job.attempts = 0
-        job.error_code = job.error_message = None
+        warning = (page.meta or {}).get("warning")
+        if warning:                                          # метод Ozon недоступен ключу: задание идёт дальше, но причина видна в логах
+            job.error_code, job.error_message = ACCRUAL_WARNING, warning
+        elif job.error_code != ACCRUAL_WARNING:
+            job.error_code = job.error_message = None
         if page.done:
             if account.marketplace == "ozon":
                 await ozon_policy.reconcile(db, job.organization_id, job.seller_account_id, today_msk(now))
@@ -197,10 +218,16 @@ async def process_next(
             await _finish_error(maker, c, now, None, code="no_token", message="У аккаунта нет токена. Подключите его заново.")
             return True
         client = clients[c["marketplace"]] if isinstance(clients, dict) else clients   # один клиент — для тестов
+        extra = {}
+        if c["marketplace"] == "ozon":
+            async def pending(limit: int) -> list[str]:     # отправления для /v1/finance/accrual/postings
+                async with maker() as db:
+                    await set_rls_context(db, org_id=c["org_id"], platform_admin=False)
+                    return await accruals.pending_postings(db, account_id=c["account_id"], limit=limit)
+            extra = {"kind": c["kind"], "pending_postings": pending}
         page = await client.fetch_page(
             token, date_from=c["date_from"], date_to=c["date_to"], cursor=c["cursor"],
-            limit=get_settings().wb_page_limit, client_id=c["client_id"],
-            **({"kind": c["kind"]} if c["marketplace"] == "ozon" else {}),
+            limit=get_settings().wb_page_limit, client_id=c["client_id"], **extra,
         )
         await _finish_ok(maker, client, c, now, page)
     except DecryptionError:

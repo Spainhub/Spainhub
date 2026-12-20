@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 # валидный ключ шифрования для тестов (до первого вызова get_settings)
 os.environ.setdefault("ENCRYPTION_KEYS", Fernet.generate_key().decode())
+os.environ.setdefault("OZON_ACCRUALS_ENABLED", "false")      # прежние тесты Ozon не знают про методы начислений; их тесты включают флаг явно
 
 from app.core.throttle import login_throttle  # noqa: E402
 from app.db.session import get_session, session_scope, set_rls_context

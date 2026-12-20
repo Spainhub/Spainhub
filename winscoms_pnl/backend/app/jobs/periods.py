@@ -47,3 +47,35 @@ def ozon_steps(period_from: date, period_to: date, kind: str, *, full_months: in
     n = initial_days if kind == "initial" else update_days
     steps += [("day", period_to - timedelta(days=n - 1 - i)) for i in range(n)]
     return steps
+
+
+def balance_windows(d1: date, d2: date) -> list[tuple[date, date]]:
+    """Окна для /v1/finance/balance: по календарным месяцам, каждое не длиннее 30 дней (ограничение метода)."""
+    out, cur = [], d1
+    while cur <= d2:
+        month_end = add_months(cur, 1) - timedelta(days=1)
+        end = min(d2, month_end, cur + timedelta(days=29))
+        out.append((cur, end))
+        cur = end + timedelta(days=1)
+    return out
+
+
+def ozon_accrual_steps(period_from: date, period_to: date, kind: str, *, update_days: int = 7, max_days: int = 400) -> list[tuple]:
+    """Шаги начислений Ozon после шагов отчёта реализации (индексы прежних шагов не меняются).
+
+    ("accr_types", d)           справочник типов начислений (один запрос);
+    ("accr_day", day)           /v1/finance/accrual/by-day за день: первичная загрузка — весь период задания, обновление — последние дни;
+    ("balance", d1, d2)         /v1/finance/balance по окнам ≤ 30 дней за тот же диапазон;
+    ("accr_postings", d)        /v1/finance/accrual/postings по отправлениям из начислений дня; шаг повторяется, пока есть
+                                отправления без свежих данных, поэтому он всегда последний."""
+    if kind == "initial":
+        first = max(period_from, period_to - timedelta(days=max_days - 1))
+    else:
+        first = max(period_from, period_to - timedelta(days=update_days - 1))
+    days = [first + timedelta(days=i) for i in range((period_to - first).days + 1)]
+    steps: list[tuple] = [("accr_types", period_to)]
+    steps += [("accr_day", d) for d in days]
+    if days:
+        steps += [("balance", a, b) for a, b in balance_windows(days[0], days[-1])]
+    steps.append(("accr_postings", period_to))
+    return steps

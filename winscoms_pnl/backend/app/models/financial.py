@@ -135,3 +135,68 @@ class ReconciliationRule(Base):
     position: Mapped[int] = mapped_column(Integer, server_default="0")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     __table_args__ = (UniqueConstraint("source", "code", name="uq_reconciliation_rules"),)
+
+
+class AccrualType(Base):
+    """Справочник типов начислений маркетплейса (/v1/finance/accrual/types). Общий для всех кабинетов, без данных организаций."""
+
+    __tablename__ = "accrual_types"
+
+    marketplace: Mapped[str] = mapped_column(String(32), primary_key=True)
+    type_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str | None] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
+    payload: Mapped[dict] = mapped_column(JSONB)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AccrualClass(Base):
+    """Статья управленческого учёта, которую создаёт суперадминистратор («Комиссия», «Логистика», «Реклама»…)."""
+
+    __tablename__ = "accrual_classes"
+
+    code: Mapped[str] = mapped_column(String(40), primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    note: Mapped[str | None] = mapped_column(Text)
+    position: Mapped[int] = mapped_column(Integer, server_default="0")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AccrualLineMap(Base):
+    """Привязка строки начисления (line_code) к статье. Нет привязки — строка идёт в «Не классифицировано»."""
+
+    __tablename__ = "accrual_line_map"
+
+    marketplace: Mapped[str] = mapped_column(String(32), primary_key=True)
+    line_code: Mapped[str] = mapped_column(String(80), primary_key=True)
+    class_code: Mapped[str] = mapped_column(ForeignKey("accrual_classes.code", ondelete="CASCADE", onupdate="CASCADE"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AccrualLine(Base):
+    """Одна денежная строка начисления Ozon: что (line_code), по какому товару и отправлению, когда и сколько. Связана с сырой записью."""
+
+    __tablename__ = "accrual_lines"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    seller_account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("seller_accounts.id", ondelete="CASCADE"))
+    raw_record_id: Mapped[int] = mapped_column(ForeignKey("raw_records.id", ondelete="CASCADE"))
+    marketplace: Mapped[str] = mapped_column(String(32))
+    source: Mapped[str] = mapped_column(String(16))
+    scope: Mapped[str] = mapped_column(String(24))
+    line_code: Mapped[str] = mapped_column(String(80))
+    type_id: Mapped[int | None] = mapped_column(Integer)
+    component: Mapped[str | None] = mapped_column(String(40))
+    accrual_id: Mapped[int | None] = mapped_column(BigInteger)
+    accrued_category: Mapped[str | None] = mapped_column(String(60))
+    unit_number: Mapped[str | None] = mapped_column(Text)
+    entry_date: Mapped[date | None] = mapped_column(Date)
+    sku: Mapped[int | None] = mapped_column(BigInteger)
+    quantity: Mapped[int | None] = mapped_column(Integer)
+    amount: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    currency: Mapped[str | None] = mapped_column(String(8))
+    seller_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    issues: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    version: Mapped[int] = mapped_column(Integer)

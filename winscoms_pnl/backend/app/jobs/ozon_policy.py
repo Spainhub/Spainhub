@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.integrations.ozon.client import DAY_ENDPOINT, MONTH_ENDPOINT, ROW_SPACE, MONTH_ROW_SPACE, day_base, month_base
 from app.jobs.periods import add_months
+from app.services import accruals, reconciliation
 from app.models import OzonLoadedDay, RawRecord, SellerAccount, SyncJob
 
 log = logging.getLogger("winscoms.ozon.policy")
@@ -35,6 +36,11 @@ async def apply_page_meta(db: AsyncSession, job: SyncJob, account: SellerAccount
     """Режим загрузки и отметки загруженных дней по результату шага."""
     if not meta:
         return
+    if meta.get("accrual_types") is not None:
+        await accruals.save_types(db, meta["accrual_types"])
+    if meta.get("balance"):
+        b = meta["balance"]
+        await reconciliation.save_ozon(db, account.organization_id, account.id, date.fromisoformat(b["from"]), date.fromisoformat(b["to"]), b["data"])
     mode = meta.get("mode")
     if mode in ("premium", "base"):
         if account.ozon_mode != mode:

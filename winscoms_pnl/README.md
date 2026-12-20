@@ -86,4 +86,6 @@ docker compose run --rm backend alembic upgrade head
 
 Перенос и деплой: [скачать проект](docs/TRANSFER.md) · [развернуть на VPS: finans.winscoms.com, автозапуск и автодеплой](docs/DEPLOY_VPS.md). · [управление и перезапуск](docs/OPERATIONS.md) · [план корректировок](docs/adjustment-plan.md) · [расчёты и формулы](docs/calculations.md)
 
+Начисления и баланс Ozon, статьи и конструктор отчётов суперадмина: [docs/ozon-accruals.md](docs/ozon-accruals.md).
+
 Решения и допущения: [docs/decisions.md](docs/decisions.md).

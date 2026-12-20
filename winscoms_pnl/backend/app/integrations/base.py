@@ -17,6 +17,8 @@ class Page:
     next_cursor: int | None = None
     done: bool | None = None
     replace_range: tuple[int, int] | None = None
+    replace_where: tuple[str, str] | None = None   # заменить записи endpoint, у которых payload->>ключ == значение (начисления дня)
+    replace_ids: list[int] | None = None            # заменить записи endpoint с этими source_id (начисления отправлений)
     source_endpoint: str | None = None      # если страница относится не к основному endpoint клиента (Ozon: помесячный отчёт)
     meta: dict | None = None                # служебные сведения шага: {"mode": "premium"|"base", "loaded_day": "ГГГГ-ММ-ДД"}
 
