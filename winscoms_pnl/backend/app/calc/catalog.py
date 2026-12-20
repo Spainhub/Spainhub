@@ -35,6 +35,27 @@ def _wb() -> dict[str, FieldInfo]:
     return out
 
 
+# Строки начислений Ozon (/v1/finance/accrual/*) в расчётах отчёта Ozon. Считаются отдельными агрегатами: SUM([acc.amount]) — но не в одном
+# выражении с полями реализации. Статья (acc.class_code / acc.class_title) задаётся суперадмином в «Начисления Ozon» и применяется сразу.
+ACCRUAL_FIELDS: dict[str, FieldInfo] = {
+    "acc.amount": FieldInfo("acc.amount", "Начисления: сумма", NUMERIC),
+    "acc.quantity": FieldInfo("acc.quantity", "Начисления: количество", NUMERIC),
+    "acc.seller_price": FieldInfo("acc.seller_price", "Начисления: цена продавца", NUMERIC),
+    "acc.sku": FieldInfo("acc.sku", "Начисления: SKU", NUMERIC),
+    "acc.type_id": FieldInfo("acc.type_id", "Начисления: id типа", NUMERIC),
+    "acc.accrual_id": FieldInfo("acc.accrual_id", "Начисления: id начисления", NUMERIC),
+    "acc.class_code": FieldInfo("acc.class_code", "Начисления: код статьи (_none — без статьи)", STRING),
+    "acc.class_title": FieldInfo("acc.class_title", "Начисления: статья", STRING),
+    "acc.type_name": FieldInfo("acc.type_name", "Начисления: тип (из справочника)", STRING),
+    "acc.line_code": FieldInfo("acc.line_code", "Начисления: ключ строки (type:N, total…)", STRING),
+    "acc.source": FieldInfo("acc.source", "Начисления: источник (by_day / posting)", STRING),
+    "acc.scope": FieldInfo("acc.scope", "Начисления: вид строки (item, non_item, total…)", STRING),
+    "acc.currency": FieldInfo("acc.currency", "Начисления: валюта", STRING),
+    "acc.category": FieldInfo("acc.category", "Начисления: категория начисления", STRING),
+    "acc.posting": FieldInfo("acc.posting", "Начисления: отправление", STRING),
+}
+
+
 def _ozon() -> dict[str, FieldInfo]:
     out = {
         "_day": FieldInfo("_day", "Период (день)", DATE), "_month": FieldInfo("_month", "Период (месяц)", DATE),
@@ -52,6 +73,7 @@ def _ozon() -> dict[str, FieldInfo]:
     for block, title in (("delivery_commission", "Доставка"), ("return_commission", "Возврат")):
         for k, label in parts.items():
             out[f"{block}.{k}"] = FieldInfo(f"{block}.{k}", f"{title}: {label}", NUMERIC)
+    out.update(ACCRUAL_FIELDS)
     return out
 
 
@@ -90,6 +112,11 @@ async def discover(db: AsyncSession, report: str) -> list[dict]:
     seen: dict[str, list[object]] = {}
     for p in rows:
         if isinstance(p, dict):
+            for k, v in flatten(p).items():
+                seen.setdefault(k, []).append(v)
+    if report == "ozon":                                         # поля начислений: отмечаем, что данные уже есть, и подставляем пример значения
+        from app.calc.compile import ACCRUAL_ROWS_SQL
+        for p in (await db.execute(text(f"SELECT ft.payload FROM ({ACCRUAL_ROWS_SQL}) ft LIMIT :n"), {"n": 100})).scalars().all():
             for k, v in flatten(p).items():
                 seen.setdefault(k, []).append(v)
     static = STATIC.get(report, {})

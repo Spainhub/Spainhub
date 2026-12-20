@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.calc import catalog as cat
-from app.calc.compile import Ctx, build_query, detect_cycle
+from app.calc.compile import ACCRUAL_ROWS_SQL, Ctx, build_query, check_sources, detect_cycle
 from app.calc.expr import OUTPUT_TYPES, CalcError, FieldInfo, analyze, dependencies, parse
 from app.models import CalculationField, CalculationFieldVersion
 from app.services import audit
@@ -125,7 +125,9 @@ def _check_meta(code: str | None, name: str, output_type: str) -> None:
 
 
 def analyze_for(expression: str, catalog: dict[str, FieldInfo], known: set[str], self_code: str | None):
-    return analyze(expression, catalog, known_calcs=known - ({self_code} if self_code else set()), self_code=self_code)
+    res = analyze(expression, catalog, known_calcs=known - ({self_code} if self_code else set()), self_code=self_code)
+    check_sources(res.ast, res.mode)                              # строки реализации и начислений Ozon не смешиваются в одном агрегате
+    return res
 
 
 async def validate(db: AsyncSession, report: str, expression: str, *, code: str | None = None, filters: list | None = None) -> dict:
@@ -292,7 +294,7 @@ def _fmt(v: Decimal | None, output_type: str, decimals: int | None = None) -> st
 
 
 async def _run(db: AsyncSession, report: str, items, defs, params: dict, granularity: str, with_account: bool, row_filters: list | None = None):
-    ctx = Ctx(await catalog_for(db, report), defs)
+    ctx = Ctx(await catalog_for(db, report), defs, accruals=report == "ozon")
     if row_filters:                                               # выбранные в панели фильтры: действуют на все агрегации всех полей
         from app.calc.compile import filter_sql
         ctx.stack.append([filter_sql(ctx, f) for f in row_filters])
@@ -373,6 +375,13 @@ async def field_values(db: AsyncSession, report: str, key: str, q: str = "", lim
     catalog = await catalog_for(db, report)
     if key not in catalog:
         raise HTTPException(404, "Поля нет в данных этого отчёта")
+    if key.startswith("acc."):                                    # поля начислений Ozon (строки accrual_lines с подставленной статьёй)
+        src = f"({ACCRUAL_ROWS_SQL}) ft"
+        rows = (await db.execute(text(
+            f"SELECT v FROM (SELECT (ft.payload #>> CAST(:path AS text[])) AS v, count(*) AS n FROM {src} GROUP BY 1) t "
+            "WHERE v IS NOT NULL AND v <> '' AND (:q = '' OR v ILIKE '%' || :q || '%') ORDER BY n DESC, v LIMIT :lim"),
+            {"path": key.split("."), "q": q.strip()[:100], "lim": min(max(limit, 1), 200)})).scalars().all()
+        return [str(v) for v in rows]
     rows = (await db.execute(text(
         "SELECT v FROM (SELECT (r.payload #>> CAST(:path AS text[])) AS v, count(*) AS n FROM raw_records r "
         "JOIN financial_transactions ft ON ft.raw_record_id = r.id WHERE ft.marketplace = :mp GROUP BY 1) t "

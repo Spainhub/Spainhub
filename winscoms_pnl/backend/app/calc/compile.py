@@ -21,6 +21,7 @@ class Ctx:
     params: dict[str, object] = field(default_factory=dict)
     n: int = 0
     stack: list[list[str]] = field(default_factory=list)     # условия отбора строк: свои фильтры поля + унаследованные от внешних
+    accruals: bool = False                         # отчёт Ozon: к строкам реализации добавлены строки начислений (поля acc.*)
 
     def conds(self, own: list[str] | None = None) -> list[str]:
         return [c for layer in self.stack for c in layer] + (own or [])
@@ -30,6 +31,72 @@ class Ctx:
         self.n += 1
         self.params[name] = value
         return f":{name}"
+
+
+ACC_PREFIX = "acc."
+SRC_REAL, SRC_ACC = "realization", "accrual"
+
+# Строки начислений Ozon в виде «payload», как у строк отчёта: поля лежат во вложенном объекте acc (путь acc.amount, acc.class_code…).
+# Статья и название типа подставляются на лету из настроек суперадминистратора — правка привязки сразу меняет расчёты.
+ACCRUAL_ROWS_SQL = """SELECT l.organization_id, l.seller_account_id, l.entry_date, l.marketplace, CAST(NULL AS text) AS vendor_code, CAST(NULL AS bigint) AS nm_id,
+       'accrual' AS src, jsonb_build_object('acc', jsonb_build_object(
+         'amount', l.amount, 'quantity', l.quantity, 'sku', l.sku, 'seller_price', l.seller_price, 'type_id', l.type_id,
+         'line_code', l.line_code, 'class_code', coalesce(m.class_code, '_none'), 'class_title', coalesce(c.title, 'Не классифицировано'),
+         'type_name', t.name, 'source', l.source, 'scope', l.scope, 'currency', l.currency, 'category', l.accrued_category,
+         'posting', l.unit_number, 'accrual_id', l.accrual_id)) AS payload
+FROM accrual_lines l
+LEFT JOIN accrual_line_map m ON m.marketplace = l.marketplace AND m.line_code = l.line_code
+LEFT JOIN accrual_classes c ON c.code = m.class_code
+LEFT JOIN accrual_types t ON t.marketplace = l.marketplace AND t.type_id = l.type_id"""
+REALIZATION_ROWS_SQL = """SELECT ft.organization_id, ft.seller_account_id, ft.entry_date, ft.marketplace, ft.vendor_code, ft.nm_id, 'realization' AS src, r.payload
+FROM raw_records r JOIN financial_transactions ft ON ft.raw_record_id = r.id"""
+
+
+def fields_in(node) -> list[str]:
+    """Имена столбцов в поддереве формулы ({ссылки} на другие поля считаются в их собственных агрегациях)."""
+    if isinstance(node, Field):
+        return [node.name]
+    if isinstance(node, Neg):
+        return fields_in(node.x)
+    if isinstance(node, (Bin, Cmp)):
+        return fields_in(node.l) + fields_in(node.r)
+    if isinstance(node, Call):
+        return [n for a in node.args for n in fields_in(a)]
+    return []
+
+
+def source_of(names: list[str]) -> str:
+    acc = [n for n in names if n.startswith(ACC_PREFIX)]
+    if acc and len(acc) != len(names):
+        raise CalcError("В одном агрегате нельзя смешивать поля начислений (acc.*) и поля отчёта реализации. "
+                        "Считайте их отдельными суммами: SUM([acc.amount]) - SUM([delivery_commission.amount])")
+    return SRC_ACC if acc else SRC_REAL
+
+
+def check_sources(ast, mode: str) -> None:
+    """Проверка при сохранении формулы: каждая агрегация берёт строки только одного источника."""
+    if mode == "row":
+        source_of(fields_in(ast))
+        return
+
+    def walk(n):
+        if isinstance(n, Field) or (isinstance(n, Call) and (n.name.startswith("SUM") or n.name.startswith("COUNT"))):
+            source_of(fields_in(n))
+        elif isinstance(n, Neg):
+            walk(n.x)
+        elif isinstance(n, (Bin, Cmp)):
+            walk(n.l); walk(n.r)
+        elif isinstance(n, Call):
+            for a in n.args:
+                walk(a)
+
+    walk(ast)
+
+
+def src_conds(ctx: Ctx, names: list[str]) -> list[str]:
+    """Строки реализации и начислений лежат в одной выборке: агрегат по полям одного источника не должен видеть строки другого
+    (иначе, например, COUNT() и условия «не равно» посчитали бы и начисления)."""
+    return [f"ft.src = '{source_of(names)}'"] if ctx.accruals else []
 
 
 def _path(key: str) -> list[str]:
@@ -141,7 +208,7 @@ def agg_sql(ctx: Ctx, node, depth: int = 0) -> str:
     if isinstance(node, Num):
         return f"CAST({ctx.p(node.value)} AS numeric)"
     if isinstance(node, Field):                                # голый столбец = сумма столбца
-        return _sum(ctx, _num(ctx, node.name))
+        return _sum(ctx, _num(ctx, node.name), src_conds(ctx, [node.name]))
     if isinstance(node, Neg):
         return f"(-{agg_sql(ctx, node.x, depth)})"
     if isinstance(node, Bin):
@@ -157,12 +224,13 @@ def agg_sql(ctx: Ctx, node, depth: int = 0) -> str:
     if isinstance(node, Call) and node.name in SCALAR_FUNCS:
         return scalar_sql(ctx, node, lambda x: agg_sql(ctx, x, depth))
     if isinstance(node, Call) and node.name.startswith("COUNT"):
+        names = fields_in(node)
         if node.name == "COUNT":
-            return _count(ctx, _text(ctx, node.args[0].name) if node.args else "*")
-        return _count(ctx, "*", [_criterion_sql(ctx, f.name, c.value) for f, c in zip(node.args[0::2], node.args[1::2])])
+            return _count(ctx, _text(ctx, node.args[0].name) if node.args else "*", src_conds(ctx, names))
+        return _count(ctx, "*", [_criterion_sql(ctx, f.name, c.value) for f, c in zip(node.args[0::2], node.args[1::2])] + src_conds(ctx, names))
     if isinstance(node, Call):
         own = [_criterion_sql(ctx, f.name, c.value) for f, c in zip(node.args[1::2], node.args[2::2])]
-        return _sum(ctx, row_sql(ctx, node.args[0]), own)
+        return _sum(ctx, row_sql(ctx, node.args[0]), own + src_conds(ctx, fields_in(node)))
     raise CalcError("Неподдерживаемая конструкция")
 
 
@@ -170,7 +238,7 @@ def top_sql(ctx: Ctx, ast, mode: str, depth: int = 0, filters: list | tuple = ()
     """Выражение поля. Его фильтры действуют на все агрегации внутри (и во вложенных {ссылках})."""
     ctx.stack.append([filter_sql(ctx, f) for f in filters or ()])
     try:
-        return _sum(ctx, row_sql(ctx, ast)) if mode == "row" else agg_sql(ctx, ast, depth)
+        return _sum(ctx, row_sql(ctx, ast), src_conds(ctx, fields_in(ast))) if mode == "row" else agg_sql(ctx, ast, depth)
     finally:
         ctx.stack.pop()
 
@@ -199,5 +267,9 @@ def build_query(ctx: Ctx, items: list[tuple], *, granularity: str, with_account:
               "month": "to_char(ft.entry_date, 'YYYY-MM')", "quarter": "to_char(ft.entry_date, 'YYYY-\"Q\"Q')", "total": "'total'"}[granularity]
     cols = ", ".join(f"{top_sql(ctx, ast, mode, 0, flt)} AS v{i}" for i, (_, ast, mode, flt) in enumerate(items))
     acc = " AND ft.seller_account_id = ANY(CAST(:acc AS uuid[]))" if with_account else ""
-    return (f"SELECT {bucket} AS b, {cols} FROM raw_records r JOIN financial_transactions ft ON ft.raw_record_id = r.id "
+    if ctx.accruals:        # реализация ∪ начисления: ft — выборка с org/магазином/датой/источником, r — её payload
+        src = f"FROM ({REALIZATION_ROWS_SQL} UNION ALL {ACCRUAL_ROWS_SQL}) ft CROSS JOIN LATERAL (SELECT ft.payload AS payload) r "
+    else:
+        src = "FROM raw_records r JOIN financial_transactions ft ON ft.raw_record_id = r.id "
+    return (f"SELECT {bucket} AS b, {cols} {src}"
             f"WHERE ft.organization_id = :org AND ft.marketplace = :mp AND ft.entry_date BETWEEN :d1 AND :d2{acc} GROUP BY 1 ORDER BY 1")
