@@ -64,7 +64,7 @@ export default function PnlPage() {
       </div>
       {exportErr && <ErrorState message={exportErr} />}
 
-      {accounts.data && has(mp) && <DataStatus accounts={accounts.data} selected={stores} marketplace={mp || undefined} coverage={valid ? cov.data : null} periodTo={period.to} cogs={valid ? cogs.data : null} />}
+      {accounts.data && has(mp) && !(r && r.fields.length > 0) && <DataStatus accounts={accounts.data} selected={stores} marketplace={mp || undefined} coverage={valid ? cov.data : null} periodTo={period.to} cogs={valid ? cogs.data : null} />}
       {accounts.error && <ErrorState message={accounts.error} onRetry={accounts.reload} />}
       {accounts.data && !has(mp) && (
         <EmptyState title={mp ? `Магазины ${MP_TABS.find((t) => t.id === mp)!.title} не подключены` : "Магазины ещё не подключены"} hint="Подключите магазин, чтобы увидеть его отчёт.">
@@ -78,7 +78,7 @@ export default function PnlPage() {
           {isAdmin && <Link className="btn btn-primary" to="/admin">Настроить расчёты</Link>}
         </EmptyState>
       )}
-      {r && r.fields.length > 0 && <div className={`pnl-${mp || "all"}`}><ReportTable data={r} label={mp ? `Отчёт ${MP_TABS.find((t) => t.id === mp)!.title}` : "Отчёт по всем маркетплейсам"} /></div>}
+      {r && r.fields.length > 0 && <div className={`pnl-${mp || "all"}`}><ReportTable lead={accounts.data && has(mp) ? <DataStatus accounts={accounts.data} selected={stores} marketplace={mp || undefined} coverage={valid ? cov.data : null} periodTo={period.to} cogs={valid ? cogs.data : null} /> : undefined} data={r} label={mp ? `Отчёт ${MP_TABS.find((t) => t.id === mp)!.title}` : "Отчёт по всем маркетплейсам"} /></div>}
     </>
   );
 }

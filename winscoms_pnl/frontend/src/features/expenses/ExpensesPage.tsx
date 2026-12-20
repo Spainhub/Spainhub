@@ -1,11 +1,9 @@
 import { FormEvent, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../../api/client";
-import type { Cost, ManualEntry, OrgSettings, SellerAccount } from "../../api/types";
+import type { ManualEntry, OrgSettings, SellerAccount } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
-import CostImport from "../../components/CostImport";
 import { PageHeader } from "../../components/PageHeader";
-import { Button, Card, EmptyState, ErrorState, Field, Modal, Notice, Spinner } from "../../components/ui";
+import { Button, EmptyState, ErrorState, Field, Modal, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
 import { formatDate, formatMoney, isoDate, periodLabel } from "../../utils/format";
 
@@ -106,38 +104,14 @@ function ManualTab({ org, canWrite, adding, setAdding }: { org: string; canWrite
   );
 }
 
-function CostsTab({ org, canWrite }: { org: string; canWrite: boolean }) {
-  const list = useAsync(() => api.get<Cost[]>(`/orgs/${org}/costs`, { limit: 500 }), [org]);
-  return (
-    <>
-      <Card title="Загрузка себестоимости через Excel"><CostImport org={org} canWrite={canWrite} onDone={list.reload} /></Card>
-      {list.loading && !list.data && <Spinner />}
-      {list.error && <ErrorState message={list.error} onRetry={list.reload} />}
-      {list.data && list.data.length > 0 && (
-        <div className="table-wrap"><table className="plain">
-          <thead><tr><th>nmId</th><th>Артикул</th><th>Действует с</th><th className="num">Себестоимость ед.</th></tr></thead>
-          <tbody>{list.data.map((c) => <tr key={c.id}><td>{c.nm_id}</td><td>{c.vendor_code}</td><td>{c.valid_from === "1970-01-01" ? "с начала" : formatDate(c.valid_from)}</td><td className="num">{formatMoney(c.cost_per_unit)} {c.currency}</td></tr>)}</tbody>
-        </table></div>
-      )}
-    </>
-  );
-}
-
 export default function ExpensesPage() {
   const { orgId, canWrite } = useAuth();
-  const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "costs" ? "costs" : "manual";
   const [adding, setAdding] = useState(false);
-  const go = (t: "manual" | "costs") => setParams(t === "costs" ? { tab: "costs" } : {});
   return (
     <>
-      <PageHeader title="Расходы и корректировки" subtitle="Данные, которых нет в отчётах маркетплейса: себестоимость, зарплаты, подписки, внешняя реклама"
-        actions={tab === "manual" && canWrite ? <Button variant="primary" onClick={() => setAdding(true)}>+ Добавить запись</Button> : undefined} />
-      <div className="tabs" role="tablist">
-        <button role="tab" aria-selected={tab === "manual"} className={tab === "manual" ? "active" : ""} onClick={() => go("manual")}>Расходы и корректировки</button>
-        <button role="tab" aria-selected={tab === "costs"} className={tab === "costs" ? "active" : ""} onClick={() => go("costs")}>Себестоимость товаров</button>
-      </div>
-      {tab === "manual" ? <ManualTab org={orgId!} canWrite={canWrite} adding={adding} setAdding={setAdding} /> : <CostsTab org={orgId!} canWrite={canWrite} />}
+      <PageHeader title="OPEX" subtitle="Операционные расходы и корректировки, которых нет в отчётах маркетплейса: зарплаты, подписки, внешняя реклама. Себестоимость — в разделе «Себестоимость»"
+        actions={canWrite ? <Button variant="primary" onClick={() => setAdding(true)}>+ Добавить запись</Button> : undefined} />
+      <ManualTab org={orgId!} canWrite={canWrite} adding={adding} setAdding={setAdding} />
     </>
   );
 }

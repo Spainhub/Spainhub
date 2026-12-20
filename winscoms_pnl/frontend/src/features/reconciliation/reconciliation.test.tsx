@@ -17,42 +17,51 @@ const data = {
 const base = (role: "admin" | "viewer", extra = {}) => ({ "GET /api/v1/auth/me": me(role), [`GET ${B}/reconciliation`]: data, ...extra });
 
 describe("сверка с маркетплейсами", () => {
-  it("показывает расхождения WB, id отчёта целиком и разбивку Ozon", async () => {
+  const more = (re: RegExp) => screen.findByRole("button", { name: re });
+
+  it("список отчётов: расхождение WB, id отчёта целиком, разбивка Ozon раскрывается по кнопке", async () => {
     mockFetch(base("admin"));
     renderApp("/reconciliation");
-    await screen.findByRole("option", { name: /WB · WB-1/ });
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Отчёт" }), "all");
-    expect(await screen.findByRole("button", { name: /WB · WB-1 · отчёт 25000000000000123/ })).toBeInTheDocument();
-    expect(screen.getByText(/⚠/)).toBeInTheDocument();                       // логистика 50 против 30
-    expect(screen.getByRole("button", { name: /Ozon · OZ-1/ })).toBeInTheDocument();
-    expect(screen.getByText(/разных основаниях/)).toBeInTheDocument();
-    expect(screen.getByText(/часть строк не загружена/)).toBeInTheDocument();           // подсказка у строки с расхождением
+    const tbl = await screen.findByRole("table", { name: "Загруженные отчёты" });
+    expect(within(tbl).getAllByRole("row")).toHaveLength(3);                                // шапка + WB + Ozon
+    expect(within(tbl).getByText("25000000000000123")).toBeInTheDocument();
+    await userEvent.click(await more(/Подробнее: WB · WB-1/));
+    expect(screen.getByText(/⚠/)).toBeInTheDocument();                                       // логистика 50 против 30
+    expect(screen.getByText(/часть строк не загружена/)).toBeInTheDocument();
     expect(screen.getByText("К выплате на банк")).toBeInTheDocument();
+    await userEvent.click(await more(/Подробнее: Ozon · OZ-1/));
+    expect(screen.getByText(/разных основаниях/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Строки, для которых нет сводки WB" })).toBeInTheDocument();
   });
 
-  it("отчёт выбирается из списка: по умолчанию показан самый свежий, остальные не загромождают страницу", async () => {
+  it("маркетплейс и магазин сужают список", async () => {
     mockFetch(base("admin"));
     renderApp("/reconciliation");
-    await screen.findByRole("option", { name: /WB · WB-1/ });
-    const sel = screen.getByRole("combobox", { name: "Отчёт" });
-    expect(await screen.findByRole("button", { name: /Ozon · OZ-1/ })).toBeInTheDocument();         // самый свежий по концу периода
-    expect(screen.queryByRole("button", { name: /WB · WB-1/ })).toBeNull();
-    await userEvent.selectOptions(sel, within(sel).getByRole("option", { name: /WB · WB-1/ }));
-    expect(await screen.findByRole("button", { name: /WB · WB-1/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Ozon · OZ-1/ })).toBeNull();
+    await screen.findByRole("table", { name: "Загруженные отчёты" });
+    await userEvent.click(screen.getByRole("tab", { name: "Ozon" }));
+    expect(screen.queryByText("25000000000000123")).toBeNull();
+    expect(screen.getAllByText("OZ-1").length).toBeGreaterThan(0);
+    await userEvent.click(screen.getByRole("tab", { name: "Wildberries" }));
+    expect(screen.getByText("25000000000000123")).toBeInTheDocument();
   });
 
-  it("итоги сверки, сворачивание совпавших периодов и фильтр «только с расхождениями»", async () => {
+  it("итоги остаются, фильтр «только с расхождениями» убирает совпавшие", async () => {
     mockFetch(base("admin"));
     renderApp("/reconciliation");
     expect(await screen.findByLabelText("Итоги сверки")).toHaveTextContent("расхождений 1");
-    expect(screen.queryByText("Услуги доставки")).toBeNull();                             // Ozon совпал — свёрнут
-    await userEvent.click(screen.getByRole("button", { name: /Ozon · OZ-1/ }));
-    expect(screen.getByText("Услуги доставки")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("checkbox", { name: /Только с расхождениями/ }));
-    expect(screen.queryByRole("button", { name: /Ozon · OZ-1/ })).toBeNull();
-    expect(screen.getByRole("button", { name: /WB · WB-1/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Подробнее: Ozon/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Подробнее: WB/ })).toBeInTheDocument();
+  });
+
+  it("окно просмотра — 10 строк, остальные на следующей странице", async () => {
+    const wb = Array.from({ length: 12 }, (_, i) => ({ ...data.wildberries[0], report_id: String(100 + i), date_to: `2026-06-${String(10 + i).padStart(2, "0")}`, status: "ok", diff_total: 0 }));
+    mockFetch(base("admin", { [`GET ${B}/reconciliation`]: { ...data, wildberries: wb, ozon: [] } }));
+    renderApp("/reconciliation");
+    const tbl = await screen.findByRole("table", { name: "Загруженные отчёты" });
+    expect(within(tbl).getAllByRole("row")).toHaveLength(11);
+    await userEvent.click(screen.getByRole("button", { name: /Вперёд/ }));
+    expect(within(screen.getByRole("table", { name: "Загруженные отчёты" })).getAllByRole("row")).toHaveLength(3);
   });
 
   it("администратор получает сводки; ошибка магазина видна", async () => {
@@ -66,7 +75,7 @@ describe("сверка с маркетплейсами", () => {
   it("читатель не видит кнопку загрузки", async () => {
     mockFetch(base("viewer"));
     renderApp("/reconciliation");
-    await screen.findByText(/отчёт 25000000000000123/);
+    expect(await screen.findByText("25000000000000123")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Получить сводки" })).toBeNull();
   });
 });

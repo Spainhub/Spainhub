@@ -89,6 +89,11 @@ async def normalize_pending(db: AsyncSession, *, org_id: uuid.UUID, account_id: 
         await db.flush()
 
 
+# Известные операции, которые ждут учётной политики (возмещения издержек WB): формулы читают сырые данные,
+# строки не искажают итоги, поэтому предупреждением «требуют внимания» они не считаются.
+INFORMATIONAL_REVIEW = {"rebill"}
+
+
 async def summary(db: AsyncSession, *, org_id: uuid.UUID, account_id: uuid.UUID) -> dict:
     """Полнота нормализации: сколько строк в каждом статусе/категории и какие замечания встречаются."""
     q = (
@@ -98,13 +103,17 @@ async def summary(db: AsyncSession, *, org_id: uuid.UUID, account_id: uuid.UUID)
     )
     by_status: Counter = Counter()
     by_category: Counter = Counter()
+    informational = 0
     for status, category, n in (await db.execute(q)).all():
         by_status[status] += n
         by_category[category] += n
+        if status == "review" and category in INFORMATIONAL_REVIEW:
+            informational += n
     raw_total = (await db.execute(select(func.count()).select_from(RawRecord).where(
         RawRecord.organization_id == org_id, RawRecord.seller_account_id == account_id))).scalar_one()
     return {
         "raw_records": raw_total, "normalized": sum(by_status.values()),
         "by_status": dict(by_status), "by_category": dict(by_category),
-        "needs_attention": by_status["review"] + by_status["inconsistent"] + by_status["unclassified"],
+        "needs_attention": by_status["review"] - informational + by_status["inconsistent"] + by_status["unclassified"],
+        "informational": informational,
     }

@@ -66,7 +66,7 @@ async def test_sync_normalizes_pages_and_totals_match(maker, acct):
         await set_rls_context(db, org_id=org)
         s = await normalization.summary(db, org_id=org, account_id=acc)
     assert s["raw_records"] == s["normalized"] == len(ROWS)
-    assert s["by_status"]["ok"] > 0 and s["by_status"]["review"] == 2 and s["needs_attention"] == 2
+    assert s["by_status"]["ok"] > 0 and s["by_status"]["review"] == 2 and s["needs_attention"] == 0 and s["informational"] == 2   # возмещения (rebill) ждут политики, но не требуют внимания
     assert s["by_category"]["sale"] == len(sales)
 
 

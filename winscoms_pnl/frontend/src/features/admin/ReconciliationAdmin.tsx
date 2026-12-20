@@ -31,12 +31,17 @@ function RuleForm({ initial, id, onClose, onSaved }: { initial: Omit<Rule, "id" 
     <Modal title={id ? "Правило сверки" : "Новое правило сверки"} onClose={onClose}>
       <form className="form-grid" onSubmit={save} aria-label="Правило сверки">
         {err && <Notice kind="error">{err}</Notice>}
+        <fieldset className="form-section"><legend>Правило</legend>
+        <div className="form-two">
         <label>Источник <select aria-label="Источник" value={f.source} disabled={!!id} onChange={(e) => set({ source: e.target.value as Source, ours_kind: e.target.value === "ozon_balance" && f.ours_kind === "raw_sum" ? "entry_sum" : f.ours_kind })}>{(Object.keys(SRC) as Source[]).map((s) => <option key={s} value={s}>{SRC[s]}</option>)}</select></label>
+        <label>Что делать <select aria-label="Тип правила" value={f.kind} onChange={(e) => set({ kind: e.target.value as Rule["kind"], ours_kind: e.target.value === "compare" && f.ours_kind === "none" ? "raw_sum" : f.ours_kind })}>{(Object.keys(KIND) as (keyof typeof KIND)[]).map((k) => <option key={k} value={k}>{KIND[k]}</option>)}</select></label>
+        </div>
         <div className="form-two">
           <label>Код <input aria-label="Код" value={f.code} disabled={!!id} onChange={(e) => set({ code: e.target.value })} required pattern="[A-Za-z0-9_]+" /></label>
           <label>Название в отчёте <input aria-label="Название" value={f.title} onChange={(e) => set({ title: e.target.value })} required /></label>
         </div>
-        <label>Что делать <select aria-label="Тип правила" value={f.kind} onChange={(e) => set({ kind: e.target.value as Rule["kind"], ours_kind: e.target.value === "compare" && f.ours_kind === "none" ? "raw_sum" : f.ours_kind })}>{(Object.keys(KIND) as (keyof typeof KIND)[]).map((k) => <option key={k} value={k}>{KIND[k]}</option>)}</select></label>
+        </fieldset>
+        <fieldset className="form-section"><legend>Данные маркетплейса</legend>
         <label>Путь в сводке маркетплейса
           <input aria-label="Путь в сводке" list="recon-paths" value={f.theirs_path} onChange={(e) => set({ theirs_path: e.target.value })} required placeholder="cashflows.sales.amount" />
           <datalist id="recon-paths">{cat.data?.paths.map((p) => <option key={p.path} value={p.path}>{p.sample ? `${p.type}: ${p.sample}` : p.type}</option>)}</datalist>
@@ -45,7 +50,9 @@ function RuleForm({ initial, id, onClose, onSaved }: { initial: Omit<Rule, "id" 
           <label>Значение <select aria-label="Значение" value={f.agg} onChange={(e) => set({ agg: e.target.value as Rule["agg"] })}><option value="number">Число</option><option value="sum">Сумма списка</option><option value="text">Текст как есть</option></select></label>
           <label className="check"><input type="checkbox" checked={f.theirs_abs} onChange={(e) => set({ theirs_abs: e.target.checked })} /> Брать модуль (сторона маркетплейса)</label>
         </div>
+        </fieldset>
         {f.kind === "compare" && <>
+        <fieldset className="form-section"><legend>Наши данные</legend>
           <label>С чем сравнить у нас <select aria-label="Наша сторона" value={f.ours_kind} onChange={(e) => set({ ours_kind: e.target.value as Rule["ours_kind"] })}>
             {f.source === "wb_report" && <option value="raw_sum">{OURS.raw_sum}</option>}<option value="entry_sum">{OURS.entry_sum}</option></select></label>
           <label>{f.ours_kind === "raw_sum" ? "Поле строк отчёта" : "Типы сумм (через запятую)"}
@@ -55,9 +62,12 @@ function RuleForm({ initial, id, onClose, onSaved }: { initial: Omit<Rule, "id" 
             <label>Допуск, ₽ <input aria-label="Допуск" value={String(f.tolerance)} onChange={(e) => set({ tolerance: e.target.value })} inputMode="decimal" /></label>
             <label className="check"><input type="checkbox" checked={f.ours_abs} onChange={(e) => set({ ours_abs: e.target.checked })} /> Брать модуль (наша сторона)</label>
           </div>
+        </fieldset>
         </>}
+        <fieldset className="form-section"><legend>Показ пользователям</legend>
         <label>Подсказка при расхождении <textarea aria-label="Подсказка" value={f.hint ?? ""} onChange={(e) => set({ hint: e.target.value })} rows={2} /></label>
         <label className="check"><input type="checkbox" checked={f.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Показывать пользователям</label>
+        </fieldset>
         <div className="form-actions"><Button type="button" onClick={onClose}>Отмена</Button><Button type="submit">Сохранить</Button></div>
       </form>
     </Modal>

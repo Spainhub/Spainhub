@@ -55,16 +55,9 @@ function Breakdown({ info, lists, caption }: { info: Info[]; lists: Lst[]; capti
 const STATUS = { ok: { t: "Совпало", c: "ok" }, diff: { t: "Расхождение", c: "warn" }, missing: { t: "Не загружен", c: "error" } } as const;
 function Status({ s }: { s: "ok" | "diff" | "missing" }) { return <span className={`badge badge-${STATUS[s].c}`}>{STATUS[s].t}</span>; }
 
-/** Свёрнутая карточка: заголовок со статусом всегда виден, детали — по клику; отчёты с расхождением открыты сразу. */
-function Fold({ title, status, open, children }: { title: string; status: "ok" | "diff" | "missing"; open: boolean; children: React.ReactNode }) {
-  const [o, setO] = useState(open);
-  return (
-    <section className="card recon-fold">
-      <button type="button" className="recon-head" aria-expanded={o} onClick={() => setO(!o)}><span>{title}</span><span><Status s={status} /> <span aria-hidden>{o ? "▴" : "▾"}</span></span></button>
-      {o && <div className="recon-body">{children}</div>}
-    </section>
-  );
-}
+const PAGE = 10;                                                          // окно просмотра: не больше 10 строк
+type Row = { key: string; mp: "wb" | "oz"; account: string; from: string; to: string; status: "ok" | "diff" | "missing"; diff: number; wb?: WbReport; oz?: Ozon };
+const MPS = [{ id: "", title: "Все" }, { id: "wb", title: "Wildberries" }, { id: "oz", title: "Ozon" }] as const;
 
 export default function ReconciliationPage() {
   const { orgId, isOrgAdmin } = useAuth();
@@ -89,51 +82,29 @@ export default function ReconciliationPage() {
   const d = data.data;
   const empty = d && !d.wildberries.length && !d.ozon.length;
   const [onlyDiff, setOnlyDiff] = useState(false);
-  const [sel, setSel] = useState<string>("");                                  // "" — последний отчёт, "all" — все, иначе ключ отчёта
-  const wbAll = (d?.wildberries ?? []).filter((r) => !onlyDiff || r.status !== "ok");
-  const ozAll = (d?.ozon ?? []).filter((r) => !onlyDiff || r.status !== "ok");
-  const options = [
-    ...wbAll.map((r) => ({ key: `wb:${r.account_id}:${r.report_id}`, end: r.date_to, label: `WB · ${r.account} · отчёт ${r.report_id} · ${ru(r.date_from)}–${ru(r.date_to)}${r.status === "ok" ? "" : r.status === "diff" ? " · расхождение" : " · не загружен"}` })),
-    ...ozAll.map((r) => ({ key: `oz:${r.account}:${r.date_from}`, end: r.date_to, label: `Ozon · ${r.account} · ${ru(r.date_from)}–${ru(r.date_to)}${r.status === "ok" ? "" : " · расхождение"}` })),
-  ].sort((a, b) => (a.end < b.end ? 1 : a.end > b.end ? -1 : 0));
-  const current = sel === "all" ? "all" : options.some((o) => o.key === sel) ? sel : options[0]?.key ?? "";     // по умолчанию — самый свежий отчёт
-  const wb = wbAll.filter((r) => current === "all" || current === `wb:${r.account_id}:${r.report_id}`);
-  const oz = ozAll.filter((r) => current === "all" || current === `oz:${r.account}:${r.date_from}`);
+  const [mp, setMp] = useState<"" | "wb" | "oz">("");
+  const [store, setStore] = useState("");
+  const [openKey, setOpenKey] = useState("");
+  const [page, setPage] = useState(0);
+  const all: Row[] = [
+    ...(d?.wildberries ?? []).map((r): Row => ({ key: `wb:${r.account_id}:${r.report_id}`, mp: "wb", account: r.account, from: r.date_from, to: r.date_to, status: r.status, diff: Math.abs(Number(r.diff_total)), wb: r })),
+    ...(d?.ozon ?? []).map((r): Row => ({ key: `oz:${r.account}:${r.date_from}`, mp: "oz", account: r.account, from: r.date_from, to: r.date_to, status: r.status, diff: 0, oz: r })),
+  ];
+  const inMp = all.filter((r) => !mp || r.mp === mp);
+  const stores = [...new Set(inMp.map((r) => r.account))].sort();
+  const store_ = stores.includes(store) ? store : "";                      // выбранный магазин пропал из списка — показываем все
+  const rows = inMp.filter((r) => (!store_ || r.account === store_) && (!onlyDiff || r.status !== "ok")).sort((a, b) => (a.to < b.to ? 1 : a.to > b.to ? -1 : 0));
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE));
+  const pg = Math.min(page, pages - 1);
+  const shown = rows.slice(pg * PAGE, pg * PAGE + PAGE);
   const sm = d?.summary;
+  const pick = (f: () => void) => { f(); setPage(0); setOpenKey(""); };
   return (
     <>
       <PageHeader title="Сверка с маркетплейсами" subtitle="Итоги самих маркетплейсов против наших расчётов. Расхождение значит, что данные загружены не полностью или классифицированы иначе."
         actions={isOrgAdmin ? <Button onClick={refresh} disabled={busy}>{busy ? "Загрузка…" : "Получить сводки"}</Button> : undefined} />
-      <Card>
-        <div className="filter-grid" role="group" aria-label="Параметры сверки">
-          <Field label="С"><input type="date" aria-label="С" value={from} onChange={(e) => { setFrom(e.target.value); setSel(""); }} /></Field>
-          <Field label="По"><input type="date" aria-label="По" value={to} onChange={(e) => { setTo(e.target.value); setSel(""); }} /></Field>
-          <Field label="Отчёт">
-            <select aria-label="Отчёт" value={current} onChange={(e) => setSel(e.target.value)} disabled={!options.length}>
-              {options.length > 1 && <option value="all">Все отчёты ({options.length})</option>}
-              {options.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
-              {!options.length && <option value="">Нет отчётов за период</option>}
-            </select>
-          </Field>
-        </div>
-        <div className="filter-foot">
-          <label className="check"><input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} /> Только с расхождениями</label>
-          <details className="recon-help">
-          <summary>Как читать сверку</summary>
-          <ul className="small">
-            <li><b>Wildberries</b>: для каждого еженедельного отчёта WB показывает итоги; мы суммируем загруженные строки того же отчёта и сравниваем. Допуск — 1 ₽ (округления WB).</li>
-            <li><b>Ozon</b>: баланс показывает начисления, комиссии, услуги и выплаты за месяц. Он строится по начислениям, а наш отчёт — по реализации, поэтому небольшое расхождение на стыке месяцев — норма.</li>
-            <li>«Не загружен» — сводка WB есть, а строк отчёта у нас нет: обновите данные магазина в «Подключениях».</li>
-            <li>Сводки WB отдаёт не чаще раза в минуту на токен.</li>
-          </ul>
-          </details>
-        </div>
-      </Card>
       {err && <Notice kind="error">{err}</Notice>}
       {msgs.filter((m) => !m.ok).map((m, i) => <Notice key={i} kind="warn"><b>{m.account}</b>: {m.message}</Notice>)}
-      {data.loading && <Spinner />}
-      {data.error && <ErrorState message="Не удалось загрузить сверку" onRetry={data.reload} />}
-      {empty && <EmptyState title="Сводок пока нет" hint={isOrgAdmin ? "Нажмите «Получить сводки»: WB отдаёт список отчётов не чаще раза в минуту." : "Попросите администратора получить сводки."} />}
       {sm && !empty && (
         <div className="recon-summary" aria-label="Итоги сверки">
           <div className="recon-tile"><span className="muted small">Отчёты WB</span><b>{sm.wb_reports}</b><span className="small">совпало {sm.wb_ok} · расхождений {sm.wb_diff} · не загружено {sm.wb_missing}</span></div>
@@ -142,21 +113,73 @@ export default function ReconciliationPage() {
           <div className="recon-tile"><span className="muted small">Строки без сводки WB</span><b>{sm.wb_unmatched}</b><span className="small">есть у нас, WB-сводки нет</span></div>
         </div>
       )}
-      {wb.map((r) => (
-        <Fold key={`${r.account}${r.report_id}`} status={r.status} open={r.status !== "ok"} title={`WB · ${r.account} · отчёт ${r.report_id} · ${ru(r.date_from)}–${ru(r.date_to)}`}>
-          {r.status === "missing" && <Notice kind="warn">Строки этого отчёта у нас не загружены — обновите данные магазина.</Notice>}
-          <p className="muted small">Строк загружено: {r.rows_loaded} · к выплате на банк по данным WB: <b>{money(r.payout)} ₽</b>{r.status === "diff" && <> · сумма расхождений {money(r.diff_total)} ₽</>}</p>
-          <Items items={r.items} />
-          <Breakdown info={r.info} lists={r.lists} caption="Данные WB" />
-        </Fold>
-      ))}
-      {oz.map((r) => (
-        <Fold key={`${r.account}${r.date_from}`} status={r.status} open={r.status !== "ok"} title={`Ozon · ${r.account} · ${ru(r.date_from)}–${ru(r.date_to)}`}>
-          <Breakdown info={r.info} lists={r.lists} caption="Разбивка баланса Ozon" />
-          {Math.abs(Number(r.self_check_diff)) > 1 && <Notice kind="warn">Статьи баланса в сумме дают {money(r.computed_accrued)} ₽, а Ozon указывает «Начислено» {money(r.accrued)} ₽ (разница {money(r.self_check_diff)} ₽): в ответе есть статьи, которые мы не учитываем.</Notice>}
-          <Items items={r.items} />
-        </Fold>
-      ))}
+      <Card>
+        <div className="recon-filters">
+          <Field label="С"><input type="date" aria-label="С" value={from} onChange={(e) => pick(() => setFrom(e.target.value))} /></Field>
+          <Field label="По"><input type="date" aria-label="По" value={to} onChange={(e) => pick(() => setTo(e.target.value))} /></Field>
+          <label className="check"><input type="checkbox" checked={onlyDiff} onChange={(e) => pick(() => setOnlyDiff(e.target.checked))} /> Только с расхождениями</label>
+        </div>
+        <div className="mp-tabs recon-mp" role="tablist" aria-label="Маркетплейс">
+          {MPS.map((t) => <button key={t.id} type="button" role="tab" aria-selected={mp === t.id} className={mp === t.id ? "active" : ""} onClick={() => pick(() => { setMp(t.id); setStore(""); })}>{t.title}</button>)}
+        </div>
+        {stores.length > 1 && (
+          <div className="recon-stores" role="group" aria-label="Магазин">
+            <button type="button" aria-pressed={!store_} className={!store_ ? "active" : ""} onClick={() => pick(() => setStore(""))}>Все магазины</button>
+            {stores.map((n) => <button key={n} type="button" aria-pressed={store_ === n} className={store_ === n ? "active" : ""} onClick={() => pick(() => setStore(n))}>{n}</button>)}
+          </div>
+        )}
+        {data.loading && !d && <Spinner />}
+        {data.error && <ErrorState message="Не удалось загрузить сверку" onRetry={data.reload} />}
+        {empty && <EmptyState title="Сводок пока нет" hint={isOrgAdmin ? "Нажмите «Получить сводки»: WB отдаёт список отчётов не чаще раза в минуту." : "Попросите администратора получить сводки."} />}
+        {d && !empty && (rows.length === 0 ? <p className="muted small">Нет отчётов по выбранным условиям.</p> : (
+          <>
+            <table className="data-table recon-list" aria-label="Загруженные отчёты">
+              <thead><tr><th>Маркетплейс</th><th>Магазин</th><th>Отчёт</th><th>Период</th><th>Статус</th><th /></tr></thead>
+              <tbody>{shown.map((r) => {
+                const o = openKey === r.key;
+                return (
+                  <Fragment key={r.key}>
+                    <tr className={r.status !== "ok" ? "row-warn" : undefined}>
+                      <td>{r.mp === "wb" ? "Wildberries" : "Ozon"}</td><td>{r.account}</td><td>{r.wb ? r.wb.report_id : "Баланс"}</td><td className="nowrap">{ru(r.from)}–{ru(r.to)}</td>
+                      <td><Status s={r.status} /></td>
+                      <td className="num"><button type="button" className="btn sm" aria-expanded={o} aria-label={`${o ? "Скрыть" : "Подробнее"}: ${r.mp === "wb" ? "WB" : "Ozon"} · ${r.account} · ${ru(r.from)}–${ru(r.to)}`} onClick={() => setOpenKey(o ? "" : r.key)}>{o ? "Скрыть" : "Подробнее"}</button></td>
+                    </tr>
+                    {o && <tr className="recon-detail"><td colSpan={6}>
+                      {r.wb && <>
+                        {r.wb.status === "missing" && <Notice kind="warn">Строки этого отчёта у нас не загружены — обновите данные магазина.</Notice>}
+                        <p className="muted small">Строк загружено: {r.wb.rows_loaded} · к выплате на банк по данным WB: <b>{money(r.wb.payout)} ₽</b>{r.wb.status === "diff" && <> · сумма расхождений {money(r.wb.diff_total)} ₽</>}</p>
+                        <Items items={r.wb.items} />
+                        <Breakdown info={r.wb.info} lists={r.wb.lists} caption="Данные WB" />
+                      </>}
+                      {r.oz && <>
+                        <Breakdown info={r.oz.info} lists={r.oz.lists} caption="Разбивка баланса Ozon" />
+                        {Math.abs(Number(r.oz.self_check_diff)) > 1 && <Notice kind="warn">Статьи баланса в сумме дают {money(r.oz.computed_accrued)} ₽, а Ozon указывает «Начислено» {money(r.oz.accrued)} ₽ (разница {money(r.oz.self_check_diff)} ₽): в ответе есть статьи, которые мы не учитываем.</Notice>}
+                        <Items items={r.oz.items} />
+                      </>}
+                    </td></tr>}
+                  </Fragment>
+                );
+              })}</tbody>
+            </table>
+            {rows.length > PAGE && (
+              <div className="recon-pager" aria-label="Страницы">
+                <Button disabled={pg === 0} onClick={() => setPage(pg - 1)}>← Назад</Button>
+                <span className="muted small">{pg * PAGE + 1}–{Math.min(rows.length, pg * PAGE + PAGE)} из {rows.length}</span>
+                <Button disabled={pg >= pages - 1} onClick={() => setPage(pg + 1)}>Вперёд →</Button>
+              </div>
+            )}
+          </>
+        ))}
+        <details className="recon-help">
+          <summary>Как читать сверку</summary>
+          <ul className="small">
+            <li><b>Wildberries</b>: для каждого еженедельного отчёта WB показывает итоги; мы суммируем загруженные строки того же отчёта и сравниваем. Допуск — 1 ₽ (округления WB).</li>
+            <li><b>Ozon</b>: баланс показывает начисления, комиссии, услуги и выплаты за месяц. Он строится по начислениям, а наш отчёт — по реализации, поэтому небольшое расхождение на стыке месяцев — норма.</li>
+            <li>«Не загружен» — сводка WB есть, а строк отчёта у нас нет: обновите данные магазина в «Подключениях».</li>
+            <li>Сводки WB отдаёт не чаще раза в минуту на токен.</li>
+          </ul>
+        </details>
+      </Card>
       {d && d.unmatched.length > 0 && (
         <Card title="Строки, для которых нет сводки WB">
           <p className="muted small">Эти отчёты загружены к нам, но в списке WB за период не найдены: нажмите «Получить сводки» или расширьте период.</p>

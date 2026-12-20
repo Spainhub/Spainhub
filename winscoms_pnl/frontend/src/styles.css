@@ -629,3 +629,27 @@ table.rep td.num .delta { display: block; margin: 0; line-height: 1.2; font-size
 .form-grid.cols.org-form { grid-template-columns: minmax(220px, 420px) auto; }
 .form-grid.cols.members-form { grid-template-columns: repeat(4, minmax(0, 1fr)) auto; }
 @media (max-width: 900px) { .form-grid.cols.members-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } .members-form > .btn { justify-self: start; } .form-grid.cols.org-form { grid-template-columns: 1fr; } .org-form > .btn { margin-top: 0; } }
+
+/* v31: компактная таблица P&L, тепловая карта, сворачиваемый столбец «Показатель» */
+.rep-tools { align-items: center; margin-bottom: 6px; } .rep-tools > .notice, .rep-tools > .notice-chip { margin: 0; flex: 1 1 320px; } .rep-tools > .notice-chip { flex: 0 0 auto; }
+.rep-tools .check { white-space: nowrap; font-size: 13px; } .rep-delta-switch { margin-right: 0; }
+table.rep { font-size: 13px; } table.rep th, table.rep td { padding: 3px 10px; line-height: 1.25; } table.rep .num { min-width: 88px; }
+table.rep tbody th, table.rep tbody th.sticky-col { padding-left: calc(10px + var(--lvl, 0) * 14px); } table.rep thead th.sticky-col { padding-left: 10px; }
+tr.rep-header th, tr.rep-header td { padding-top: 6px; padding-bottom: 3px; } table.rep thead th { font-size: 11.5px; } .rep-wrap { max-height: calc(100vh - 170px); }
+table.rep td.num.heat { background: rgba(124, 77, 255, calc(var(--heat, 0) * 0.34)); }
+table.rep tbody tr:hover td.heat { background: rgba(124, 77, 255, calc(var(--heat, 0) * 0.34 + 0.06)); }
+.col-toggle { all: unset; cursor: pointer; width: 18px; height: 18px; margin-right: 6px; text-align: center; line-height: 18px; border-radius: 4px; color: var(--muted); } .col-toggle:hover { background: #ececf0; } .col-toggle:focus-visible { outline: 2px solid var(--accent, #4a6cf7); }
+table.rep.col-narrow .sticky-col { min-width: 56px; max-width: 56px; width: 56px; overflow: hidden; } table.rep.col-narrow .col-name, table.rep.col-narrow .warn-mark { display: none; }
+.form-section { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px 12px; margin: 0; display: grid; gap: 10px; min-width: 0; }
+.form-section > legend { font-size: 12px; font-weight: 600; color: var(--muted); padding: 0 6px; text-transform: uppercase; letter-spacing: .3px; }
+.form-section label { display: grid; gap: 4px; font-size: 13px; } .form-section label.check { display: flex; align-items: center; gap: 8px; }
+.form-section .form-two { align-items: end; }
+/* «Режим просмотра» — тонкая полоса */
+.view-banner { padding: 4px 10px; margin: 0 0 8px; font-size: 12px; gap: 8px; flex-wrap: nowrap; } .view-banner .btn { padding: 2px 8px; font-size: 12px; white-space: nowrap; } .view-banner > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Сверка: фильтры, список магазинов, окно в 10 строк */
+.recon-filters { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end; margin-bottom: 8px; } .recon-filters .field { min-width: 140px; }
+.recon-mp { margin: 0 0 8px; } .recon-stores { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.recon-stores button { all: unset; cursor: pointer; font-size: 12.5px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; } .recon-stores button.active { background: #ede7ff; border-color: #b9a5f5; } .recon-stores button:focus-visible { outline: 2px solid var(--accent, #4a6cf7); }
+.recon-list td, .recon-list th { padding: 5px 10px; } .recon-detail > td { background: var(--bg-soft); padding: 8px 12px; }
+.recon-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 8px; } .recon-help { margin-top: 8px; }
+.col-toggle::before { content: "«"; } table.rep.col-narrow .col-toggle::before { content: "»"; }

@@ -26,7 +26,7 @@ describe("вход и защита маршрутов", () => {
     await userEvent.click(screen.getByRole("button", { name: "Войти" }));
     expect(await screen.findByRole("heading", { name: "Подключения" })).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "Основная навигация" });
-    for (const t of ["Дашборд", "P&L отчёт", "Подключения", "Расходы и корректировки", "Настройки"]) expect(nav).toHaveTextContent(t);
+    for (const t of ["Дашборд", "P&L отчёт", "Подключения", "OPEX", "Настройки"]) expect(nav).toHaveTextContent(t);
     expect(nav).not.toHaveTextContent("Администрирование");
   });
 

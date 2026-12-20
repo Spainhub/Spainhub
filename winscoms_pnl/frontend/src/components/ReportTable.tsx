@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from "react";
+import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type { CalcValues } from "../api/types";
 import { formatCell } from "../utils/calcFormat";
 import { periodLabel } from "../utils/format";
@@ -7,11 +7,20 @@ import { delta } from "../utils/delta";
 /** Таблица отчёта целиком из расчётных полей: период — в шапке (колонки), показатели — в строках.
  *  Первый столбец закреплён при горизонтальной прокрутке, шапка — при вертикальной. Ничего встроенного: состав строк,
  *  порядок, отступы, стиль, знаки и единицы задаёт администратор во вкладке «Расчёты». */
-export default function ReportTable({ data, label }: { data: CalcValues; label: string }) {
+export default function ReportTable({ data, label, lead }: { data: CalcValues; label: string; lead?: ReactNode }) {
   const cols = useMemo(() => [...data.periods.filter((p) => data.fields.some((f) => f.row_style !== "header" && !f.error && f.values[p] != null && Number(f.values[p]) !== 0)), "total"], [data]);   // колонки без значений (пустые периоды) не показываем
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const [deltas, setDeltas] = useState(() => { try { return localStorage.getItem("winscoms.pnl-deltas") !== "off"; } catch { return true; } });
   const switchDeltas = (v: boolean) => { setDeltas(v); try { localStorage.setItem("winscoms.pnl-deltas", v ? "on" : "off"); } catch { /* не критично */ } };
+  const [heat, setHeat] = useState(() => { try { return localStorage.getItem("winscoms.pnl-heat") === "on"; } catch { return false; } });
+  const switchHeat = (v: boolean) => { setHeat(v); try { localStorage.setItem("winscoms.pnl-heat", v ? "on" : "off"); } catch { /* не критично */ } };
+  const [narrow, setNarrow] = useState(false);                       // свёрнутый столбец «Показатель»: только стрелки групп, названия — во всплывающей подсказке
+  /** Максимум по модулю в строке (без «Итого») — по нему считается насыщенность тепловой карты. */
+  const rowMax = useMemo(() => {
+    const m = new Map<string, number>();
+    data.fields.forEach((f) => { m.set(f.code, Math.max(0, ...cols.filter((c) => c !== "total").map((c) => Math.abs(Number(f.values[c] ?? 0)) || 0))); });
+    return m;
+  }, [data.fields, cols]);
   /** Группа = строка и идущие за ней строки с большим уровнем; заголовок раздела (header) охватывает строки до следующего заголовка. */
   const ends = useMemo(() => {
     const out = new Map<string, number>();                        // код строки-родителя → индекс последней строки группы
@@ -33,17 +42,22 @@ export default function ReportTable({ data, label }: { data: CalcValues; label: 
   return (
     <>
     <div className="rep-tools">
+      {lead}
       <label className="check rep-delta-switch"><input type="checkbox" checked={deltas} onChange={(e) => switchDeltas(e.target.checked)} /> Изменение к предыдущему периоду</label>
+      <label className="check rep-heat-switch"><input type="checkbox" checked={heat} onChange={(e) => switchHeat(e.target.checked)} /> Тепловая карта</label>
       {ends.size > 0 && <>
         <button type="button" className="btn" onClick={() => setFolded(new Set(ends.keys()))}>Свернуть все группы</button>
         <button type="button" className="btn" onClick={() => setFolded(new Set())} disabled={folded.size === 0}>Развернуть все</button>
       </>}
     </div>
     <div className="table-wrap rep-wrap" role="region" aria-label={label} tabIndex={0}>
-      <table className="rep">
+      <table className={`rep${narrow ? " col-narrow" : ""}`}>
         <thead>
           <tr>
-            <th className="sticky-col" scope="col">Показатель</th>
+            <th className="sticky-col" scope="col">
+              <button type="button" className="col-toggle" aria-expanded={!narrow} aria-label={narrow ? "Развернуть столбец «Показатель»" : "Свернуть столбец «Показатель»"} title={narrow ? "Развернуть столбец" : "Свернуть столбец"} onClick={() => setNarrow(!narrow)} />
+              <span className="col-name">Показатель</span>
+            </th>
             {cols.map((c) => <th key={c} scope="col" className="num">{c === "total" ? "Итого" : periodLabel(c)}</th>)}
           </tr>
         </thead>
@@ -54,11 +68,11 @@ export default function ReportTable({ data, label }: { data: CalcValues; label: 
             const group = ends.has(f.code), open = !folded.has(f.code);
             return (
               <tr key={f.code} data-line={f.code} className={`rep-${f.row_style}`}>
-                <th scope="row" className="sticky-col" style={{ "--lvl": f.level } as CSSProperties} title={f.description ?? undefined}>
+                <th scope="row" className="sticky-col" style={{ "--lvl": f.level } as CSSProperties} title={narrow ? f.name : f.description ?? undefined}>
                   {group
                     ? <button type="button" className="fold" aria-expanded={open} aria-label={`${open ? "Свернуть" : "Развернуть"}: ${f.name}`} onClick={() => toggle(f.code)}>{open ? "▾" : "▸"}</button>
                     : <span className="fold-gap" aria-hidden="true" />}
-                  {f.name}{f.warning && <span className="warn-mark" role="img" aria-label={f.warning} title={f.warning}> ⚠</span>}
+                  <span className="col-name">{f.name}</span>{f.warning && <span className="warn-mark" role="img" aria-label={f.warning} title={f.warning}> ⚠</span>}
                 </th>
                 {header ? <td colSpan={cols.length} />
                   : f.error ? <td colSpan={cols.length} className="rep-error" title={f.error}>Формула не вычислена: {f.error}</td>
@@ -69,7 +83,9 @@ export default function ReportTable({ data, label }: { data: CalcValues; label: 
                     const { text, negative } = formatCell(v, f);
                     const prevCol = c === "total" ? undefined : cols[cols.indexOf(c) - 1];
                     const d = deltas && prevCol && prevCol !== "total" ? delta(Number(v), f.values[prevCol] == null ? null : Number(f.values[prevCol]), f.output_type === "percent") : null;
-                    return <td key={c} className={`num ${negative ? "neg" : ""}`}>{text}{d && <span className={`delta ${d.dir}`} title="Изменение к предыдущему периоду">{d.text}</span>}</td>;
+                    const mx = rowMax.get(f.code) ?? 0;
+                    const hs = heat && c !== "total" && mx > 0 ? ({ "--heat": (Math.abs(Number(v)) / mx).toFixed(2) } as CSSProperties) : undefined;
+                    return <td key={c} style={hs} className={`num ${negative ? "neg" : ""}${hs ? " heat" : ""}`}>{text}{d && <span className={`delta ${d.dir}`} title="Изменение к предыдущему периоду">{d.text}</span>}</td>;
                   })}
               </tr>
             );

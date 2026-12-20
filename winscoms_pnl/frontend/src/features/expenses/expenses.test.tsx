@@ -40,12 +40,6 @@ describe("расходы и корректировки", () => {
     expect(JSON.parse(String(calls.filter((c) => c.method === "POST")[1].init?.body))).toMatchObject({ category: "opex_salaries", amount: "1500.5" });
   });
 
-  it("ссылка из мастера настройки открывает вкладку себестоимости", async () => {
-    mockFetch(base());
-    renderApp("/expenses?tab=costs");
-    expect(await screen.findByText("Загрузка себестоимости через Excel")).toBeInTheDocument();
-  });
-
   it("читатель видит список, но не форму", async () => {
     mockFetch(base("viewer", { [`GET ${B}/manual-entries`]: [{ id: 1, entry_date: "2026-07-03", category: "opex_salaries", amount: "1500.500000", currency: "RUB", description: "ФОТ", seller_account_id: null, marketplace: null, created_at: "2026-07-03T00:00:00Z" }] }));
     renderApp("/expenses");
@@ -53,32 +47,6 @@ describe("расходы и корректировки", () => {
     expect(screen.getByText("1 500,50 RUB")).toBeInTheDocument();
     expect(screen.queryByRole("form", { name: "Запись о расходе" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Удалить" })).toBeNull();
-  });
-
-  it("себестоимость: ошибки файла показываются построчно", async () => {
-    mockFetch(base("admin", { [`POST ${B}/costs/import`]: () => jsonError(422, { message: "Файл не загружен: исправьте ошибки", errors: [{ row: 3, field: "nmId", error: "Нужен числовой nmId" }, { row: 4, field: "costPerUnit", error: "Нужно число от 0" }] }) }));
-    renderApp("/expenses");
-    await userEvent.click(await screen.findByRole("tab", { name: "Себестоимость товаров" }));
-    await screen.findByText("Загрузка себестоимости через Excel");
-    expect(screen.queryByText("Себестоимость не задана")).toBeNull();                      // пустого блока под загрузкой нет
-    expect(screen.getByText("Файл не выбран")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Загрузить файл" })).toBeDisabled();           // пока файл не выбран
-    const file = new File(["x"], "c.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-    await userEvent.upload(screen.getByLabelText("Файл с себестоимостью"), file);
-    expect(screen.getByText("c.xlsx")).toBeInTheDocument();                                  // имя выбранного файла
-    await userEvent.click(screen.getByRole("button", { name: "Загрузить файл" }));
-    expect(await screen.findByText("Файл не загружен: исправьте ошибки")).toBeInTheDocument();
-    expect(screen.getByText("Строка 3, nmId: Нужен числовой nmId")).toBeInTheDocument();
-    expect(screen.getByText("Строка 4, costPerUnit: Нужно число от 0")).toBeInTheDocument();
-  });
-
-  it("успешная загрузка себестоимости", async () => {
-    mockFetch(base("admin", { [`POST ${B}/costs/import`]: { imported: 32, skipped_blank: 1 } }));
-    renderApp("/expenses");
-    await userEvent.click(await screen.findByRole("tab", { name: "Себестоимость товаров" }));
-    await userEvent.upload(await screen.findByLabelText("Файл с себестоимостью"), new File(["x"], "c.xlsx"));
-    await userEvent.click(screen.getByRole("button", { name: "Загрузить файл" }));
-    expect(await screen.findByText("Загружено строк: 32. Пропущено без цены: 1.")).toBeInTheDocument();
   });
 
   const ACC = [{ id: "a1", marketplace: "wildberries", name: "WB основной", token_hint: "1", status: "active", last_validated_at: null, last_sync_at: null, created_at: "x" },
