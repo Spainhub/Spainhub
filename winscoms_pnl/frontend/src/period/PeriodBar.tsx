@@ -33,9 +33,9 @@ function SelectFilter({ org, f }: { org: string; f: ReportFilterDef }) {
   const opts = values.data ?? [];
   return (
     <select className={`flt flt-${f.report}`} aria-label={`${f.name} (${f.report_title})`} title={`${f.name} · ${f.report_title}`} value={cur} onChange={(e) => setFilterValue(f.id, e.target.value)}>
-      <option value="">{f.name}: все</option>
-      {cur && !opts.includes(cur) && <option value={cur}>{f.name}: {cur}</option>}
-      {opts.map((v) => <option key={v} value={v}>{f.name}: {v}</option>)}
+      <option value="">{f.name}</option>
+      {cur && !opts.includes(cur) && <option value={cur}>{cur}</option>}
+      {opts.map((v) => <option key={v} value={v}>{v}</option>)}
     </select>
   );
 }

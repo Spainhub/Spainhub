@@ -4,7 +4,8 @@ import ZoomBar, { useZoom } from "./ZoomBar";
 import type { DashCombo } from "../api/types";
 import { formatCell } from "../utils/calcFormat";
 import { compact, periodLabel } from "../utils/format";
-import { PALETTE, gradientCss, labelStep } from "./StackedBars";
+import { delta } from "../utils/delta";
+import { LegendToggle, PALETTE, gradientCss, labelStep, useHidden } from "./StackedBars";
 
 type F = DashCombo["fields"][number];
 const PAD = { l: 4, r: 4, t: 22, b: 34 };
@@ -18,15 +19,18 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
   const box = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ i: number; x: number; y: number } | null>(null);
   const isLine = (f: F) => f.line ?? f.output_type === "percent";         // линия — сравниваемый показатель (задаёт администратор); проценты — всегда линией
-  const bars = data.fields.filter((f) => !isLine(f));
-  const pcts = data.fields.filter(isLine);
+  const { hidden, toggle } = useHidden();
+  const allBars = data.fields.filter((f) => !isLine(f));
+  const allLines = data.fields.filter(isLine);
+  const bars = allBars.filter((f) => !hidden.has(f.code));                // скрытые кликом по легенде ряды на диаграмму не попадают
+  const pcts = allLines.filter((f) => !hidden.has(f.code));
   const filled = data.periods.filter((p) => data.fields.some((f) => { const v = num(f.series[p]); return v !== null && v !== 0; }));      // колонки без данных (пустые месяцы) не рисуем
   const { zoom, setZoom } = useZoom(filled.length);
   const periods = filled.slice(zoom.start, zoom.start + zoom.count);
   const width = useWidth(box, periods.length);
   if (!periods.length || !data.fields.some((f) => Object.values(f.series).some((v) => v !== null))) return null;
 
-  const lineColor = (f: F, i: number) => f.color ?? PALETTE[(i + 1) % PALETTE.length];       // линия — своим цветом поля
+  const lineColor = (f: F, _i?: number) => f.color ?? PALETTE[(allLines.indexOf(f) + 1) % PALETTE.length];       // линия — своим цветом поля
   const color = (f: F) => f.color ?? PALETTE[data.fields.indexOf(f) % PALETTE.length];
   const W = Math.max(width, periods.length * 64 + PAD.l + PAD.r);
   const H = Math.round(Math.min(340, Math.max(230, W * 0.22)));
@@ -58,8 +62,8 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
   return (
     <div className="chart" ref={box} onMouseLeave={() => setTip(null)}>
       <ul className="legend-list top">
-        {bars.map((f) => <li key={f.code}><i className="sw" style={{ background: gradientCss(color(f)) }} />{f.name}</li>)}
-        {lines.map((l, i) => <li key={l.f.code}><i className="sw line" style={{ background: lineColor(l.f, i) }} />{`${l.f.name} (линия, правая шкала)`}</li>)}
+        {allBars.map((f) => <LegendToggle key={f.code} off={hidden.has(f.code)} onToggle={() => toggle(f.code)}><i className="sw" style={{ background: gradientCss(color(f)) }} />{f.name}</LegendToggle>)}
+        {allLines.map((f) => <LegendToggle key={f.code} off={hidden.has(f.code)} onToggle={() => toggle(f.code)}><i className="sw line" style={{ background: lineColor(f) }} />{`${f.name} (линия, правая шкала)`}</LegendToggle>)}
       </ul>
       <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="stacked combo" role="img" aria-label={label}>
         <defs>
@@ -101,7 +105,11 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
       {tip && (
         <div className="chart-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, (box.current?.clientWidth ?? 600) - 240), top: Math.max(0, tip.y - 12) }}>
           <b>{periodLabel(periods[tip.i])}</b>
-          <ul>{data.fields.filter((f) => f.series[periods[tip.i]] != null).map((f) => <li key={f.code}><i className="sw" style={{ background: gradientCss(color(f)) }} />{f.name}: <b>{formatCell(f.series[periods[tip.i]], { ...f, negative_style: "plain" }).text}</b></li>)}</ul>
+          <ul>{data.fields.filter((f) => !hidden.has(f.code) && f.series[periods[tip.i]] != null).map((f) => {
+            const cur = periods[tip.i], pi = data.periods.indexOf(cur) - 1, prev = pi >= 0 ? data.periods[pi] : null;
+            const d = prev ? delta(num(f.series[cur]), num(f.series[prev]), f.output_type === "percent") : null;
+            return <li key={f.code}><i className="sw" style={{ background: gradientCss(color(f)) }} />{f.name}: <b>{formatCell(f.series[cur], { ...f, negative_style: "plain" }).text}</b>{d && <span className={`delta ${d.dir}`} title={`К периоду ${periodLabel(prev as string)}`}>{d.text}</span>}</li>;
+          })}</ul>
         </div>
       )}
     </div>

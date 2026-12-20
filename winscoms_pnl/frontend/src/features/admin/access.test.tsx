@@ -142,7 +142,7 @@ describe("участники организации (владелец добав
     const { calls } = mockFetch(base("admin", { [`POST ${M}`]: { user_id: "u9", email: "new@example.com", full_name: null, role: "viewer" } }));
     renderApp("/settings");
     const form = await screen.findByRole("form", { name: "Новый участник" });
-    expect(within(within(form).getByLabelText("Права")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Только просмотр", "Участник"]);
+    expect(within(within(form).getByLabelText(/^Права/)).getAllByRole("option").map((o) => o.textContent)).toEqual(["Только просмотр", "Участник"]);
     await userEvent.type(within(form).getByLabelText("Логин (email)"), "new@example.com");
     await userEvent.type(within(form).getByLabelText(/Пароль/), "long-enough-password");
     await userEvent.click(within(form).getByRole("button", { name: "Добавить" }));

@@ -38,7 +38,7 @@ export default function Layout() {
       <header className="topbar">
         <button className="icon-btn menu-btn" aria-label="Меню" aria-expanded={open} onClick={() => setOpen(!open)}>☰</button>
         <button className="icon-btn collapse-btn" aria-label={collapsed ? "Развернуть меню" : "Свернуть меню"} aria-expanded={!collapsed} title={collapsed ? "Развернуть меню" : "Свернуть меню"} onClick={toggleCollapsed}>{collapsed ? "»" : "«"}</button>
-        <div className="brand">WIN<span>SCOMS</span></div>
+        <div className="brand">WINS<span>COMS</span></div>
         {open && <button className="nav-scrim" aria-label="Закрыть меню" onClick={() => setOpen(false)} />}
         <div className="topbar-right">
           {!viewOrg && me.memberships.length > 1 && (

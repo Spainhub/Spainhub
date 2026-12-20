@@ -31,7 +31,7 @@ export default function LoginPage() {
   return (
     <div className="center-screen">
       <form className="card login" onSubmit={submit} aria-label="Вход">
-        <div className="brand brand-lg">WIN<span>SCOMS</span></div>
+        <div className="brand brand-lg">WINS<span>COMS</span></div>
         <p className="muted">Управленческий P&amp;L для маркетплейсов</p>
         {error && <Notice kind="error">{error}</Notice>}
         <Field label="Email"><input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></Field>
