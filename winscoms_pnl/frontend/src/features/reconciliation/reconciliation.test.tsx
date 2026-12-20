@@ -30,8 +30,8 @@ describe("сверка с маркетплейсами", () => {
     expect(screen.getByText(/часть строк не загружена/)).toBeInTheDocument();
     expect(screen.getByText("К выплате на банк")).toBeInTheDocument();
     await userEvent.click(await more(/Подробнее: Ozon · OZ-1/));
-    expect(screen.getByText(/разных основаниях/)).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Строки, для которых нет сводки WB" })).toBeInTheDocument();
+    expect(screen.getByText("Услуги доставки")).toBeInTheDocument();
+    expect(screen.queryByText(/нет сводки WB/)).toBeNull();                                 // «строки без сводки» пользователю не показываем
   });
 
   it("маркетплейс и магазин сужают список", async () => {

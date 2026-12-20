@@ -46,7 +46,7 @@ function ManualTab({ org, canWrite, adding, setAdding }: { org: string; canWrite
 
   return (
     <>
-      <Notice kind="info">Расход вносится за день или за месяц и относится к выбранному магазину. Сумма <b>0</b> подтверждает, что расходов по статье нет. При ОСНО укажите, включён ли НДС в сумму: ставка берётся из учётной политики.</Notice>
+      <Notice kind="info">Сумма <b>0</b> подтверждает, что расходов по статье нет.</Notice>
       {open && canWrite && (
         <Modal title={editId ? "Изменить запись" : "Новая запись"} onClose={close}>
           <form className="form-grid" onSubmit={submit} aria-label="Запись о расходе">
@@ -109,7 +109,7 @@ export default function ExpensesPage() {
   const [adding, setAdding] = useState(false);
   return (
     <>
-      <PageHeader title="OPEX" subtitle="Операционные расходы и корректировки, которых нет в отчётах маркетплейса: зарплаты, подписки, внешняя реклама. Себестоимость — в разделе «Себестоимость»"
+      <PageHeader title="OPEX" subtitle="Расходы вне отчётов маркетплейса"
         actions={canWrite ? <Button variant="primary" onClick={() => setAdding(true)}>+ Добавить запись</Button> : undefined} />
       <ManualTab org={orgId!} canWrite={canWrite} adding={adding} setAdding={setAdding} />
     </>

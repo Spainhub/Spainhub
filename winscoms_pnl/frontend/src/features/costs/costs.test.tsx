@@ -17,7 +17,7 @@ describe("себестоимость по артикулу", () => {
     renderApp("/costs");
     const table = await screen.findByRole("table", { name: "Себестоимость по артикулам" });
     expect(within(table).getByText("нет цены")).toBeInTheDocument();
-    expect(within(table).getByText("задана")).toBeInTheDocument();
+    expect(within(table).getByText("✓ задана")).toBeInTheDocument();
     expect((screen.getByLabelText("Себестоимость OZ-7") as HTMLInputElement).value).toBe("120.5");
     await userEvent.type(screen.getByLabelText("Себестоимость ART-1"), "42,5{Enter}");
     await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));

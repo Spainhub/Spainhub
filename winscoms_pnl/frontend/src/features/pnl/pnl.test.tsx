@@ -148,7 +148,7 @@ describe("P&L: сводка «Все»", () => {
 });
 
 describe("P&L: сворачивание групп и экспорт", () => {
-  it("группа сворачивается и разворачивается; «Свернуть все группы» / «Развернуть все»", async () => {
+  it("группа сворачивается и разворачивается; «Свернуть все группы» / «Развернуть все группы»", async () => {
     mockFetch(base({ [CALC]: DATA }));
     renderApp("/pnl");
     const region = await wb();
@@ -162,8 +162,27 @@ describe("P&L: сворачивание групп и экспорт", () => {
     expect(line("sales")).not.toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Свернуть все группы" }));
     expect(line("sales")).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Развернуть все" }));
+    await userEvent.click(screen.getByRole("button", { name: "Развернуть все группы" }));
     expect(line("sales")).not.toBeNull();
+  });
+
+  it("тепловая карта включается флажком и красит ячейки по доле от максимума строки", async () => {
+    mockFetch(base({ [CALC]: DATA }));
+    renderApp("/pnl");
+    const region = await wb();
+    expect(region.querySelector("td.heat")).toBeNull();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Тепловая карта" }));
+    expect(region.querySelector("td.heat")).not.toBeNull();
+  });
+
+  it("столбец «Показатель» сворачивается и разворачивается", async () => {
+    mockFetch(base({ [CALC]: DATA }));
+    renderApp("/pnl");
+    const region = await wb();
+    await userEvent.click(screen.getByRole("button", { name: "Свернуть столбец «Показатель»" }));
+    expect(region.querySelector("table.col-narrow")).not.toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Развернуть столбец «Показатель»" }));
+    expect(region.querySelector("table.col-narrow")).toBeNull();
   });
 
   it("вложенные уровни: сворачивание родителя скрывает всех потомков, дочерняя группа сворачивается отдельно", async () => {

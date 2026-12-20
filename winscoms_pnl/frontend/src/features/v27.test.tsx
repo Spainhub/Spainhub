@@ -68,7 +68,7 @@ describe("себестоимость: шаблон Excel всегда досту
   it("на странице себестоимости есть скачивание шаблона и загрузка файла, в т.ч. когда цены уже загружены", async () => {
     mockFetch({ "GET /api/v1/auth/me": me("admin"), [`GET /api/v1/orgs/${ORG}/costs/items`]: [{ marketplace: "wildberries", vendor_code: "ART-1", nm_id: 1, name: "Тест", sold_qty: 3, cost_id: 5, cost_per_unit: "100", valid_from: "2000-01-01", covered: true }] });
     renderApp("/costs");
-    const card = (await screen.findByText("Обновить себестоимость через Excel-шаблон")).closest("section") as HTMLElement;
+    const card = (await screen.findByText("Обновить через Excel")).closest("details") as HTMLElement;
     expect(within(card).getByRole("button", { name: "Скачать шаблон" })).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: "Выбрать файл" })).toBeInTheDocument();
   });

@@ -197,7 +197,6 @@ describe("подключения", () => {
       const r = renderApp("/connections");
       const note = await screen.findByRole("status", {}, { timeout: 2000 }).catch(() => null);
       expect(await screen.findByText(new RegExp(text))).toBeInTheDocument();
-      expect(document.body.textContent).toContain("Формулы учитывают такие строки как есть");
       expect(document.body.textContent).not.toContain("не входят в P&L");
       void note;
       r.unmount();

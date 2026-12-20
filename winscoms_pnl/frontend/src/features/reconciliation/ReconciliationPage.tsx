@@ -11,8 +11,7 @@ interface Lst { code: string; title: string; rows: { name: string; value: number
 interface WbReport { account: string; report_id: string; date_from: string; date_to: string; rows_loaded: number; payout: number | string; status: "ok" | "diff" | "missing"; items: Item[]; info: Info[]; lists: Lst[]; diff_total: number | string; account_id: string }
 interface Ozon { account: string; date_from: string; date_to: string; accrued: number | string; info: Info[]; lists: Lst[]; items: Item[]; status: "ok" | "diff"; computed_accrued: number | string; self_check_diff: number | string }
 interface Summary { wb_reports: number; wb_ok: number; wb_diff: number; wb_missing: number; wb_unmatched: number; ozon_windows: number; ozon_ok: number; ozon_diff: number; wb_diff_total: number | string }
-interface Unmatched { account: string; report_id: string; rows: number; date_from: string; date_to: string }
-interface Data { summary: Summary; unmatched: Unmatched[]; wildberries: WbReport[]; ozon: Ozon[]; fetched_at: string | null; note: string }
+interface Data { summary: Summary; wildberries: WbReport[]; ozon: Ozon[]; fetched_at: string | null; note: string }
 interface Refresh { results: { account: string; ok: boolean; message: string }[] }
 
 const money = (v: number | string) => Number(v).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -101,16 +100,15 @@ export default function ReconciliationPage() {
   const pick = (f: () => void) => { f(); setPage(0); setOpenKey(""); };
   return (
     <>
-      <PageHeader title="Сверка с маркетплейсами" subtitle="Итоги самих маркетплейсов против наших расчётов. Расхождение значит, что данные загружены не полностью или классифицированы иначе."
+      <PageHeader title="Сверка с маркетплейсами" subtitle="Итоги маркетплейса и наши расчёты"
         actions={isOrgAdmin ? <Button onClick={refresh} disabled={busy}>{busy ? "Загрузка…" : "Получить сводки"}</Button> : undefined} />
       {err && <Notice kind="error">{err}</Notice>}
       {msgs.filter((m) => !m.ok).map((m, i) => <Notice key={i} kind="warn"><b>{m.account}</b>: {m.message}</Notice>)}
       {sm && !empty && (
         <div className="recon-summary" aria-label="Итоги сверки">
           <div className="recon-tile"><span className="muted small">Отчёты WB</span><b>{sm.wb_reports}</b><span className="small">совпало {sm.wb_ok} · расхождений {sm.wb_diff} · не загружено {sm.wb_missing}</span></div>
-          <div className="recon-tile"><span className="muted small">Сумма расхождений WB</span><b>{money(sm.wb_diff_total)} ₽</b><span className="small">по модулю, по строкам с расхождением</span></div>
+          <div className="recon-tile"><span className="muted small">Сумма расхождений WB</span><b>{money(sm.wb_diff_total)} ₽</b></div>
           <div className="recon-tile"><span className="muted small">Периоды Ozon</span><b>{sm.ozon_windows}</b><span className="small">совпало {sm.ozon_ok} · расхождений {sm.ozon_diff}</span></div>
-          <div className="recon-tile"><span className="muted small">Строки без сводки WB</span><b>{sm.wb_unmatched}</b><span className="small">есть у нас, WB-сводки нет</span></div>
         </div>
       )}
       <Card>
@@ -170,24 +168,8 @@ export default function ReconciliationPage() {
             )}
           </>
         ))}
-        <details className="recon-help">
-          <summary>Как читать сверку</summary>
-          <ul className="small">
-            <li><b>Wildberries</b>: для каждого еженедельного отчёта WB показывает итоги; мы суммируем загруженные строки того же отчёта и сравниваем. Допуск — 1 ₽ (округления WB).</li>
-            <li><b>Ozon</b>: баланс показывает начисления, комиссии, услуги и выплаты за месяц. Он строится по начислениям, а наш отчёт — по реализации, поэтому небольшое расхождение на стыке месяцев — норма.</li>
-            <li>«Не загружен» — сводка WB есть, а строк отчёта у нас нет: обновите данные магазина в «Подключениях».</li>
-            <li>Сводки WB отдаёт не чаще раза в минуту на токен.</li>
-          </ul>
-        </details>
+        <p className="muted small">Допуск — 1 ₽. «Не загружен» — обновите магазин в «Подключениях».</p>
       </Card>
-      {d && d.unmatched.length > 0 && (
-        <Card title="Строки, для которых нет сводки WB">
-          <p className="muted small">Эти отчёты загружены к нам, но в списке WB за период не найдены: нажмите «Получить сводки» или расширьте период.</p>
-          <table className="data-table"><thead><tr><th>Магазин</th><th>Отчёт</th><th>Период строк</th><th className="num">Строк</th></tr></thead>
-            <tbody>{d.unmatched.map((u) => <tr key={u.account + u.report_id}><td>{u.account}</td><td>{u.report_id}</td><td>{u.date_from && ru(u.date_from)}–{u.date_to && ru(u.date_to)}</td><td className="num">{u.rows}</td></tr>)}</tbody></table>
-        </Card>
-      )}
-      {d && !empty && <p className="muted small">{d.note}{d.fetched_at && ` Сводки получены ${new Date(d.fetched_at).toLocaleString("ru-RU")}.`}</p>}
     </>
   );
 }

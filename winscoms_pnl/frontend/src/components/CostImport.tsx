@@ -29,11 +29,7 @@ export default function CostImport({ org, canWrite, onDone }: { org: string; can
 
   return (
     <>
-      <ol className="steps">
-        <li>Скачайте шаблон — в нём уже перечислены ваши товары и текущие цены.</li>
-        <li>Заполните колонку <b>costPerUnit</b> — себестоимость одной единицы (при ОСНО — без НДС). Колонка <b>validFrom</b> — дата, с которой цена действует (необязательно).</li>
-        <li>Загрузите файл — цены обновятся. При любой ошибке не загрузится ничего — вы увидите, какие строки исправить.</li>
-      </ol>
+      <p className="muted small">Шаблон уже содержит ваши товары и текущие цены. Заполните <b>costPerUnit</b> (при ОСНО — без НДС), при необходимости <b>validFrom</b>, и загрузите файл.</p>
       <div className="actions">
         <Button onClick={() => download(`/orgs/${org}/costs/template`, "cost_template.xlsx").catch(() => setResult({ kind: "error", text: "Не удалось скачать шаблон" }))}>Скачать шаблон</Button>
         {canWrite && <>

@@ -45,10 +45,6 @@ export default function ReportTable({ data, label, lead }: { data: CalcValues; l
       {lead}
       <label className="check rep-delta-switch"><input type="checkbox" checked={deltas} onChange={(e) => switchDeltas(e.target.checked)} /> Изменение к предыдущему периоду</label>
       <label className="check rep-heat-switch"><input type="checkbox" checked={heat} onChange={(e) => switchHeat(e.target.checked)} /> Тепловая карта</label>
-      {ends.size > 0 && <>
-        <button type="button" className="btn" onClick={() => setFolded(new Set(ends.keys()))}>Свернуть все группы</button>
-        <button type="button" className="btn" onClick={() => setFolded(new Set())} disabled={folded.size === 0}>Развернуть все</button>
-      </>}
     </div>
     <div className="table-wrap rep-wrap" role="region" aria-label={label} tabIndex={0}>
       <table className={`rep${narrow ? " col-narrow" : ""}`}>
@@ -57,6 +53,7 @@ export default function ReportTable({ data, label, lead }: { data: CalcValues; l
             <th className="sticky-col" scope="col">
               <button type="button" className="col-toggle" aria-expanded={!narrow} aria-label={narrow ? "Развернуть столбец «Показатель»" : "Свернуть столбец «Показатель»"} title={narrow ? "Развернуть столбец" : "Свернуть столбец"} onClick={() => setNarrow(!narrow)} />
               <span className="col-name">Показатель</span>
+              {ends.size > 0 && <button type="button" className={`col-toggle all-toggle${folded.size === 0 ? "" : " is-folded"}`} aria-label={folded.size === 0 ? "Свернуть все группы" : "Развернуть все группы"} title={folded.size === 0 ? "Свернуть все группы" : "Развернуть все группы"} onClick={() => setFolded(folded.size === 0 ? new Set(ends.keys()) : new Set())}/>}
             </th>
             {cols.map((c) => <th key={c} scope="col" className="num">{c === "total" ? "Итого" : periodLabel(c)}</th>)}
           </tr>

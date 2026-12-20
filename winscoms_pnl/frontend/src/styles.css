@@ -653,3 +653,14 @@ table.rep.col-narrow .sticky-col { min-width: 56px; max-width: 56px; width: 56px
 .recon-list td, .recon-list th { padding: 5px 10px; } .recon-detail > td { background: var(--bg-soft); padding: 8px 12px; }
 .recon-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 8px; } .recon-help { margin-top: 8px; }
 .col-toggle::before { content: "«"; } table.rep.col-narrow .col-toggle::before { content: "»"; }
+/* Себестоимость: компактно, окно в 20 строк */
+.cost-window { max-height: 748px; overflow: auto; } .cost-window thead th { position: sticky; top: 0; z-index: 2; background: var(--bg-soft); }
+table.costs td, table.costs th { padding: 4px 10px; height: 34px; box-sizing: border-box; } table.costs tr.cost-ok td:first-child { box-shadow: inset 3px 0 0 #2e9e5b; } table.costs tr.cost-missing td:first-child { box-shadow: inset 3px 0 0 #e0a030; } table.costs tr.cost-missing { background: #fffbf0; }
+.cost-stats { display: inline-flex; gap: 6px; } .cost-fold { margin: 0 0 8px; } .cost-fold > summary { cursor: pointer; font-size: 13px; padding: 4px 0; } .cost-fold[open] { padding-bottom: 6px; }
+/* Сверка: ровная сетка в списке и в раскрытых деталях */
+.recon-list { table-layout: fixed; width: 100%; } .recon-list th:nth-child(1), .recon-list td:nth-child(1) { width: 120px; } .recon-list th:nth-child(3), .recon-list td:nth-child(3) { width: 190px; overflow-wrap: anywhere; } .recon-list th:nth-child(4), .recon-list td:nth-child(4) { width: 150px; } .recon-list th:nth-child(5), .recon-list td:nth-child(5) { width: 120px; } .recon-list th:nth-child(6), .recon-list td:nth-child(6) { width: 110px; }
+.recon-list td.num, .recon-list th:last-child { text-align: right; }
+.recon-detail table { table-layout: fixed; width: 100%; margin: 6px 0 0; background: var(--bg); } .recon-detail table th, .recon-detail table td { padding: 4px 10px; vertical-align: top; }
+.recon-detail table .num, .recon-detail table th.num { text-align: right; width: 130px; font-variant-numeric: tabular-nums; } .recon-detail table th.num:last-child, .recon-detail table td.num:last-child { width: 70px; }
+.recon-detail table caption { text-align: left; padding: 6px 0 2px; } .recon-detail .indent { padding-left: 26px; }
+.all-toggle::before { content: "−"; font-weight: 700; } .all-toggle.is-folded::before { content: "+"; } table.rep.col-narrow .all-toggle { display: none; }

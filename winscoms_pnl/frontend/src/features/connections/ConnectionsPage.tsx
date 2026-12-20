@@ -103,7 +103,7 @@ function AttentionNote({ n }: { n: number }) {
   return (
     <p className="attention-note" role="status">
       <span aria-hidden>⚠</span>
-      {n} {plural(n, "строка", "строки", "строк")} {plural(n, "требует", "требуют", "требуют")} внимания: неизвестный тип операции или неподтверждённая запись. Формулы учитывают такие строки как есть, поэтому проверьте расчёты.
+      {n} {plural(n, "строка", "строки", "строк")} {plural(n, "требует", "требуют", "требуют")} внимания
     </p>
   );
 }
@@ -209,7 +209,7 @@ export default function ConnectionsPage() {
   const empty = list.data?.length === 0;
   return (
     <>
-      <PageHeader title="Подключения" subtitle="Магазины на маркетплейсах, из которых загружаются финансовые отчёты. Все магазины организации видны в одном дашборде"
+      <PageHeader title="Подключения" subtitle="Магазины и загрузка отчётов"
         actions={isOrgAdmin && !empty && list.data ? <Button variant="primary" onClick={() => setAdding(true)}>+ Добавить магазин</Button> : undefined} />
       {list.loading && !list.data && <Spinner />}
       {list.error && <ErrorState message={list.error} onRetry={list.reload} />}
