@@ -88,16 +88,18 @@ function Mapping() {
 function Builder() {
   const orgs = useAsync(() => api.get<Organization[]>("/admin/organizations"), []);
   const cls = useAsync(() => api.get<Cls[]>(`${A}/classes`), []);
+  const dimsQ = useAsync(() => api.get<{ product_columns: string[] }>(`${A}/dimensions`), []);
+  const cols = dimsQ.data?.product_columns ?? [];
   const today = new Date();
-  const [f, setF] = useState({ org: "", from: iso(new Date(today.getFullYear(), today.getMonth(), 1)), to: iso(today), period: "month", dims: ["class"] as string[], sources: [] as string[], classes: [] as string[] });
+  const [f, setF] = useState({ keys: [] as string[], org: "", from: iso(new Date(today.getFullYear(), today.getMonth(), 1)), to: iso(today), period: "month", dims: ["class"] as string[], sources: [] as string[], classes: [] as string[] });
   const [res, setRes] = useState<Report | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  const toggle = (k: "dims" | "sources" | "classes", v: string) => setF((s) => ({ ...s, [k]: s[k].includes(v) ? s[k].filter((x) => x !== v) : [...s[k], v] }));
+  const toggle = (k: "dims" | "sources" | "classes" | "keys", v: string) => setF((s) => ({ ...s, [k]: s[k].includes(v) ? s[k].filter((x) => x !== v) : [...s[k], v] }));
   async function run(e: React.FormEvent) {
     e.preventDefault(); setMsg(null); setBusy(true);
     try {
-      setRes(await api.post<Report>(`${A}/report`, { date_from: f.from, date_to: f.to, org_id: f.org || null, period: f.period, dimensions: f.dims,
+      setRes(await api.post<Report>(`${A}/report`, { date_from: f.from, date_to: f.to, org_id: f.org || null, period: f.period, dimensions: f.dims, product_keys: f.keys,
         filters: { source: f.sources, class_code: f.classes } }));
     } catch (x) { setMsg(err(x, "Не удалось построить отчёт")); } finally { setBusy(false); }
   }
@@ -114,6 +116,10 @@ function Builder() {
           <label>Время <select aria-label="Разбивка по времени" value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })}>{Object.entries(PERIODS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         </div>
         <fieldset><legend>Разрезы (до 6)</legend>{Object.entries(DIMS).map(([k, v]) => <label key={k} className="check"><input type="checkbox" checked={f.dims.includes(k)} disabled={!f.dims.includes(k) && f.dims.length >= 6} onChange={() => toggle("dims", k)} /> {v}</label>)}</fieldset>
+        {cols.length > 0 && <>
+          <fieldset><legend>Свойства товара из отчёта «Товары» (разрезы)</legend>{cols.map((c) => <label key={c} className="check"><input type="checkbox" aria-label={`Свойство: ${c}`} checked={f.dims.includes(`attr:${c}`)} disabled={!f.dims.includes(`attr:${c}`) && f.dims.length >= 6} onChange={() => toggle("dims", `attr:${c}`)} /> {c}</label>)}</fieldset>
+          {f.dims.some((d) => d.startsWith("attr:")) && <fieldset><legend>Колонки отчёта «Товары», в которых лежит SKU из начислений</legend>{cols.map((c) => <label key={c} className="check"><input type="checkbox" aria-label={`SKU в колонке: ${c}`} checked={f.keys.includes(c)} disabled={!f.keys.includes(c) && f.keys.length >= 3} onChange={() => toggle("keys", c)} /> {c}</label>)}<span className="muted small">Например «FBO Ozon SKU ID» и «FBS Ozon SKU ID». Товар ищется по любой из выбранных колонок.</span></fieldset>}
+        </>}
         <fieldset><legend>Источник строк</legend>{Object.entries(SOURCES).map(([k, v]) => <label key={k} className="check"><input type="checkbox" checked={f.sources.includes(k)} onChange={() => toggle("sources", k)} /> {v}</label>)}<span className="muted small">Не выбрано — оба источника.</span></fieldset>
         <fieldset><legend>Статьи</legend>{[{ code: "_none", title: "Не классифицировано" }, ...(cls.data ?? [])].map((c) => <label key={c.code} className="check"><input type="checkbox" checked={f.classes.includes(c.code)} onChange={() => toggle("classes", c.code)} /> {c.title}</label>)}<span className="muted small">Не выбрано — все.</span></fieldset>
         <div className="form-actions"><Button type="submit" variant="primary" disabled={busy}>Построить</Button></div>
@@ -123,7 +129,7 @@ function Builder() {
         {res.truncated && <Notice kind="warn">Показаны не все строки отчёта: сузьте период или добавьте фильтры. Итоги ниже посчитаны по всем строкам.</Notice>}
         {res.rows.length === 0 ? <p className="muted">За выбранный период начислений нет.</p> :
           <div className="table-wrap"><table className="plain" aria-label="Результат отчёта"><thead><tr>
-            {f.period !== "none" && <th>Период</th>}{f.dims.map((d) => <th key={d}>{DIMS[d]}</th>)}<th>Валюта</th><th className="num">Строк</th><th className="num">Сумма</th></tr></thead><tbody>
+            {f.period !== "none" && <th>Период</th>}{f.dims.map((d) => <th key={d}>{DIMS[d] ?? d.replace("attr:", "")}</th>)}<th>Валюта</th><th className="num">Строк</th><th className="num">Сумма</th></tr></thead><tbody>
             {res.rows.map((r, i) => <tr key={i}>{f.period !== "none" && <td>{r.period ?? "без даты"}</td>}{f.dims.map((d) => <td key={d}>{r.dims[d]}</td>)}<td>{r.currency}</td><td className="num">{r.lines}</td><td className="num">{formatMoney(r.amount)}</td></tr>)}
           </tbody><tfoot>{res.totals.map((t) => <tr key={t.currency}><th colSpan={(f.period !== "none" ? 1 : 0) + f.dims.length}>Итого</th><th>{t.currency}</th><th className="num">{t.lines}</th><th className="num">{formatMoney(t.amount)}</th></tr>)}</tfoot></table></div>}
       </>}
@@ -135,8 +141,9 @@ function Control() {
   const accs = useAsync(() => api.get<Acc[]>(`${A}/accounts`), []);
   const [id, setId] = useState("");
   const [day, setDay] = useState("");
+  const [ep, setEp] = useState<"by_day" | "postings" | "products">("by_day");
   const cov = useAsync(() => (id ? api.get<Record<string, number | string | null>>(`${A}/coverage`, { account_id: id }) : Promise.resolve(null)), [id]);
-  const raw = useAsync(() => (id ? api.get<{ total: number; items: { id: number; payload: unknown; lines: number; fetched_at: string }[] }>(`${A}/raw`, { endpoint: "by_day", account_id: id, day: day || undefined, limit: 20 }) : Promise.resolve(null)), [id, day]);
+  const raw = useAsync(() => (id ? api.get<{ total: number; items: { id: number; payload: unknown; lines: number; fetched_at: string }[] }>(`${A}/raw`, { endpoint: ep, account_id: id, day: ep === "by_day" ? day || undefined : undefined, limit: 20 }) : Promise.resolve(null)), [id, day, ep]);
   const [msg, setMsg] = useState<string | null>(null);
   async function rebuild() {
     setMsg(null);
@@ -152,13 +159,17 @@ function Control() {
         <ul className="plain-list small" aria-label="Покрытие данных">
           <li>Дней начислений загружено: <b>{c.accrual_days}</b> {c.first_day && <span className="muted">({c.first_day} — {c.last_day})</span>}</li>
           <li>Отправлений загружено: <b>{c.postings_loaded}</b>, из них без данных у Ozon: {c.postings_empty}, ожидают догрузки: <b>{c.postings_pending}</b></li>
+          <li>Товаров в последнем отчёте «Товары»: <b>{c.products}</b> {c.products_loaded && <span className="muted">(загружен {c.products_loaded})</span>}</li>
           <li>Строк с замечаниями (нет суммы или типа): <b>{c.lines_with_issues}</b> {Number(c.lines_with_issues) > 0 && <Badge tone="warn">проверьте сырые данные</Badge>}</li>
           <li>Начислений, где итог не равен сумме строк по типам: <b>{c.records_total_differs_from_parts}</b> <span className="muted">(ориентир для сверки: состав итога у Ozon может включать и другие блоки)</span></li>
         </ul>
         <div className="form-actions"><Button onClick={rebuild}>Пересобрать строки из сырых данных</Button></div>
-        <label>День <input type="date" aria-label="День сырых данных" value={day} onChange={(e) => setDay(e.target.value)} /></label>
+        <div className="form-two">
+          <label>Сырые данные <select aria-label="Вид сырых данных" value={ep} onChange={(e) => setEp(e.target.value as typeof ep)}><option value="by_day">Начисления за день</option><option value="postings">Начисления по отправлениям</option><option value="products">Отчёт «Товары»</option></select></label>
+          {ep === "by_day" && <label>День <input type="date" aria-label="День сырых данных" value={day} onChange={(e) => setDay(e.target.value)} /></label>}
+        </div>
         {raw.data && <><p className="muted small">Сырых записей: {raw.data.total} (показаны первые 20)</p>
-          {raw.data.items.map((r) => <details key={r.id}><summary className="small">Запись {r.id} · {r.lines} строк · {formatDateTime(r.fetched_at)}</summary><pre aria-label={`Содержимое записи ${r.id}`} className="small">{JSON.stringify(r.payload, null, 2)}</pre></details>)}</>}
+          {raw.data.items.map((r) => <details key={r.id}><summary className="small">Запись {r.id}{ep !== "products" ? ` · ${r.lines} строк` : ""} · {formatDateTime(r.fetched_at)}</summary><pre aria-label={`Содержимое записи ${r.id}`} className="small">{JSON.stringify(r.payload, null, 2)}</pre></details>)}</>}
       </>}
     </Card>
   );

@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import require_platform_admin
 from app.db.session import get_session
 from app.integrations.ozon.accruals import DAY_ENDPOINT, POSTINGS_ENDPOINT
+from app.integrations.ozon.products import PRODUCTS_ENDPOINT
 from app.models import AccrualClass, AccrualLineMap
 from app.services import accruals as svc
 from app.services.auth import AuthContext
@@ -154,11 +155,23 @@ class ReportIn(BaseModel):
     dimensions: list[str] = Field(default_factory=list, max_length=6)
     filters: Filters = Field(default_factory=Filters)
     limit: int = Field(default=1000, ge=1, le=5000)
+    # колонки отчёта «Товары», в которых лежит SKU из начислений (например «FBO Ozon SKU ID», «FBS Ozon SKU ID»); нужны для разрезов attr:<колонка>
+    product_keys: list[str] = Field(default_factory=list, max_length=3)
+
+
+ATTR = "attr:"
+
+
+async def product_columns(db: AsyncSession) -> list[str]:
+    """Заголовки колонок последнего загруженного отчёта «Товары» (по свежим строкам)."""
+    rows = await db.execute(text(r"""SELECT DISTINCT k FROM (SELECT payload FROM raw_records WHERE source_endpoint = :ep ORDER BY id DESC LIMIT 200) r,
+                                    LATERAL jsonb_object_keys(r.payload) k WHERE k NOT LIKE '\_%' ORDER BY 1"""), {"ep": PRODUCTS_ENDPOINT})
+    return [r[0] for r in rows.all()]
 
 
 @router.get("/dimensions")
-async def dimensions(_: AuthContext = Depends(require_platform_admin)):
-    return {"dimensions": sorted(_DIMS), "periods": ["none", *_PERIODS], "filters": list(Filters.model_fields)}
+async def dimensions(_: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    return {"dimensions": sorted(_DIMS), "periods": ["none", *_PERIODS], "filters": list(Filters.model_fields), "product_columns": await product_columns(db)}
 
 
 @router.post("/report")
@@ -166,7 +179,15 @@ async def report(body: ReportIn, _: AuthContext = Depends(require_platform_admin
     """Суммы строк начислений за период в выбранных разрезах. Валюты не смешиваются (валюта — всегда отдельная колонка)."""
     if body.date_to < body.date_from:
         raise HTTPException(422, "Дата «по» раньше даты «с»")
-    unknown = [d for d in body.dimensions if d not in _DIMS]
+    attrs = [d[len(ATTR):] for d in body.dimensions if d.startswith(ATTR)]
+    if attrs or body.product_keys:
+        known = set(await product_columns(db))
+        bad = [c for c in [*attrs, *body.product_keys] if c not in known]
+        if bad:
+            raise HTTPException(422, f"Нет такой колонки в отчёте «Товары»: {', '.join(bad)}")
+        if attrs and not body.product_keys:
+            raise HTTPException(422, "Для свойств товара укажите колонки с SKU (product_keys)")
+    unknown = [d for d in body.dimensions if d not in _DIMS and not d.startswith(ATTR)]
     if unknown or len(set(body.dimensions)) != len(body.dimensions):
         raise HTTPException(422, f"Неизвестные или повторяющиеся разрезы: {', '.join(unknown) or 'повтор'}")
     f = body.filters
@@ -189,6 +210,12 @@ async def report(body: ReportIn, _: AuthContext = Depends(require_platform_admin
         where.append(f"coalesce(m.class_code, '{UNCLASSIFIED}') = ANY(:cls)")
     sel, grp = [], []
     for i, d in enumerate(body.dimensions):
+        if d.startswith(ATTR):
+            args[f"attr{i}"] = d[len(ATTR):]
+            need.add("pm")
+            sel.append(f"coalesce(pm.p->>:attr{i}, '—') AS d{i}")
+            grp.append(f"d{i}")
+            continue
         expr, join = _DIMS[d]
         if join:
             need.add(join)
@@ -202,8 +229,19 @@ async def report(body: ReportIn, _: AuthContext = Depends(require_platform_admin
     if "class" in need:
         need.discard("map")                       # соединение «class» уже содержит привязку
     joins = " ".join(_JOINS[j] for j in ("org", "acc", "type", "prod", "class", "map") if j in need)
-    sql = f"""SELECT {', '.join(sel)}, sum(l.amount) AS amount, count(*) AS lines
-              FROM accrual_lines l {joins} WHERE {' AND '.join(where)}
+    with_sql, joins_main = "", joins
+    if "pm" in need:                                   # свойства товара из отчёта «Товары»: по SKU из любой выбранной колонки
+        keys = body.product_keys
+        for i, k in enumerate(keys):
+            args[f"pk{i}"] = k
+        args["pep"] = PRODUCTS_ENDPOINT
+        vals = ", ".join(f"(r.payload->>:pk{i})" for i in range(len(keys)))
+        with_sql = f"""WITH pm AS (SELECT DISTINCT ON (r.seller_account_id, v.k) r.seller_account_id, v.k, r.payload AS p
+                       FROM raw_records r CROSS JOIN LATERAL (VALUES {vals}) v(k)
+                       WHERE r.source_endpoint = :pep AND v.k IS NOT NULL AND v.k <> '' ORDER BY r.seller_account_id, v.k, r.id) """
+        joins_main = joins + " LEFT JOIN pm ON pm.seller_account_id = l.seller_account_id AND pm.k = l.sku::text"
+    sql = f"""{with_sql}SELECT {', '.join(sel)}, sum(l.amount) AS amount, count(*) AS lines
+              FROM accrual_lines l {joins_main} WHERE {' AND '.join(where)}
               GROUP BY {', '.join(grp)} ORDER BY {', '.join(grp)} LIMIT :lim"""
     rows = (await db.execute(text(sql), args)).mappings().all()
     totals = (await db.execute(text(f"""SELECT coalesce(l.currency, '—'), sum(l.amount), count(*) FROM accrual_lines l {joins}
@@ -219,12 +257,12 @@ async def report(body: ReportIn, _: AuthContext = Depends(require_platform_admin
 
 # ------------------------------- сырые данные и контроль -------------------------------
 @router.get("/raw")
-async def raw_list(endpoint: str = Query(pattern="^(by_day|postings)$"), org_id: uuid.UUID | None = None, account_id: uuid.UUID | None = None,
+async def raw_list(endpoint: str = Query(pattern="^(by_day|postings|products)$"), org_id: uuid.UUID | None = None, account_id: uuid.UUID | None = None,
                    day: date | None = None, posting: str | None = Query(default=None, max_length=80),
                    limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
                    _: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
     """Сырые ответы Ozon по начислениям (без изменений) с числом разобранных строк."""
-    where, args = ["r.source_endpoint = :ep"], {"ep": DAY_ENDPOINT if endpoint == "by_day" else POSTINGS_ENDPOINT, "lim": limit, "off": offset}
+    where, args = ["r.source_endpoint = :ep"], {"ep": {"by_day": DAY_ENDPOINT, "postings": POSTINGS_ENDPOINT, "products": PRODUCTS_ENDPOINT}[endpoint], "lim": limit, "off": offset}
     if org_id:
         where.append("r.organization_id = :org")
         args["org"] = org_id
@@ -266,6 +304,8 @@ async def coverage(account_id: uuid.UUID, _: AuthContext = Depends(require_platf
     posts = (await db.execute(text("""SELECT count(*), count(*) FILTER (WHERE jsonb_array_length(coalesce(payload->'accruals', '[]'::jsonb)) = 0)
                                       FROM raw_records WHERE seller_account_id = :acc AND source_endpoint = :p"""), a)).one()
     pending = len(await svc.pending_postings(db, account_id=account_id, limit=100000))
+    prod = (await db.execute(text("""SELECT count(*), max(payload->>'_loaded') FROM raw_records WHERE seller_account_id = :acc AND source_endpoint = :pe"""),
+                             {"acc": account_id, "pe": PRODUCTS_ENDPOINT})).one()
     issues = (await db.execute(text("""SELECT count(*) FROM accrual_lines WHERE seller_account_id = :acc AND issues <> '[]'::jsonb"""), a)).scalar()
     # контроль: итог начисления (total_amount) против суммы его строк по типам (без компонентов блока товара и без самого итога)
     mism = (await db.execute(text("""
@@ -276,6 +316,7 @@ async def coverage(account_id: uuid.UUID, _: AuthContext = Depends(require_platf
           FROM accrual_lines l WHERE l.seller_account_id = :acc AND l.source = 'by_day' GROUP BY l.raw_record_id
         ) x WHERE total IS NOT NULL AND abs(total - coalesce(parts, 0)) > 0.01"""), a)).scalar()
     return {"accrual_days": days[0], "first_day": days[1], "last_day": days[2], "accrual_records": days[3],
+            "products": prod[0], "products_loaded": prod[1],
             "postings_loaded": posts[0], "postings_empty": posts[1], "postings_pending": pending,
             "lines_with_issues": issues, "records_total_differs_from_parts": mism}
 

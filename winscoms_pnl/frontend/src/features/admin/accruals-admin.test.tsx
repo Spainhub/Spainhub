@@ -10,6 +10,7 @@ const base = (extra = {}) => ({
   "GET /api/v1/auth/me": me("admin", true), "GET /api/v1/admin/organizations": [{ id: "o1", name: "ООО Ромашка", is_active: true }], "GET /api/v1/admin/users": [],
   [`GET ${A}/classes`]: [{ code: "commission", title: "Комиссия", note: null, position: 10 }],
   [`GET ${A}/catalog`]: { lines: [line("type:33"), line("total", { type_id: null, name: null, scopes: ["total"], sources: ["by_day"] })], unclassified: 2, types_without_lines: [{ type_id: 99, name: "Редкий" }] },
+  [`GET ${A}/dimensions`]: { dimensions: [], periods: [], filters: [], product_columns: ["FBO Ozon SKU ID", "Категория"] },
   ...extra,
 });
 async function open(sub = "") {
@@ -52,5 +53,15 @@ describe("админ: начисления Ozon", () => {
     expect(await screen.findByLabelText("Результат отчёта")).toHaveTextContent("Итого");
     const body = JSON.parse(String(calls.find((c) => c.method === "POST" && c.url.pathname.endsWith("/report"))!.init?.body));
     expect(body).toMatchObject({ org_id: "o1", period: "month", dimensions: ["class"], filters: { source: ["posting"], class_code: ["_none"] } });
+  });
+
+  it("разрез по свойству товара из отчёта «Товары» отправляет колонки SKU", async () => {
+    const { calls } = mockFetch(base({ [`POST ${A}/report`]: { rows: [], truncated: false, totals: [] } }));
+    await open("Конструктор отчёта");
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Свойство: Категория" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "SKU в колонке: FBO Ozon SKU ID" }));
+    await userEvent.click(screen.getByRole("button", { name: "Построить" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.pathname.endsWith("/report"))).toBe(true));
+    expect(JSON.parse(String(calls.find((c) => c.url.pathname.endsWith("/report"))!.init?.body))).toMatchObject({ dimensions: ["class", "attr:Категория"], product_keys: ["FBO Ozon SKU ID"] });
   });
 });

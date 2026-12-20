@@ -40,7 +40,8 @@ from app.integrations.errors import (
     AuthError, BadRequest, MarketplaceError, ParseError, RateLimited, TemporaryError,
 )
 from app.integrations.ozon.xlsx import MAX_FILE_BYTES, parse_realization_xlsx
-from app.integrations.ozon.accruals import DAY_ENDPOINT as ACCR_DAY_ENDPOINT, POSTINGS_ENDPOINT, day_source_id, posting_source_id
+from app.integrations.ozon.accruals import DAY_ENDPOINT as ACCR_DAY_ENDPOINT, MAX_SOURCE_ID, POSTINGS_ENDPOINT, day_source_id, posting_source_id
+from app.integrations.ozon.products import PRODUCTS_ENDPOINT, parse_products_file
 from app.jobs.periods import add_months, ozon_accrual_steps, ozon_steps, today_msk
 
 log = logging.getLogger("winscoms.ozon")
@@ -50,6 +51,8 @@ MONTH_PATH = "/v2/finance/realization"
 LIST_PATH = "/v1/report/finance/realization/list"
 CREATE_PATH = "/v1/report/finance/realization/number/create"
 INFO_PATH = "/v1/report/info"
+PRODUCTS_CREATE_PATH = "/v1/report/products/create"
+PRODUCTS_REPORT_TYPE = "SELLER_PRODUCTS"
 REPORT_TYPE = "FINANCE_REALIZATION_NUMBER"
 DAY_ENDPOINT = "ozon:realization/by-day"
 MONTH_ENDPOINT = "ozon:realization/month"
@@ -165,6 +168,11 @@ class OzonClient:
 
     # ------------------------------- идентификаторы -------------------------------
     def record_id(self, record: dict) -> int:
+        if record.get("_kind") == "product":
+            n = record.get("_row")
+            if isinstance(n, bool) or not isinstance(n, int) or n < 0:
+                raise ParseError("В строке отчёта по товарам нет номера строки")
+            return n
         if record.get("_kind") == "accr_day":
             return day_source_id(record)
         if record.get("_kind") == "accr_posting":
@@ -205,7 +213,7 @@ class OzonClient:
             return Page(records=[], next_cursor=cursor, done=True)
         what, d = steps[cursor][0], steps[cursor][1]
         last = cursor + 1 >= len(steps)
-        if what in ("accr_types", "accr_day", "balance", "accr_postings"):
+        if what in ("accr_types", "accr_day", "balance", "accr_postings", "products_report"):
             return await self._accrual_step(token, client_id, steps[cursor], cursor, last, pending_postings)
         if self._api == "legacy":
             return await (self._month_step if what == "month" else self._day_step)(token, client_id, d, cursor, last, steps)
@@ -376,6 +384,11 @@ class OzonClient:
         code = self._json(resp, "код отчёта").get("code")
         if not isinstance(code, str) or not code:
             raise ParseError("Ozon не вернул код отчёта (code)")
+        return await self._wait_file(token, client_id, code, REPORT_TYPE)
+
+    async def _wait_file(self, token: str, client_id: str | None, code: str, report_type: str) -> bytes:
+        """code → ожидание готовности (/v1/report/info) → файл отчёта. Общий хвост для всех отчётов Ozon."""
+        cfg = get_settings()
         for attempt in range(1, max(1, cfg.ozon_report_poll_attempts) + 1):
             await self._sleep(cfg.ozon_min_interval_seconds)
             resp = await self._post(INFO_PATH, token, client_id, {"code": code})
@@ -383,8 +396,8 @@ class OzonClient:
                 raise self._error_for(resp, daily=False)
             info = self._json(resp, "информация об отчёте")
             status = str(info.get("status", "")).lower()
-            if str(info.get("report_type") or "").strip().upper() not in ("", REPORT_TYPE):       # регистр у Ozon разный: FINANCE_… и finance_…
-                raise BadRequest(f"Ozon вернул отчёт другого типа ({info.get('report_type')}), ожидался {REPORT_TYPE}.")
+            if str(info.get("report_type") or "").strip().upper() not in ("", report_type):       # регистр у Ozon разный: FINANCE_… и finance_…
+                raise BadRequest(f"Ozon вернул отчёт другого типа ({info.get('report_type')}), ожидался {report_type}.")
             if status in ("waiting", "processing"):
                 log.info("ozon report pending", extra={"ctx": {"attempt": attempt, "status": status}})
                 await self._sleep(cfg.ozon_report_poll_seconds)
@@ -519,6 +532,9 @@ class OzonClient:
         if what == "accr_day":
             return await self._accrual_day(token, client_id, d, nxt, last)
 
+        if what == "products_report":
+            return await self._products_report(token, client_id, d, nxt, last, skipped)
+
         # accr_postings: одна пачка ≤ 200 номеров; шаг повторяется, пока есть отправления без свежих данных
         numbers = list(await pending_postings(POSTINGS_BATCH)) if pending_postings else []
         if not numbers:
@@ -548,6 +564,26 @@ class OzonClient:
         ids = [posting_source_id(r["_posting"]) for r in records]
         return Page(records=records, next_cursor=cursor, done=False, replace_ids=ids, source_endpoint=POSTINGS_ENDPOINT,
                     meta={"postings_requested": len(numbers), "postings_unmatched": sum(1 for pn in numbers if pn not in found)})
+
+    async def _products_report(self, token, client_id, day: date, nxt: int, last: bool, skipped) -> Page:
+        """Отчёт по товарам (SELLER_PRODUCTS): /v1/report/products/create → code → /v1/report/info → файл. Снимок каталога заменяет прежний."""
+        await self._sleep(get_settings().ozon_min_interval_seconds)
+        resp = await self._post(PRODUCTS_CREATE_PATH, token, client_id, {"language": "DEFAULT", "visibility": "ALL"})
+        log.info("ozon response", extra={"ctx": {"method": "products/create", "status": resp.status_code}})
+        if resp.status_code in (403, 404):
+            return skipped(PRODUCTS_ENDPOINT, resp.status_code, "отчёт по товарам")
+        if resp.status_code != 200:
+            raise self._error_for(resp, daily=False)
+        code = self._json(resp, "код отчёта по товарам").get("code")
+        if not isinstance(code, str) or not code:
+            raise ParseError("Ozon не вернул код отчёта по товарам (code)")
+        data = await self._wait_file(token, client_id, code, PRODUCTS_REPORT_TYPE)
+        rows = await asyncio.to_thread(parse_products_file, data)
+        records = [{"_kind": "product", "_loaded": day.isoformat(), **r} for r in rows]
+        if not records:                                   # пустой файл не стирает прежний снимок каталога
+            return Page(records=[], next_cursor=nxt, done=last, source_endpoint=PRODUCTS_ENDPOINT, meta={"products": 0})
+        return Page(records=records, next_cursor=nxt, done=last, replace_range=(0, MAX_SOURCE_ID), source_endpoint=PRODUCTS_ENDPOINT,
+                    meta={"products": len(records)})
 
     async def _accrual_day(self, token, client_id, day: date, nxt: int, last: bool) -> Page:
         cfg = get_settings()

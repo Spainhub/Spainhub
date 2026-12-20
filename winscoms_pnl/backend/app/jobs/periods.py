@@ -66,6 +66,7 @@ def ozon_accrual_steps(period_from: date, period_to: date, kind: str, *, update_
     ("accr_types", d)           справочник типов начислений (один запрос);
     ("accr_day", day)           /v1/finance/accrual/by-day за день: первичная загрузка — весь период задания, обновление — последние дни;
     ("balance", d1, d2)         /v1/finance/balance по окнам ≤ 30 дней за тот же диапазон;
+    ("products_report", d)      каталог товаров: /v1/report/products/create → /v1/report/info (SELLER_PRODUCTS), снимок заменяет прежний;
     ("accr_postings", d)        /v1/finance/accrual/postings по отправлениям из начислений дня; шаг повторяется, пока есть
                                 отправления без свежих данных, поэтому он всегда последний."""
     if kind == "initial":
@@ -77,5 +78,6 @@ def ozon_accrual_steps(period_from: date, period_to: date, kind: str, *, update_
     steps += [("accr_day", d) for d in days]
     if days:
         steps += [("balance", a, b) for a, b in balance_windows(days[0], days[-1])]
+    steps.append(("products_report", period_to))
     steps.append(("accr_postings", period_to))
     return steps

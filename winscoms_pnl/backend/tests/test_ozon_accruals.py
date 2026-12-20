@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from app.integrations.errors import BadRequest, ParseError
+from app.integrations.ozon.products import parse_products_file
 from app.integrations.ozon import accruals as acc
 from app.integrations.ozon.client import OzonClient
 from app.jobs.periods import balance_windows, ozon_accrual_steps, ozon_steps
@@ -79,7 +80,7 @@ def test_steps_plan_appends_accruals_after_realization_and_balance_windows_are_3
     assert ozon_accrual_steps(date(2026, 8, 1), date(2026, 11, 27), "daily", update_days=3)[:1] == [("accr_types", date(2026, 11, 27))]
     upd = ozon_accrual_steps(date(2026, 8, 1), date(2026, 11, 27), "daily", update_days=3)
     assert [s[1] for s in upd if s[0] == "accr_day"] == [date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27)]
-    assert upd[-1][0] == "accr_postings" and upd[-2][0] == "balance"
+    assert [s[0] for s in upd[-3:]] == ["balance", "products_report", "accr_postings"]
     init = ozon_accrual_steps(date(2026, 8, 1), date(2026, 11, 27), "initial")
     assert sum(1 for s in init if s[0] == "accr_day") == 119 and init[1][1] == date(2026, 8, 1)
     capped = ozon_accrual_steps(date(2025, 1, 1), date(2026, 11, 27), "initial", max_days=30)
@@ -97,12 +98,15 @@ async def _nosleep(_):
 
 
 class Srv:
-    def __init__(self, days=None, status=None, types=None, postings=None, balance=None):
+    PRODUCTS = "Ozon Product ID;FBO Ozon SKU ID;FBS Ozon SKU ID;Артикул;Название;Категория\n10;555;556;ART-1;Чехол;Аксессуары\n11;777;;ART-2;Кабель;Электроника\n".encode("utf-8")
+
+    def __init__(self, days=None, status=None, types=None, postings=None, balance=None, products=None):
         self.days, self.status, self.log = days or {}, status or {}, []
+        self.products = self.PRODUCTS if products is None else products
         self.types, self.postings, self.balance = types, postings or {}, balance
 
     def handler(self, req: httpx.Request):
-        b = json.loads(req.content)
+        b = json.loads(req.content) if req.content else {}
         path = req.url.path
         self.log.append((path, b))
         st = self.status.get(path, 200)
@@ -116,6 +120,12 @@ class Srv:
             return httpx.Response(200, json={"accruals": pages[i], "last_id": str(i + 1) if i + 1 < len(pages) else ""})
         if path == "/v1/finance/accrual/postings":
             return httpx.Response(200, json={"posting_accruals": [self.postings[n] for n in b["posting_numbers"] if n in self.postings]})
+        if path == "/v1/report/products/create":
+            return httpx.Response(200, json={"result": {"code": "REPORT_seller_products_1"}})
+        if path == "/v1/report/info":
+            return httpx.Response(200, json={"result": {"code": b["code"], "status": "success", "report_type": "seller_products", "file": "https://files.example.com/p.csv"}})
+        if path == "/p.csv":
+            return httpx.Response(200, content=self.products)
         if path == "/v1/finance/balance":
             return httpx.Response(200, json=self.balance or {"total": {"accrued": {"value": 1}}})
         return httpx.Response(404, json={"message": "not formed"})            # отчёты реализации не сформированы
@@ -217,3 +227,62 @@ async def test_403_on_daily_realization_skips_days_but_keeps_accrual_steps():
     # шаг 3 — первый дневной отчёт реализации (после 3 месяцев)
     page = await step(srv.client(), 3)
     assert page.meta == {"mode": "base"} and page.next_cursor == first_accr_cursor() and page.done is False
+
+
+# ------------------------------- отчёт «Товары» -------------------------------
+def test_products_file_csv_semicolon_cp1251_and_duplicates():
+    data = "Ozon Product ID;FBO Ozon SKU ID;Артикул;Артикул;_row;\n1;222;A-1;B;x;y\n;;;;;\n2;333;A-2;;z;\n".encode("cp1251")
+    rows = parse_products_file(data)
+    assert len(rows) == 2 and rows[0]["_row"] == 1 and rows[1]["_row"] == 2                 # пустая строка пропущена
+    assert rows[0]["FBO Ozon SKU ID"] == "222" and rows[0]["Артикул"] == "A-1" and rows[0]["Артикул (2)"] == "B"
+    assert rows[0]["колонка _row"] == "x" and rows[0]["колонка 6"] == "y"                 # служебные ключи записи не затираются
+
+
+def test_products_file_xlsx_and_errors():
+    import io
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.append([None, None])
+    ws.append(["Ozon Product ID", "Цена"])
+    ws.append([1.0, 99.5])
+    buf = io.BytesIO()
+    wb.save(buf)
+    assert parse_products_file(buf.getvalue()) == [{"_row": 1, "Ozon Product ID": "1", "Цена": "99.5"}]    # 1.0 → «1», заголовок не в первой строке
+    for bad in (b"", b"PK\x03\x04broken", b"\n\n"):
+        with pytest.raises(ParseError):
+            parse_products_file(bad)
+
+
+async def _products_cursor():
+    steps = ozon_steps(date(2026, 8, 1), date(2026, 11, 27), "daily") + ozon_accrual_steps(date(2026, 8, 1), date(2026, 11, 27), "daily", update_days=7)
+    return next(i for i, st in enumerate(steps) if st[0] == "products_report")
+
+
+async def test_products_step_runs_create_info_download_and_replaces_snapshot():
+    srv = Srv()
+    c = srv.client()
+    cur = await _products_cursor()
+    page = await step(c, cur)
+    assert [p for p, _ in srv.log] == ["/v1/report/products/create", "/v1/report/info", "/p.csv"]
+    assert srv.log[0][1] == {"language": "DEFAULT", "visibility": "ALL"} and srv.log[1][1] == {"code": "REPORT_seller_products_1"}
+    assert [r["FBO Ozon SKU ID"] for r in page.records] == ["555", "777"] and page.records[0]["_kind"] == "product" and page.records[0]["Категория"] == "Аксессуары"
+    assert page.replace_range is not None and [c.record_id(r) for r in page.records] == [1, 2] and page.next_cursor == cur + 1
+
+
+async def test_products_empty_file_does_not_wipe_snapshot_and_inaccessible_warns():
+    cur = await _products_cursor()
+    page = await step(Srv(products=b"Ozon Product ID;SKU\n").client(), cur)
+    assert page.records == [] and page.replace_range is None
+    page = await step(Srv(status={"/v1/report/products/create": 403}).client(), cur)
+    assert "HTTP 403" in page.meta["warning"] and page.next_cursor == cur + 1
+
+
+async def test_products_wrong_report_type_is_rejected():
+    class S(Srv):
+        def handler(self, req):
+            if req.url.path == "/v1/report/info":
+                return httpx.Response(200, json={"result": {"status": "success", "report_type": "seller_stock", "file": "https://files.example.com/p.csv"}})
+            return super().handler(req)
+    with pytest.raises(BadRequest):
+        await step(S().client(), await _products_cursor())

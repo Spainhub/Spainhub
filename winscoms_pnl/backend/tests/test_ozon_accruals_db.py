@@ -86,6 +86,7 @@ async def test_job_loads_types_days_balance_and_postings_and_builds_lines(maker,
     await run(maker, srv)
     raw, lines, tx, bal = await snapshot(maker, org, acc)
     assert raw[DAY_ENDPOINT] == 3                                         # 3 начисления дня со 2 страницами
+    assert raw["ozon:products/report"] == 2                               # каталог товаров сохранён строками «заголовок → значение»
     assert raw[POSTINGS_ENDPOINT] == 2                                    # P-1 с данными и P-2 (Ozon ничего не вернул) — пустая запись, не вечная очередь
     assert tx == 0                                                        # начисления не попадают в P&L-транзакции: двойного счёта нет
     assert bal >= 1
@@ -231,3 +232,40 @@ async def test_accounts_list_for_admin(admin, maker, org):
     r = (await c.get(f"{API}/accounts")).json()
     mine = next(x for x in r if x["id"] == str(acc))
     assert mine["org_id"] == str(org) and mine["lines"] == 0 and mine["status"] == "active"
+
+
+async def test_report_by_product_properties_from_products_report(admin, maker, org):
+    c, h, _ = admin
+    acc, _ = await new_job(maker, org, kind="daily")
+    srv = AccrSrv(days={DAY1.isoformat(): [[accrual(1, "P-1", DAY1, fee=-3, sku=555), accrual(2, "P-2", DAY1, fee=-4, sku=777), accrual(3, "P-3", DAY1, fee=-5, sku=999)]]}, postings=POST)
+    await run(maker, srv)
+    cols = (await c.get(f"{API}/dimensions")).json()["product_columns"]
+    assert "Категория" in cols and "FBO Ozon SKU ID" in cols and not any(x.startswith("_") for x in cols)
+    body = {"date_from": DAY2.isoformat(), "date_to": DAY1.isoformat(), "org_id": org, "dimensions": ["attr:Категория"], "product_keys": ["FBO Ozon SKU ID", "FBS Ozon SKU ID"],
+            "filters": {"source": ["by_day"], "line_code": ["type:33"]}}
+    r = (await c.post(f"{API}/report", headers=h, json=body)).json()
+    got = {x["dims"]["attr:Категория"]: float(x["amount"]) for x in r["rows"]}
+    assert got == {"Аксессуары": -3.0, "Электроника": -4.0, "—": -5.0}          # SKU без товара в каталоге не теряется
+    assert float(r["totals"][0]["amount"]) == -12.0
+    # по FBS-колонке находится тот же товар
+    srv2 = {**body, "product_keys": ["FBS Ozon SKU ID"], "filters": {"source": ["by_day"], "line_code": ["type:33"], "sku": [556]}}
+    assert (await c.post(f"{API}/report", headers=h, json=srv2)).json()["rows"] == []        # sku 556 в начислениях нет — фильтр работает
+    for bad in ({"product_keys": []}, {"product_keys": ["Нет такой"]}, {"dimensions": ["attr:Нет такой"]}):
+        assert (await c.post(f"{API}/report", headers=h, json={**body, **bad})).status_code == 422
+    raw = (await c.get(f"{API}/raw", params={"endpoint": "products", "account_id": str(acc)})).json()
+    assert raw["total"] == 2 and raw["items"][0]["payload"]["Категория"] in ("Аксессуары", "Электроника")
+    cov = (await c.get(f"{API}/coverage", params={"account_id": str(acc)})).json()
+    assert cov["products"] == 2 and cov["products_loaded"]
+
+
+async def test_products_snapshot_is_replaced_on_next_load(maker, org):
+    acc, _ = await new_job(maker, org, kind="daily")
+    srv = AccrSrv()
+    await run(maker, srv)
+    srv.products = "Ozon Product ID;FBO Ozon SKU ID\n12;888\n".encode()
+    await requeue(maker, org, acc)
+    await run(maker, srv, start=T0 + 300 * STEP)
+    async with maker() as db:
+        await set_rls_context(db, org_id=org)
+        rows = (await db.execute(select(RawRecord.payload).where(RawRecord.seller_account_id == acc, RawRecord.source_endpoint == "ozon:products/report"))).scalars().all()
+    assert [r["FBO Ozon SKU ID"] for r in rows] == ["888"]
