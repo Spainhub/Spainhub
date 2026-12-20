@@ -112,7 +112,8 @@ async def test_ozon_balance_breakdown_and_comparison(world, maker, fake):
         await db.commit()
     assert (await c.post(url(world, "/refresh"), headers=h, json=BODY)).json()["results"][0]["ok"]
     oz = (await c.get(url(world), headers=h, params=Q)).json()["ozon"][0]
-    assert float(oz["accrued"]) == 690 and float(oz["payments"]) == 500 and oz["services"][0]["name"] == "Логистика"
+    info = {i["code"]: i for i in oz["info"]}
+    assert float(oz["accrued"]) == 690 and float(info["payments"]["value"]) == 500 and oz["lists"][0]["rows"][0]["name"] == "Логистика"
     it = {i["code"]: i for i in oz["items"]}
     assert it["sales"]["status"] == "ok" and it["returns"]["status"] == "diff" and float(it["returns"]["diff"]) == -10
 
@@ -138,3 +139,55 @@ async def test_summary_unmatched_reports_and_ozon_self_check(world, maker, fake)
     assert r["wildberries"][0]["info"] and r["wildberries"][0]["items"][0]["hint"]
     oz = r["ozon"][0]
     assert float(oz["self_check_diff"]) == 0 and float(oz["computed_accrued"]) == 690
+
+
+ADM = "/api/v1/admin/reconciliation"
+
+
+async def test_admin_rules_drive_what_is_shown_and_compared(world, maker, fake):
+    c, h = world["ua"]
+    ca, ha, _ = world["admin"]
+    await seed(maker, world["a"]["id"], "wildberries", [{"reportId": int(RID), "retailAmount": 300, "forPay": 200, "deliveryService": 50, "deduction": 10.5}])
+    await c.post(url(world, "/refresh"), headers=h, json=BODY)
+    rules = (await ca.get(f"{ADM}/rules", headers=ha)).json()
+    wb = [r for r in rules if r["source"] == "wb_report"]
+    assert {r["code"] for r in wb} >= {"retailAmountSum", "deliveryServiceSum", "bankPaymentSum"}
+    first = (await c.get(url(world), headers=h, params=Q)).json()["wildberries"][0]
+    assert any(i["code"] == "deliveryServiceSum" for i in first["items"])
+
+    # выключаем «Логистику», добавляем своё правило: сравнить удержания с нормализованной суммой
+    dl = next(r for r in wb if r["code"] == "deliveryServiceSum")
+    assert (await ca.put(f"{ADM}/rules/{dl['id']}", headers=ha, json={**dl, "enabled": False})).status_code == 200
+    new = await ca.post(f"{ADM}/rules", headers=ha, json={"source": "wb_report", "code": "custom_ded", "title": "Моё: удержания", "kind": "compare", "theirs_path": "deductionSum",
+                                                          "ours_kind": "raw_sum", "ours_ref": "deduction", "tolerance": "0.5"})
+    assert new.status_code == 201, new.text
+    rep = (await c.get(url(world), headers=h, params=Q)).json()["wildberries"][0]
+    codes = [i["code"] for i in rep["items"]]
+    assert "deliveryServiceSum" not in codes and "custom_ded" in codes
+    assert next(i for i in rep["items"] if i["code"] == "custom_ded")["status"] == "ok"
+
+    # правила — только суперадмин; некорректные правила отклоняются
+    assert (await c.get(f"{ADM}/rules", headers=h)).status_code == 403
+    bad = await ca.post(f"{ADM}/rules", headers=ha, json={"source": "ozon_balance", "code": "x", "title": "x", "kind": "compare", "theirs_path": "a.b", "ours_kind": "raw_sum", "ours_ref": "forPay"})
+    assert bad.status_code == 422
+    dup = await ca.post(f"{ADM}/rules", headers=ha, json={"source": "wb_report", "code": "custom_ded", "title": "x", "kind": "info", "theirs_path": "a"})
+    assert dup.status_code == 409
+    await ca.delete(f"{ADM}/rules/{new.json()['id']}", headers=ha)
+    await ca.put(f"{ADM}/rules/{dl['id']}", headers=ha, json={**dl, "enabled": True})
+
+
+async def test_admin_sees_raw_data_catalog_and_can_exclude_a_summary(world, maker, fake):
+    c, h = world["ua"]
+    ca, ha, _ = world["admin"]
+    await seed(maker, world["a"]["id"], "wildberries", [{"reportId": int(RID), "retailAmount": 300}])
+    await c.post(url(world, "/refresh"), headers=h, json=BODY)
+    raw = (await ca.get(f"{ADM}/raw", headers=ha, params={"source": "wb_report", "org_id": world["a"]["id"]})).json()
+    assert raw["total"] == 1 and raw["items"][0]["payload"]["forPaySum"] == "200.00" and raw["items"][0]["external_id"] == RID
+    cat = (await ca.get(f"{ADM}/catalog", headers=ha, params={"source": "wb_report"})).json()
+    assert any(p["path"] == "deliveryServiceSum" and p["sample"] == "50.00" for p in cat["paths"])
+    recs = (await ca.get(f"{ADM}/records", headers=ha, params={"account_id": str(__import__("uuid").uuid4())})).json()
+    assert recs["total"] == 0                                   # чужой/пустой магазин — пусто, не ошибка
+    sid = raw["items"][0]["id"]
+    assert (await ca.put(f"{ADM}/raw/{sid}", headers=ha, json={"excluded": True})).status_code == 204
+    assert (await c.get(url(world), headers=h, params=Q)).json()["wildberries"] == []        # исключённая сводка в сверку не попадает
+    assert (await ca.get(f"{ADM}/raw", headers=ha, params={"source": "wb_report"})).json()["items"][0]["excluded"] is True    # но в списке остаётся

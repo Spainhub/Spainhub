@@ -9,10 +9,9 @@ const item = (code: string, title: string, mp: number, ours: number) => ({ code,
 const data = {
   summary: { wb_reports: 1, wb_ok: 0, wb_diff: 1, wb_missing: 0, wb_unmatched: 1, ozon_windows: 1, ozon_ok: 1, ozon_diff: 0, wb_diff_total: 20 },
   unmatched: [{ account: "WB-1", report_id: "777", rows: 12, date_from: "2026-07-20", date_to: "2026-07-26" }],
-  wildberries: [{ account_id: "a1", account: "WB-1", report_id: "25000000000000123", date_from: "2026-07-01", date_to: "2026-07-07", rows_loaded: 2, payout: 199.5, status: "diff", diff_total: 20, info: [{ code: "bankPaymentSum", title: "К выплате на банк", value: "199.50" }],
+  wildberries: [{ account_id: "a1", account: "WB-1", report_id: "25000000000000123", date_from: "2026-07-01", date_to: "2026-07-07", rows_loaded: 2, payout: 199.5, status: "diff", diff_total: 20, info: [{ code: "bankPaymentSum", title: "К выплате на банк", value: "199.50", text: false }], lists: [],
     items: [item("retailAmountSum", "Розничные продажи", 300, 300), { ...item("deliveryServiceSum", "Логистика", 50, 30), pct: -40, hint: "Логистика: у нас меньше — часть строк не загружена" }] }],
-  ozon: [{ account: "OZ-1", date_from: "2026-07-01", date_to: "2026-07-31", sales: { amount: 1000, fee: -150 }, returns: { amount: -100, fee: 10 },
-    services: [{ name: "Услуги доставки", amount: -70 }], accrued: 690, opening_balance: 0, closing_balance: 690, payments: 500, status: "ok", computed_accrued: 690, self_check_diff: 0, items: [item("sales", "Продажи", 1000, 1000)] }],
+  ozon: [{ account: "OZ-1", date_from: "2026-07-01", date_to: "2026-07-31", accrued: 690, info: [{ code: "accrued", title: "Начислено", value: 690, text: false }], lists: [{ code: "services", title: "Услуги", rows: [{ name: "Услуги доставки", value: -70 }] }], status: "ok", computed_accrued: 690, self_check_diff: 0, items: [item("sales", "Продажи", 1000, 1000)] }],
   fetched_at: "2026-12-11T10:00:00Z", note: "Ozon: баланс и реализация на разных основаниях.",
 };
 const base = (role: "admin" | "viewer", extra = {}) => ({ "GET /api/v1/auth/me": me(role), [`GET ${B}/reconciliation`]: data, ...extra });

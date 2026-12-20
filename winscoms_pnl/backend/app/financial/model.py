@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-NORMALIZER_VERSION = 2   # 2: единицы (units_sold), возвраты и строки Ozon
+NORMALIZER_VERSION = 3   # 3: WB — дата учёта = дата продажи (saleDt, запасная rrDate); 2: единицы (units_sold), возвраты и строки Ozon
 
 # status записи
 OK = "ok"                    # классифицирована, проверки сошлись

@@ -602,3 +602,6 @@ input.flt-text::placeholder { color: inherit; opacity: .6; }
 .recon-info { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 4px 16px; margin: 10px 0 0; } .recon-info div { display: flex; justify-content: space-between; gap: 8px; } .recon-info dt { color: var(--muted, #667); } .recon-info dd { margin: 0; }
 .recon-help { margin-top: 10px; } .recon-help summary { cursor: pointer; font-size: 13px; }
 .ok-mark { color: #2e7d4f; }
+
+.raw-json { max-height: 360px; overflow: auto; font-size: 12px; background: var(--bg-soft); padding: 10px; border-radius: 8px; margin: 0; }
+.recon-rules code { font-size: 12px; } .pager { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
