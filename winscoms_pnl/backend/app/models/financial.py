@@ -20,7 +20,7 @@ class FinancialTransaction(Base):
     raw_record_id: Mapped[int] = mapped_column(ForeignKey("raw_records.id", ondelete="CASCADE"), unique=True)
     marketplace: Mapped[str] = mapped_column(String(32))
     source_id: Mapped[int] = mapped_column(BigInteger)                        # rrdId
-    entry_date: Mapped[date | None] = mapped_column(Date)                     # дата строки отчёта (rrDate, МСК)
+    entry_date: Mapped[date | None] = mapped_column(Date)                     # дата учёта: WB — дата продажи (saleDt, запасная rrDate), Ozon — день отчёта
     currency: Mapped[str | None] = mapped_column(String(8))
     nm_id: Mapped[int | None] = mapped_column(BigInteger)
     vendor_code: Mapped[str | None] = mapped_column(Text)
@@ -78,6 +78,7 @@ class FinanceSummary(Base):
     period_from: Mapped[date] = mapped_column(Date)
     period_to: Mapped[date] = mapped_column(Date)
     payload: Mapped[dict] = mapped_column(JSONB)
+    excluded: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))     # администратор исключил сводку из сверки
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     __table_args__ = (UniqueConstraint("seller_account_id", "kind", "external_id", name="uq_finance_summaries"),)
 
@@ -110,3 +111,27 @@ class FieldAlias(Base):
     alias: Mapped[str] = mapped_column(String(160))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     __table_args__ = (UniqueConstraint("marketplace", "alias", name="uq_field_aliases"),)
+
+
+class ReconciliationRule(Base):
+    """Строка сверки, которую настраивает суперадминистратор: что показать из сводки маркетплейса и с чем из наших данных сравнить."""
+
+    __tablename__ = "reconciliation_rules"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    source: Mapped[str] = mapped_column(String(32))                      # wb_report | ozon_balance
+    code: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(16))                        # compare | info | list
+    theirs_path: Mapped[str] = mapped_column(String(200))
+    agg: Mapped[str] = mapped_column(String(8), server_default="number")
+    ours_kind: Mapped[str] = mapped_column(String(16), server_default="none")
+    ours_ref: Mapped[str | None] = mapped_column(String(200))
+    theirs_abs: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    ours_abs: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    tolerance: Mapped[Decimal] = mapped_column(Numeric(12, 2), server_default="1.00")
+    hint: Mapped[str | None] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    position: Mapped[int] = mapped_column(Integer, server_default="0")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (UniqueConstraint("source", "code", name="uq_reconciliation_rules"),)

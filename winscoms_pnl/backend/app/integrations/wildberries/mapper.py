@@ -97,7 +97,7 @@ def normalize(payload: dict) -> NormalizedRecord:
         op = r.text("sellerOperName")
         rec = NormalizedRecord(
             category="unclassified", status=UNCLASSIFIED, issues=issues,
-            entry_date=r.day("rrDate"), currency=r.text("currency"), nm_id=r.integer("nmId") or None,
+            entry_date=r.day("saleDt") or r.day("rrDate"), currency=r.text("currency"), nm_id=r.integer("nmId") or None,
             vendor_code=r.text("vendorCode"), sku=r.text("sku"), product_name=r.text("title"), brand=r.text("brandName"),
             quantity=r.integer("quantity"), source_operation=op, doc_type=r.text("docTypeName"),
             bonus_type=r.text("bonusTypeName"),
@@ -105,7 +105,7 @@ def normalize(payload: dict) -> NormalizedRecord:
             srid=r.text("srid"), order_id=r.integer("orderId"),
         )
         if rec.entry_date is None:
-            issues.append("missing_date:rrDate")
+            issues.append("missing_date:saleDt")
         if rec.currency is None:
             issues.append("missing_field:currency")
 

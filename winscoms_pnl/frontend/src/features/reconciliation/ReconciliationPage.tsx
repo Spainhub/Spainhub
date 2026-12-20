@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { api, ApiError } from "../../api/client";
 import { useAuth } from "../../auth/AuthContext";
 import { PageHeader } from "../../components/PageHeader";
@@ -6,8 +6,10 @@ import { Button, Card, EmptyState, ErrorState, Notice, Spinner } from "../../com
 import { useAsync } from "../../hooks";
 
 interface Item { code: string; title: string; marketplace: number | string; ours: number | string; diff: number | string; status: "ok" | "diff"; pct?: number | null; hint?: string | null }
-interface WbReport { account: string; report_id: string; date_from: string; date_to: string; rows_loaded: number; payout: number | string; status: "ok" | "diff" | "missing"; items: Item[]; info: { code: string; title: string; value: string | number }[]; diff_total: number | string; account_id: string }
-interface Ozon { account: string; date_from: string; date_to: string; sales: { amount: number | string; fee: number | string }; returns: { amount: number | string; fee: number | string }; services: { name: string; amount: number | string }[]; accrued: number | string; opening_balance: number | string; closing_balance: number | string; payments: number | string; items: Item[]; status: "ok" | "diff"; computed_accrued: number | string; self_check_diff: number | string }
+interface Info { code: string; title: string; value: string | number; text: boolean }
+interface Lst { code: string; title: string; rows: { name: string; value: number | string }[] }
+interface WbReport { account: string; report_id: string; date_from: string; date_to: string; rows_loaded: number; payout: number | string; status: "ok" | "diff" | "missing"; items: Item[]; info: Info[]; lists: Lst[]; diff_total: number | string; account_id: string }
+interface Ozon { account: string; date_from: string; date_to: string; accrued: number | string; info: Info[]; lists: Lst[]; items: Item[]; status: "ok" | "diff"; computed_accrued: number | string; self_check_diff: number | string }
 interface Summary { wb_reports: number; wb_ok: number; wb_diff: number; wb_missing: number; wb_unmatched: number; ozon_windows: number; ozon_ok: number; ozon_diff: number; wb_diff_total: number | string }
 interface Unmatched { account: string; report_id: string; rows: number; date_from: string; date_to: string }
 interface Data { summary: Summary; unmatched: Unmatched[]; wildberries: WbReport[]; ozon: Ozon[]; fetched_at: string | null; note: string }
@@ -33,6 +35,19 @@ function Items({ items }: { items: Item[] }) {
           <td className="num muted">{i.status === "diff" && i.pct != null ? `${i.pct.toFixed(1)}%` : ""}</td>
         </tr>
       ))}</tbody>
+    </table>
+  );
+}
+
+function Breakdown({ info, lists, caption }: { info: Info[]; lists: Lst[]; caption: string }) {
+  if (!info.length && !lists.length) return null;
+  return (
+    <table className="data-table recon-table">
+      <caption className="small muted">{caption}</caption>
+      <tbody>
+        {info.map((i) => <tr key={i.code}><td>{i.title}</td><td className="num">{i.text ? String(i.value) : money(i.value)}</td></tr>)}
+        {lists.map((l) => <Fragment key={l.code}><tr><td colSpan={2}><b>{l.title}</b></td></tr>{l.rows.map((x, n) => <tr key={`${l.code}${n}`}><td className="indent">{x.name}</td><td className="num">{money(x.value)}</td></tr>)}</Fragment>)}
+      </tbody>
     </table>
   );
 }
@@ -115,22 +130,12 @@ export default function ReconciliationPage() {
           {r.status === "missing" && <Notice kind="warn">Строки этого отчёта у нас не загружены — обновите данные магазина.</Notice>}
           <p className="muted small">Строк загружено: {r.rows_loaded} · к выплате на банк по данным WB: <b>{money(r.payout)} ₽</b>{r.status === "diff" && <> · сумма расхождений {money(r.diff_total)} ₽</>}</p>
           <Items items={r.items} />
-          {r.info.length > 0 && <dl className="recon-info small">{r.info.map((i) => <div key={i.code}><dt>{i.title}</dt><dd>{typeof i.value === "number" ? money(i.value) : i.value}</dd></div>)}</dl>}
+          <Breakdown info={r.info} lists={r.lists} caption="Данные WB" />
         </Fold>
       ))}
       {oz.map((r) => (
         <Fold key={`${r.account}${r.date_from}`} status={r.status} open={r.status !== "ok"} title={`Ozon · ${r.account} · ${ru(r.date_from)}–${ru(r.date_to)}`}>
-          <table className="data-table recon-table">
-            <caption className="small muted">Разбивка баланса Ozon</caption>
-            <tbody>
-              <tr><td>Продажи / комиссия за продажи</td><td className="num">{money(r.sales.amount)} / {money(r.sales.fee)}</td></tr>
-              <tr><td>Возвраты / комиссия за возвраты</td><td className="num">{money(r.returns.amount)} / {money(r.returns.fee)}</td></tr>
-              {r.services.map((s) => <tr key={s.name}><td className="indent">{s.name}</td><td className="num">{money(s.amount)}</td></tr>)}
-              <tr><td><b>Начислено</b></td><td className="num"><b>{money(r.accrued)}</b></td></tr>
-              <tr><td>Выплачено</td><td className="num">{money(r.payments)}</td></tr>
-              <tr><td>Баланс: на начало / на конец</td><td className="num">{money(r.opening_balance)} / {money(r.closing_balance)}</td></tr>
-            </tbody>
-          </table>
+          <Breakdown info={r.info} lists={r.lists} caption="Разбивка баланса Ozon" />
           {Math.abs(Number(r.self_check_diff)) > 1 && <Notice kind="warn">Статьи баланса в сумме дают {money(r.computed_accrued)} ₽, а Ozon указывает «Начислено» {money(r.accrued)} ₽ (разница {money(r.self_check_diff)} ₽): в ответе есть статьи, которые мы не учитываем.</Notice>}
           <Items items={r.items} />
         </Fold>

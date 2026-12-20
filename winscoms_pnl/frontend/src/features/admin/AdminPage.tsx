@@ -6,6 +6,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { PageHeader } from "../../components/PageHeader";
 import { Badge, Button, Card, ErrorState, Field, Modal, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
+import ReconciliationAdmin from "./ReconciliationAdmin";
 import CalculationsTab from "./CalculationsTab";
 import { ROLE_LABEL } from "../../utils/roles";
 
@@ -178,15 +179,16 @@ function Users() {
 }
 
 export default function AdminPage() {
-  const [tab, setTab] = useState<"general" | "calc">("general");
+  const [tab, setTab] = useState<"general" | "calc" | "recon">("general");
   return (
     <>
       <PageHeader title="Администрирование" subtitle="Организации, пользователи, пароли и права доступа, правила расчётов" />
       <div className="tabs" role="tablist" aria-label="Разделы администрирования">
         <button role="tab" aria-selected={tab === "general"} className={tab === "general" ? "active" : ""} onClick={() => setTab("general")}>Организации и пользователи</button>
         <button role="tab" aria-selected={tab === "calc"} className={tab === "calc" ? "active" : ""} onClick={() => setTab("calc")}>Расчёты</button>
+        <button role="tab" aria-selected={tab === "recon"} className={tab === "recon" ? "active" : ""} onClick={() => setTab("recon")}>Сверка</button>
       </div>
-      {tab === "general" ? <><Orgs /><Users /></> : <CalculationsTab />}
+      {tab === "general" ? <><Orgs /><Users /></> : tab === "calc" ? <CalculationsTab /> : <ReconciliationAdmin />}
     </>
   );
 }

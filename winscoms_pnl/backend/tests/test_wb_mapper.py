@@ -126,8 +126,15 @@ def test_bad_values_and_garbage_never_raise():
 
 
 def test_missing_date_or_currency_drops_entries():
-    n = normalize({k: v for k, v in SALES[0].items() if k != "rrDate"})
+    n = normalize({k: v for k, v in SALES[0].items() if k not in ("rrDate", "saleDt")})
     assert n.status == INCONSISTENT and n.entries == []
+
+
+def test_entry_date_is_sale_date_with_report_date_as_fallback():
+    from datetime import date
+    row = {**SALES[0], "saleDt": "2026-07-03T00:00:00Z", "rrDate": "2026-07-09"}
+    assert normalize(row).entry_date == date(2026, 7, 3)
+    assert normalize({k: v for k, v in row.items() if k != "saleDt"}).entry_date == date(2026, 7, 9)
 
 
 def test_string_money_from_api_works_like_numbers():
