@@ -2,7 +2,7 @@ import { Fragment, useState } from "react";
 import { api, ApiError } from "../../api/client";
 import { useAuth } from "../../auth/AuthContext";
 import { PageHeader } from "../../components/PageHeader";
-import { Button, Card, EmptyState, ErrorState, Notice, Spinner } from "../../components/ui";
+import { Button, Card, EmptyState, ErrorState, Field, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
 
 interface Item { code: string; title: string; marketplace: number | string; ours: number | string; diff: number | string; status: "ok" | "diff"; pct?: number | null; hint?: string | null }
@@ -89,19 +89,36 @@ export default function ReconciliationPage() {
   const d = data.data;
   const empty = d && !d.wildberries.length && !d.ozon.length;
   const [onlyDiff, setOnlyDiff] = useState(false);
-  const wb = (d?.wildberries ?? []).filter((r) => !onlyDiff || r.status !== "ok");
-  const oz = (d?.ozon ?? []).filter((r) => !onlyDiff || r.status !== "ok");
+  const [sel, setSel] = useState<string>("");                                  // "" — последний отчёт, "all" — все, иначе ключ отчёта
+  const wbAll = (d?.wildberries ?? []).filter((r) => !onlyDiff || r.status !== "ok");
+  const ozAll = (d?.ozon ?? []).filter((r) => !onlyDiff || r.status !== "ok");
+  const options = [
+    ...wbAll.map((r) => ({ key: `wb:${r.account_id}:${r.report_id}`, end: r.date_to, label: `WB · ${r.account} · отчёт ${r.report_id} · ${ru(r.date_from)}–${ru(r.date_to)}${r.status === "ok" ? "" : r.status === "diff" ? " · расхождение" : " · не загружен"}` })),
+    ...ozAll.map((r) => ({ key: `oz:${r.account}:${r.date_from}`, end: r.date_to, label: `Ozon · ${r.account} · ${ru(r.date_from)}–${ru(r.date_to)}${r.status === "ok" ? "" : " · расхождение"}` })),
+  ].sort((a, b) => (a.end < b.end ? 1 : a.end > b.end ? -1 : 0));
+  const current = sel === "all" ? "all" : options.some((o) => o.key === sel) ? sel : options[0]?.key ?? "";     // по умолчанию — самый свежий отчёт
+  const wb = wbAll.filter((r) => current === "all" || current === `wb:${r.account_id}:${r.report_id}`);
+  const oz = ozAll.filter((r) => current === "all" || current === `oz:${r.account}:${r.date_from}`);
   const sm = d?.summary;
   return (
     <>
       <PageHeader title="Сверка с маркетплейсами" subtitle="Итоги самих маркетплейсов против наших расчётов. Расхождение значит, что данные загружены не полностью или классифицированы иначе."
         actions={isOrgAdmin ? <Button onClick={refresh} disabled={busy}>{busy ? "Загрузка…" : "Получить сводки"}</Button> : undefined} />
       <Card>
-        <div className="form-two">
-          <label>С <input type="date" aria-label="С" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-          <label>По <input type="date" aria-label="По" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+        <div className="filter-grid" role="group" aria-label="Параметры сверки">
+          <Field label="С"><input type="date" aria-label="С" value={from} onChange={(e) => { setFrom(e.target.value); setSel(""); }} /></Field>
+          <Field label="По"><input type="date" aria-label="По" value={to} onChange={(e) => { setTo(e.target.value); setSel(""); }} /></Field>
+          <Field label="Отчёт">
+            <select aria-label="Отчёт" value={current} onChange={(e) => setSel(e.target.value)} disabled={!options.length}>
+              {options.length > 1 && <option value="all">Все отчёты ({options.length})</option>}
+              {options.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+              {!options.length && <option value="">Нет отчётов за период</option>}
+            </select>
+          </Field>
         </div>
-        <details className="recon-help">
+        <div className="filter-foot">
+          <label className="check"><input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} /> Только с расхождениями</label>
+          <details className="recon-help">
           <summary>Как читать сверку</summary>
           <ul className="small">
             <li><b>Wildberries</b>: для каждого еженедельного отчёта WB показывает итоги; мы суммируем загруженные строки того же отчёта и сравниваем. Допуск — 1 ₽ (округления WB).</li>
@@ -109,7 +126,8 @@ export default function ReconciliationPage() {
             <li>«Не загружен» — сводка WB есть, а строк отчёта у нас нет: обновите данные магазина в «Подключениях».</li>
             <li>Сводки WB отдаёт не чаще раза в минуту на токен.</li>
           </ul>
-        </details>
+          </details>
+        </div>
       </Card>
       {err && <Notice kind="error">{err}</Notice>}
       {msgs.filter((m) => !m.ok).map((m, i) => <Notice key={i} kind="warn"><b>{m.account}</b>: {m.message}</Notice>)}
@@ -124,7 +142,6 @@ export default function ReconciliationPage() {
           <div className="recon-tile"><span className="muted small">Строки без сводки WB</span><b>{sm.wb_unmatched}</b><span className="small">есть у нас, WB-сводки нет</span></div>
         </div>
       )}
-      {!empty && d && <label className="small recon-filter"><input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} /> Только с расхождениями</label>}
       {wb.map((r) => (
         <Fold key={`${r.account}${r.report_id}`} status={r.status} open={r.status !== "ok"} title={`WB · ${r.account} · отчёт ${r.report_id} · ${ru(r.date_from)}–${ru(r.date_to)}`}>
           {r.status === "missing" && <Notice kind="warn">Строки этого отчёта у нас не загружены — обновите данные магазина.</Notice>}

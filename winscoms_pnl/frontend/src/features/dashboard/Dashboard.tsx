@@ -32,7 +32,7 @@ export function Kpi({ k, prevLabel }: { k: DashKpi; prevLabel: string }) {
       {pc !== null && !/^-?0\.0+$/.test(pc) && (
         <div className={`kpi-delta ${isNegative(pc) ? "down" : "up"}`} title="Изменение к предыдущему периоду">
           <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true" focusable="false"><path d={isNegative(pc) ? "M5 9 1 2h8z" : "M5 1l4 7H1z"} fill="currentColor" /></svg>
-          <span>{formatPercent(pc.replace("-", ""))}</span><span className="sr-only">{isNegative(pc) ? " снижение" : " рост"}</span>
+          <span>{isNegative(pc) ? "−" : "+"}{formatPercent(pc.replace("-", ""))}</span><span className="sr-only">{isNegative(pc) ? " снижение" : " рост"}</span>
         </div>
       )}
       </div>
@@ -43,7 +43,6 @@ export function Kpi({ k, prevLabel }: { k: DashKpi; prevLabel: string }) {
           <tr><th>{prevLabel}</th><td>{formatCell(k.previous, k).text}</td></tr>
         </tbody></table>
         {k.errors.map((e) => <p key={e} className="warn-text small">{e}</p>)}
-        <p className="muted small">Поле <code>{`{${k.code}}`}</code></p>
       </div>
     </div>
   );
@@ -131,7 +130,7 @@ export default function Dashboard() {
                 {dynFields.length > 1 && <select className="chart-split" aria-label="Показатель динамики" value={dyn.code} onChange={(e) => setDynCode(e.target.value)}>{dynFields.map((f) => <option key={f.code} value={f.code}>{f.name}</option>)}</select>}
                 {splitSelect("Разбивка динамики", dynSplit, setDynSplit, dyn.output_type === "percent")}
               </>}>
-                <StackedBars bars={dynBars} label={`Динамика: ${dyn.name}`} zoomable />
+                <StackedBars bars={dynBars} label={`Динамика: ${dyn.name}`} zoomable trend />
               </Card>
             )}
             {combo && (

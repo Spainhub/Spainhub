@@ -2,7 +2,7 @@ import { useId, useRef, useState } from "react";
 import type { DashPie } from "../api/types";
 import { formatCell } from "../utils/calcFormat";
 import { compact } from "../utils/format";
-import { PALETTE, gradientCss } from "./StackedBars";
+import { PALETTE, gradientCss, useHidden } from "./StackedBars";
 
 type S = DashPie["slices"][number];
 const R = 96, C = 110, RI = 60;                          // внешний и внутренний радиус кольца
@@ -12,10 +12,12 @@ export default function PieChart({ data, label, nameHeader = "Название",
   const uid = useId().replace(/:/g, "");
   const box = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ s: S; x: number; y: number } | null>(null);
-  const slices = data.slices.filter((s) => Number(s.value) > 0);
+  const { hidden, toggle } = useHidden();
+  const all = data.slices.filter((s) => Number(s.value) > 0);
+  const slices = all.filter((s) => !hidden.has(s.code));                  // скрытые кликом по строке легенды секторы не рисуются
   const total = slices.reduce((a, s) => a + Number(s.value), 0);
-  if (!slices.length || total <= 0) return null;
-  const color = (s: S, i: number) => s.color ?? PALETTE[i % PALETTE.length];
+  if (!all.length) return null;
+  const color = (s: S) => s.color ?? PALETTE[all.indexOf(s) % PALETTE.length];
   let angle = -Math.PI / 2;
   const arcs = slices.map((s, i) => {
     const a = (Number(s.value) / total) * Math.PI * 2;
@@ -36,7 +38,7 @@ export default function PieChart({ data, label, nameHeader = "Название",
       <svg viewBox={`0 0 ${C * 2} ${C * 2}`} className="pie-svg" role="img" aria-label={label}>
         <defs>
           {slices.map((s, i) => (
-            <linearGradient key={s.code} id={`${uid}p${i}`} x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor={color(s, i)} stopOpacity="0.55" /><stop offset="100%" stopColor={color(s, i)} stopOpacity="1" /></linearGradient>
+            <linearGradient key={s.code} id={`${uid}p${i}`} x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor={color(s)} stopOpacity="0.55" /><stop offset="100%" stopColor={color(s)} stopOpacity="1" /></linearGradient>
           ))}
         </defs>
         {slices.length === 1
@@ -47,7 +49,7 @@ export default function PieChart({ data, label, nameHeader = "Название",
       </svg>
       <ul className="pie-legend">
         <li className="pie-head" aria-hidden="true" style={cols}><span /><span>{nameHeader}</span><span className="pie-val">{valueHeader}</span>{extras.map((e) => <span key={e.code} className="pie-val">{e.name}</span>)}<span className="pie-share">Доля</span></li>
-        {slices.map((s, i) => <li key={s.code} style={cols}><i className="sw" style={{ background: gradientCss(color(s, i)) }} /><span className="pie-name">{s.name}{s.sub && <span className="pie-sub" style={s.subColor ? { color: s.subColor, opacity: 0.85 } : undefined}> {s.sub}</span>}</span><span className="pie-val">{formatCell(s.value, { ...s, negative_style: "plain" }).text}</span>{extras.map((e) => <span key={e.code} className="pie-val">{formatCell(s.extra?.[e.code], { ...e, negative_style: "plain" }).text}</span>)}<span className="muted small pie-share">{share(s)}</span></li>)}
+        {all.map((s) => <li key={s.code} style={cols} className={hidden.has(s.code) ? "off" : undefined}><i className="sw" style={{ background: gradientCss(color(s)) }} /><button type="button" className={`legend-btn pie-name${hidden.has(s.code) ? " off" : ""}`} aria-pressed={!hidden.has(s.code)} title={hidden.has(s.code) ? "Показать на диаграмме" : "Скрыть с диаграммы"} onClick={() => toggle(s.code)}>{s.name}{s.sub && <span className="pie-sub" style={s.subColor ? { color: s.subColor, opacity: 0.85 } : undefined}> {s.sub}</span>}</button><span className="pie-val">{formatCell(s.value, { ...s, negative_style: "plain" }).text}</span>{extras.map((e) => <span key={e.code} className="pie-val">{formatCell(s.extra?.[e.code], { ...e, negative_style: "plain" }).text}</span>)}<span className="muted small pie-share">{hidden.has(s.code) ? "" : share(s)}</span></li>)}
       </ul>
       {tip && (
         <div className="chart-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, (box.current?.clientWidth ?? 400) - 230), top: Math.max(0, tip.y - 12) }}>

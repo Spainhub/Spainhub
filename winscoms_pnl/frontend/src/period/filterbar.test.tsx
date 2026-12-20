@@ -55,7 +55,7 @@ describe("единая панель фильтров", () => {
     const oz = await screen.findByLabelText("Артикул (Ozon)");
     expect(wb).toHaveClass("flt-wildberries");
     expect(oz).toHaveClass("flt-ozon");
-    await waitFor(() => expect(within(wb).getAllByRole("option").map((o) => o.textContent)).toEqual(["Категория: все", "Категория: Обувь", "Категория: Одежда"]));
+    await waitFor(() => expect(within(wb).getAllByRole("option").map((o) => o.textContent)).toEqual(["Категория", "Обувь", "Одежда"]));
     expect((wb as HTMLSelectElement).value).toBe("");                                            // по умолчанию — все
   });
 

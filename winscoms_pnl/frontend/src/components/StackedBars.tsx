@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react";
 import { useWidth } from "./useWidth";
 import ZoomBar, { useZoom } from "./ZoomBar";
 import { compact } from "../utils/format";
+import { delta } from "../utils/delta";
 
 export interface Seg { key: string; label: string; color: string; value: number | null; text: string }
 export interface BarItem { id: string; label: string; sublabel?: string; subColor?: string; segs: Seg[] }
@@ -13,18 +14,32 @@ export const PALETTE = ["#4f7cff", "#f26a1b", "#23a26d", "#a23ee6", "#e0b000", "
 /** Градиент элемента диаграммы: насыщенный сверху → светлее снизу (единый вид всех диаграмм). */
 export const gradientCss = (c: string) => `linear-gradient(180deg, ${c}f2, ${c}66)`;
 
+/** Элемент легенды-переключатель: клик скрывает ряд на диаграмме, подпись зачёркивается; повторный клик возвращает ряд. */
+export function LegendToggle({ off, onToggle, children }: { off: boolean; onToggle: () => void; children: React.ReactNode }) {
+  return <li><button type="button" className={`legend-btn${off ? " off" : ""}`} aria-pressed={!off} title={off ? "Показать на диаграмме" : "Скрыть с диаграммы"} onClick={onToggle}>{children}</button></li>;
+}
+export function useHidden() {
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const toggle = (k: string) => setHidden((h) => { const n = new Set(h); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  return { hidden, toggle };
+}
+
 /** Столбчатая диаграмма с накоплением: столбец = элемент (магазин, период), сегмент = показатель/маркетплейс.
  *  Положительные значения растут вверх, отрицательные — вниз от нулевой линии. Подробности — во всплывающей подсказке (наведение / фокус). */
-export default function StackedBars({ bars: all, label, empty = "Нет данных за период", zoomable = false }: { bars: BarItem[]; label: string; empty?: string; zoomable?: boolean }) {
+export default function StackedBars({ bars: all, label, empty = "Нет данных за период", zoomable = false, trend = false }: { bars: BarItem[]; label: string; empty?: string; zoomable?: boolean; trend?: boolean }) {
   const uid = useId().replace(/:/g, "");
   const box = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ bar: BarItem; seg: string; x: number; y: number } | null>(null);
-  const withData = all.filter((b) => b.segs.some((s) => s.value !== null && s.value !== 0));   // столбцы без данных (нет значений или все нули) не рисуем
+  const { hidden, toggle } = useHidden();
+  const legend = Array.from(new Map(all.flatMap((b) => b.segs).map((s) => [s.key, s])).values());      // легенда — по всем рядам, скрытые зачёркнуты
+  const shown = all.map((b) => ({ ...b, segs: b.segs.filter((s) => !hidden.has(s.key)) }));
+  const withData = shown.filter((b) => b.segs.some((s) => s.value !== null && s.value !== 0));   // столбцы без данных (нет значений или все нули) не рисуем
   const has = withData.length > 0;
   const { zoom, setZoom } = useZoom(withData.length);
   const bars = zoomable ? withData.slice(zoom.start, zoom.start + zoom.count) : withData;
   const width = useWidth(box, has);
-  if (!has) return <p className="muted chart-empty">{empty}</p>;
+  const legendEl = <ul className="legend-list top">{legend.map((s) => <LegendToggle key={s.key} off={hidden.has(s.key)} onToggle={() => toggle(s.key)}><i className="sw" style={{ background: gradientCss(s.color) }} />{s.label}</LegendToggle>)}</ul>;
+  if (!has) return legend.length && hidden.size ? <div className="chart">{legendEl}<p className="muted chart-empty">Все ряды скрыты — нажмите на подпись в легенде</p></div> : <p className="muted chart-empty">{empty}</p>;
 
   const W = Math.max(width, bars.length * MIN_SLOT + PAD.l + PAD.r);
   const H = Math.round(Math.min(320, Math.max(200, W * 0.24)));      // высота растёт с шириной: пропорции сохраняются, график не вытягивается в «ленту»
@@ -40,12 +55,11 @@ export default function StackedBars({ bars: all, label, empty = "Нет данн
     const r = box.current?.getBoundingClientRect();
     if (r) setTip({ bar, seg, x: e.clientX - r.left, y: e.clientY - r.top });
   };
-  const legend = Array.from(new Map(withData.flatMap((b) => b.segs).map((s) => [s.key, s])).values());
   const gid = (key: string) => `${uid}g${legend.findIndex((l) => l.key === key)}`;
 
   return (
     <div className="chart" ref={box} onMouseLeave={() => setTip(null)}>
-      <ul className="legend-list top">{legend.map((s) => <li key={s.key}><i className="sw" style={{ background: gradientCss(s.color) }} />{s.label}</li>)}</ul>
+      {legendEl}
       <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="stacked" role="img" aria-label={label} preserveAspectRatio="xMidYMid meet">
         <defs>
           {legend.map((l, i) => (
@@ -81,6 +95,12 @@ export default function StackedBars({ bars: all, label, empty = "Нет данн
       {tip && (
         <div className="chart-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, (box.current?.clientWidth ?? 600) - 230), top: Math.max(0, tip.y - 12) }}>
           <b>{tip.bar.label}</b>{tip.bar.sublabel && <span className="muted"> · {tip.bar.sublabel}</span>}
+          {trend && (() => {                                       // динамика по периодам: изменение суммы столбца к предыдущему периоду
+            const i = withData.findIndex((b) => b.id === tip.bar.id);
+            const sum = (b: BarItem) => b.segs.reduce((a, x) => a + (x.value ?? 0), 0);
+            const d = i > 0 ? delta(sum(withData[i]), sum(withData[i - 1])) : null;
+            return d ? <div className="small">К прошлому периоду: <span className={`delta ${d.dir}`}>{d.text}</span></div> : null;
+          })()}
           <ul>
             {tip.bar.segs.filter((s) => s.value !== null).map((s) => {
               const sum = pos(tip.bar);

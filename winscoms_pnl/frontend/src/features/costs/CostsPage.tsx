@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import { api, ApiError } from "../../api/client";
 import type { Marketplace } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
+import CostImport from "../../components/CostImport";
 import { PageHeader } from "../../components/PageHeader";
 import { Button, Card, EmptyState, ErrorState, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
@@ -92,7 +92,7 @@ export default function CostsPage() {
     <>
       <PageHeader title="Себестоимость" subtitle="Себестоимость единицы товара по артикулу продавца (WB — артикул продавца, Ozon — offer_id)" />
       <Notice kind="info">
-        Цена действует с указанной даты (пусто — с начала) до следующей записи по тому же артикулу. В расчётах она доступна как поле <b>[_cost]</b>: например, себестоимость продаж — формула <code>SUM([_cost] * [quantity])</code> (добавляет администратор в «Расчётах»). Массовая загрузка — Excel на странице <Link to="/expenses?tab=costs">«Расходы и корректировки»</Link>.
+        Цена действует с указанной даты (пусто — с начала) до следующей записи по тому же артикулу. В расчётах она доступна как поле <b>[_cost]</b>: например, себестоимость продаж — формула <code>SUM([_cost] * [quantity])</code> (добавляет администратор в «Расчётах»). Массовое обновление — Excel-шаблоном в блоке ниже.
       </Notice>
       <div className="period-bar" role="group" aria-label="Фильтры себестоимости">
         <select aria-label="Маркетплейс" value={mp} onChange={(e) => setMp(e.target.value)}><option value="">Все маркетплейсы</option><option value="wildberries">Wildberries</option><option value="ozon">Ozon</option></select>
@@ -101,6 +101,7 @@ export default function CostsPage() {
         {list.data && <span className="muted">Артикулов: {items.length}{noPrice > 0 && !missing ? ` · без цены: ${noPrice}` : ""}</span>}
       </div>
       {canWrite && <Card title="Добавить артикул"><NewItem org={org} onSaved={list.reload} /></Card>}
+      <Card title="Обновить себестоимость через Excel-шаблон"><CostImport org={org} canWrite={canWrite} onDone={list.reload} /></Card>
       {list.loading && !list.data && <Spinner />}
       {list.error && <ErrorState message={list.error} onRetry={list.reload} />}
       {list.data && items.length === 0 && <EmptyState title={missing ? "У всех артикулов есть цена" : "Артикулов пока нет"} hint="Артикулы появляются из загруженных продаж; можно также добавить артикул вручную." />}

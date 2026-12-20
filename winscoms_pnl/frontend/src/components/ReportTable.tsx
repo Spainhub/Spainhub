@@ -2,6 +2,7 @@ import { useMemo, useState, type CSSProperties } from "react";
 import type { CalcValues } from "../api/types";
 import { formatCell } from "../utils/calcFormat";
 import { periodLabel } from "../utils/format";
+import { delta } from "../utils/delta";
 
 /** Таблица отчёта целиком из расчётных полей: период — в шапке (колонки), показатели — в строках.
  *  Первый столбец закреплён при горизонтальной прокрутке, шапка — при вертикальной. Ничего встроенного: состав строк,
@@ -9,6 +10,8 @@ import { periodLabel } from "../utils/format";
 export default function ReportTable({ data, label }: { data: CalcValues; label: string }) {
   const cols = useMemo(() => [...data.periods.filter((p) => data.fields.some((f) => f.row_style !== "header" && !f.error && f.values[p] != null && Number(f.values[p]) !== 0)), "total"], [data]);   // колонки без значений (пустые периоды) не показываем
   const [folded, setFolded] = useState<Set<string>>(new Set());
+  const [deltas, setDeltas] = useState(() => { try { return localStorage.getItem("winscoms.pnl-deltas") !== "off"; } catch { return true; } });
+  const switchDeltas = (v: boolean) => { setDeltas(v); try { localStorage.setItem("winscoms.pnl-deltas", v ? "on" : "off"); } catch { /* не критично */ } };
   /** Группа = строка и идущие за ней строки с большим уровнем; заголовок раздела (header) охватывает строки до следующего заголовка. */
   const ends = useMemo(() => {
     const out = new Map<string, number>();                        // код строки-родителя → индекс последней строки группы
@@ -29,12 +32,13 @@ export default function ReportTable({ data, label }: { data: CalcValues; label: 
   const toggle = (code: string) => setFolded((s) => { const n = new Set(s); if (n.has(code)) n.delete(code); else n.add(code); return n; });
   return (
     <>
-    {ends.size > 0 && (
-      <div className="rep-tools">
+    <div className="rep-tools">
+      <label className="check rep-delta-switch"><input type="checkbox" checked={deltas} onChange={(e) => switchDeltas(e.target.checked)} /> Изменение к предыдущему периоду</label>
+      {ends.size > 0 && <>
         <button type="button" className="btn" onClick={() => setFolded(new Set(ends.keys()))}>Свернуть все группы</button>
         <button type="button" className="btn" onClick={() => setFolded(new Set())} disabled={folded.size === 0}>Развернуть все</button>
-      </div>
-    )}
+      </>}
+    </div>
     <div className="table-wrap rep-wrap" role="region" aria-label={label} tabIndex={0}>
       <table className="rep">
         <thead>
@@ -63,7 +67,9 @@ export default function ReportTable({ data, label }: { data: CalcValues; label: 
                     const v = f.values[c];
                     if (v === null || v === undefined) return <td key={c} className="num muted">—</td>;
                     const { text, negative } = formatCell(v, f);
-                    return <td key={c} className={`num ${negative ? "neg" : ""}`}>{text}</td>;
+                    const prevCol = c === "total" ? undefined : cols[cols.indexOf(c) - 1];
+                    const d = deltas && prevCol && prevCol !== "total" ? delta(Number(v), f.values[prevCol] == null ? null : Number(f.values[prevCol]), f.output_type === "percent") : null;
+                    return <td key={c} className={`num ${negative ? "neg" : ""}`}>{text}{d && <span className={`delta ${d.dir}`} title="Изменение к предыдущему периоду">{d.text}</span>}</td>;
                   })}
               </tr>
             );

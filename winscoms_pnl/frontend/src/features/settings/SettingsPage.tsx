@@ -40,14 +40,13 @@ function Members({ org, selfId }: { org: string; selfId: string }) {
         ))}
       </div>
       <h3>Добавить коллегу</h3>
-      <form className="form-grid cols" onSubmit={add} aria-label="Новый участник">
+      <form className="form-grid cols members-form" onSubmit={add} aria-label="Новый участник">
         <Field label="Логин (email)"><input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required /></Field>
         <Field label="Пароль (от 12 символов)"><input type="password" autoComplete="new-password" minLength={12} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required /></Field>
         <Field label="Имя"><input value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} maxLength={200} /></Field>
-        <Field label="Права"><select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value as Role })}><option value="viewer">{ROLE_LABEL.viewer}</option><option value="member">{ROLE_LABEL.member}</option></select></Field>
+        <Field label="Права" hint={ROLE_HINT[f.role]}><select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value as Role })}><option value="viewer">{ROLE_LABEL.viewer}</option><option value="member">{ROLE_LABEL.member}</option></select></Field>
         <Button type="submit" variant="primary" disabled={busy}>Добавить</Button>
       </form>
-      <p className="muted small role-hint">{ROLE_HINT[f.role]}</p>
       {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
     </Card>
   );
@@ -66,7 +65,7 @@ function OrgName({ org, current }: { org: string; current: string }) {
   }
   return (
     <Card title="Название личного кабинета">
-      <form className="form-grid cols" onSubmit={save} aria-label="Название личного кабинета">
+      <form className="form-grid cols org-form" onSubmit={save} aria-label="Название личного кабинета">
         <Field label="Название" hint="Показывается в шапке слева от вашего логина"><input value={name} onChange={(e) => setName(e.target.value)} required maxLength={200} /></Field>
         <Button type="submit" variant="primary" disabled={!name.trim() || name.trim() === current}>Сохранить название</Button>
       </form>
