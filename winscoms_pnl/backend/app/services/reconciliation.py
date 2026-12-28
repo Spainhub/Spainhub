@@ -129,11 +129,14 @@ def render(payload: dict, rules: list[ReconciliationRule], ours: dict[int, Decim
     return items, info, lists
 
 
-def _ours_sum(rule: ReconciliationRule, raw: dict[str, Decimal], entries: dict[str, Decimal]) -> Decimal:
+def _ours_sum(rule: ReconciliationRule, raw: dict[str, Decimal], entries: dict[str, Decimal], accr: dict[str, Decimal] | None = None) -> Decimal:
     if rule.ours_kind == "raw_sum" and rule.ours_ref:
         x = raw.get(rule.ours_ref, Decimal(0))
     elif rule.ours_kind == "entry_sum" and rule.ours_ref:
         x = sum((entries.get(t.strip(), Decimal(0)) for t in rule.ours_ref.split(",")), Decimal(0))
+    elif rule.ours_kind == "accrual_sum" and rule.ours_ref:             # начисления Ozon по статьям суперадмина; «*» — все строки
+        a = accr or {}
+        x = sum(a.values(), Decimal(0)) if rule.ours_ref.strip() == "*" else sum((a.get(t.strip(), Decimal(0)) for t in rule.ours_ref.split(",")), Decimal(0))
     else:
         x = Decimal(0)
     return abs(x) if rule.ours_abs else x
@@ -174,7 +177,12 @@ async def compare(db: AsyncSession, org_id: uuid.UUID, d1: date, d2: date, accou
             SELECT line_type, coalesce(sum(amount), 0) FROM financial_entries
             WHERE organization_id = :o AND seller_account_id = :a AND entry_date BETWEEN :d1 AND :d2 GROUP BY line_type"""),
             {"o": org_id, "a": s.seller_account_id, "d1": s.period_from, "d2": s.period_to})).all()}
-        items, info, lists = render(p, oz_rules, {r.id: _ours_sum(r, {}, entries) for r in oz_rules})
+        accr = {r[0]: Decimal(r[1]) for r in (await db.execute(text("""
+            SELECT coalesce(m.class_code, '_none'), coalesce(sum(l.amount), 0) FROM accrual_lines l
+            LEFT JOIN accrual_line_map m ON m.marketplace = l.marketplace AND m.line_code = l.line_code
+            WHERE l.organization_id = :o AND l.seller_account_id = :a AND l.entry_date BETWEEN :d1 AND :d2 GROUP BY 1"""),
+            {"o": org_id, "a": s.seller_account_id, "d1": s.period_from, "d2": s.period_to})).all()} if any(r.ours_kind == "accrual_sum" for r in oz_rules) else {}
+        items, info, lists = render(p, oz_rules, {r.id: _ours_sum(r, {}, entries, accr) for r in oz_rules})
         cf = p.get("cashflows") or {}
         services_sum = sum((num(x.get("amount")) for x in (cf.get("services") or []) if isinstance(x, dict)), Decimal(0))
         computed = sum((num(dig(p, k)) for k in ("cashflows.sales.amount", "cashflows.sales.fee", "cashflows.returns.amount", "cashflows.returns.fee")), Decimal(0)) + services_sum

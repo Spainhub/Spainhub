@@ -191,3 +191,29 @@ async def test_admin_sees_raw_data_catalog_and_can_exclude_a_summary(world, make
     assert (await ca.put(f"{ADM}/raw/{sid}", headers=ha, json={"excluded": True})).status_code == 204
     assert (await c.get(url(world), headers=h, params=Q)).json()["wildberries"] == []        # исключённая сводка в сверку не попадает
     assert (await ca.get(f"{ADM}/raw", headers=ha, params={"source": "wb_report"})).json()["items"][0]["excluded"] is True    # но в списке остаётся
+
+
+async def test_ozon_balance_is_compared_with_accrual_lines(world, maker, fake):
+    from tests.test_calc_accruals_db import add_lines
+    c, h = world["ua"]
+    ca, ha, _ = world["admin"]
+    acc = await seed(maker, world["a"]["id"], "ozon", [])
+    async with maker() as db:
+        await set_rls_context(db, platform_admin=True)
+        await db.execute(text("UPDATE seller_accounts SET client_id = '123' WHERE id = :i"), {"i": acc})
+        await db.commit()
+    await add_lines(maker, world["a"]["id"], acc, [("type:1", "non_item", 700, None), ("type:2", "non_item", -10, None)])
+    mk = lambda code, ref: {"source": "ozon_balance", "code": code, "title": f"Начисления {code}", "kind": "compare", "theirs_path": "total.accrued",   # noqa: E731
+                            "ours_kind": "accrual_sum", "ours_ref": ref, "tolerance": "1"}
+    assert (await ca.post(f"{ADM}/rules", headers=ha, json=mk("acc_all", "*"))).status_code == 201
+    assert (await ca.post(f"{ADM}/rules", headers=ha, json=mk("acc_none", "_none"))).status_code == 201
+    assert (await ca.post(f"{ADM}/rules", headers=ha, json={**mk("acc_ads", "ads"), "source": "wb_report"})).status_code == 422      # начисления есть только у Ozon
+    cat = (await ca.get(f"{ADM}/catalog", headers=ha, params={"source": "ozon_balance"})).json()
+    assert "_none" in cat["accrual_classes"]
+    await c.post(url(world, "/refresh"), headers=h, json=BODY)
+    it = {i["code"]: i for i in (await c.get(url(world), headers=h, params=Q)).json()["ozon"][0]["items"]}
+    assert it["acc_all"]["status"] == "ok" and float(it["acc_all"]["ours"]) == 690           # 700 − 10 = «Начислено» по балансу
+    assert it["acc_none"]["status"] == "ok"                                                     # статьи не назначены → всё в «_none»
+    for r in (await ca.get(f"{ADM}/rules", headers=ha)).json():                               # правила глобальные — не оставляем их другим тестам
+        if r["code"] in ("acc_all", "acc_none"):
+            await ca.delete(f"{ADM}/rules/{r['id']}", headers=ha)

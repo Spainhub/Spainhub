@@ -26,8 +26,8 @@ class RuleIn(BaseModel):
     kind: str = Field(pattern="^(compare|info|list)$")
     theirs_path: str = Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$")
     agg: str = Field(default="number", pattern="^(number|sum|text)$")
-    ours_kind: str = Field(default="none", pattern="^(none|raw_sum|entry_sum)$")
-    ours_ref: str | None = Field(default=None, max_length=200, pattern=r"^[A-Za-z0-9_]+(,\s*[A-Za-z0-9_]+)*$")
+    ours_kind: str = Field(default="none", pattern="^(none|raw_sum|entry_sum|accrual_sum)$")
+    ours_ref: str | None = Field(default=None, max_length=200, pattern=r"^(\*|[A-Za-z0-9_]+(,\s*[A-Za-z0-9_]+)*)$")
     theirs_abs: bool = False
     ours_abs: bool = False
     tolerance: Decimal = Field(default=Decimal("1.00"), ge=0, le=1_000_000)
@@ -51,6 +51,10 @@ def _check(b: RuleIn) -> None:
         raise HTTPException(422, "Укажите поле или типы сумм для нашей стороны")
     if b.ours_kind == "raw_sum" and b.source != "wb_report":
         raise HTTPException(422, "Сумма по строкам отчёта доступна только для сводок Wildberries; для Ozon используйте типы сумм")
+    if b.ours_ref == "*" and b.ours_kind != "accrual_sum":
+        raise HTTPException(422, "«*» (все статьи) допустимо только для начислений")
+    if b.ours_kind == "accrual_sum" and b.source != "ozon_balance":
+        raise HTTPException(422, "Начисления есть только у Ozon")
 
 
 @router.get("/rules")
@@ -133,7 +137,8 @@ async def catalog(source: str = Query(pattern="^(wb_report|ozon_balance)$"), _: 
     if source in RAW_ENDPOINTS:
         raw_fields = [r[0] for r in (await db.execute(text("SELECT field FROM schema_fields WHERE endpoint = :e AND value_type IN ('int','float','str') ORDER BY field"), {"e": RAW_ENDPOINTS[source]})).all()]
     line_types = [r[0] for r in (await db.execute(text("SELECT DISTINCT line_type FROM financial_entries ORDER BY 1 LIMIT 200"))).all()]
-    return {"paths": sorted(paths.values(), key=lambda x: x["path"]), "raw_fields": raw_fields, "line_types": line_types}
+    classes = [r[0] for r in (await db.execute(text("SELECT code FROM accrual_classes ORDER BY position, code"))).all()] + ["_none"] if source == "ozon_balance" else []
+    return {"paths": sorted(paths.values(), key=lambda x: x["path"]), "raw_fields": raw_fields, "line_types": line_types, "accrual_classes": classes}
 
 
 @router.get("/raw")

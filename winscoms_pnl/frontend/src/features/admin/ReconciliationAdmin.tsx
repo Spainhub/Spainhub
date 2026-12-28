@@ -5,14 +5,14 @@ import { useAsync } from "../../hooks";
 import { formatDateTime } from "../../utils/format";
 
 type Source = "wb_report" | "ozon_balance";
-interface Rule { id: number; source: Source; code: string; title: string; kind: "compare" | "info" | "list"; theirs_path: string; agg: "number" | "sum" | "text"; ours_kind: "none" | "raw_sum" | "entry_sum"; ours_ref: string | null; theirs_abs: boolean; ours_abs: boolean; tolerance: string | number; hint: string | null; enabled: boolean; position: number }
-interface Catalog { paths: { path: string; type: string; sample: string | null; count: number }[]; raw_fields: string[]; line_types: string[] }
+interface Rule { id: number; source: Source; code: string; title: string; kind: "compare" | "info" | "list"; theirs_path: string; agg: "number" | "sum" | "text"; ours_kind: "none" | "raw_sum" | "entry_sum" | "accrual_sum"; ours_ref: string | null; theirs_abs: boolean; ours_abs: boolean; tolerance: string | number; hint: string | null; enabled: boolean; position: number }
+interface Catalog { paths: { path: string; type: string; sample: string | null; count: number }[]; raw_fields: string[]; line_types: string[]; accrual_classes?: string[] }
 interface Summary { id: number; org: string; account: string; account_id: string; external_id: string; period_from: string; period_to: string; fetched_at: string; excluded: boolean; payload: unknown }
 interface Rec { id: number; source_id: number; payload: Record<string, unknown>; entry_date: string | null; category: string | null; status: string | null }
 
 const SRC: Record<Source, string> = { wb_report: "Wildberries — отчёты", ozon_balance: "Ozon — баланс" };
 const KIND = { compare: "Сравнение", info: "Показать", list: "Список" } as const;
-const OURS = { none: "—", raw_sum: "Сумма поля строк отчёта", entry_sum: "Сумма по типам нормализации" } as const;
+const OURS = { none: "—", raw_sum: "Сумма поля строк отчёта", accrual_sum: "Начисления Ozon по статьям", entry_sum: "Сумма по типам нормализации" } as const;
 const blank = (source: Source): Omit<Rule, "id" | "position"> => ({ source, code: "", title: "", kind: "compare", theirs_path: "", agg: "number", ours_kind: "raw_sum", ours_ref: "", theirs_abs: false, ours_abs: false, tolerance: "1.00", hint: "", enabled: true });
 
 function RuleForm({ initial, id, onClose, onSaved }: { initial: Omit<Rule, "id" | "position">; id: number | null; onClose: () => void; onSaved: () => void }) {
@@ -26,7 +26,7 @@ function RuleForm({ initial, id, onClose, onSaved }: { initial: Omit<Rule, "id" 
     try { if (id) await api.put(`/admin/reconciliation/rules/${id}`, body); else await api.post("/admin/reconciliation/rules", body); onSaved(); onClose(); }
     catch (x) { setErr(x instanceof ApiError ? x.message : "Не удалось сохранить"); }
   }
-  const oursList = f.ours_kind === "raw_sum" ? cat.data?.raw_fields : cat.data?.line_types;
+  const oursList = f.ours_kind === "raw_sum" ? cat.data?.raw_fields : f.ours_kind === "accrual_sum" ? cat.data?.accrual_classes : cat.data?.line_types;
   return (
     <Modal title={id ? "Правило сверки" : "Новое правило сверки"} onClose={onClose}>
       <form className="form-grid" onSubmit={save} aria-label="Правило сверки">
@@ -54,8 +54,8 @@ function RuleForm({ initial, id, onClose, onSaved }: { initial: Omit<Rule, "id" 
         {f.kind === "compare" && <>
         <fieldset className="form-section"><legend>Наши данные</legend>
           <label>С чем сравнить у нас <select aria-label="Наша сторона" value={f.ours_kind} onChange={(e) => set({ ours_kind: e.target.value as Rule["ours_kind"] })}>
-            {f.source === "wb_report" && <option value="raw_sum">{OURS.raw_sum}</option>}<option value="entry_sum">{OURS.entry_sum}</option></select></label>
-          <label>{f.ours_kind === "raw_sum" ? "Поле строк отчёта" : "Типы сумм (через запятую)"}
+            {f.source === "wb_report" && <option value="raw_sum">{OURS.raw_sum}</option>}<option value="entry_sum">{OURS.entry_sum}</option>{f.source === "ozon_balance" && <option value="accrual_sum">{OURS.accrual_sum}</option>}</select></label>
+          <label>{f.ours_kind === "raw_sum" ? "Поле строк отчёта" : f.ours_kind === "accrual_sum" ? "Статьи начислений (через запятую, * — все)" : "Типы сумм (через запятую)"}
             <input aria-label="Наша ссылка" list="recon-ours" value={f.ours_ref ?? ""} onChange={(e) => set({ ours_ref: e.target.value })} required />
             <datalist id="recon-ours">{oursList?.map((x) => <option key={x} value={x} />)}</datalist></label>
           <div className="form-two">
