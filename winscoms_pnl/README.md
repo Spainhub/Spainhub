@@ -1,8 +1,8 @@
 # WINSCOMS
 
-SaaS для управленческого P&L по маркетплейсам (первый — Wildberries). Модульный монолит: FastAPI + PostgreSQL + React.
+SaaS для управленческого P&L по маркетплейсам (Wildberries, Ozon). Модульный монолит: FastAPI + PostgreSQL + React.
 
-Статус: **Stage 8** — авторизация и организации ([docs/auth.md](docs/auth.md)), подключение Wildberries и синхронизация ([docs/wb-integration.md](docs/wb-integration.md)), нормализация данных ([docs/financial-model.md](docs/financial-model.md)), движок P&L ([docs/pnl-engine.md](docs/pnl-engine.md)), несколько магазинов WB + Ozon и единый дашборд ([docs/multi-marketplace.md](docs/multi-marketplace.md)). Разбор реальных данных WB: [docs/wb-real-data-findings.md](docs/wb-real-data-findings.md). Интерфейс: [docs/frontend.md](docs/frontend.md).
+Статус: действующий пилот (v32) — Wildberries и Ozon (реализация, начисления, баланс, товары), конфигурируемые расчёты и отчёты, сверка, администрирование. Биллинга, регистрации и AI пока **нет**. Аудит, целевая архитектура и дорожная карта: **[docs/product-audit-2026-12.md](docs/product-audit-2026-12.md)**; расчёты: [docs/calculations.md](docs/calculations.md); авторизация: [docs/auth.md](docs/auth.md); Wildberries: [docs/wb-integration.md](docs/wb-integration.md).
 
 ## Администрирование и доступ
 
