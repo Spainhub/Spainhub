@@ -97,6 +97,23 @@ describe("вкладка «Расчёты»", () => {
     expect(screen.getByLabelText("Формула")).toHaveValue("[quantity]");
   });
 
+  it("«Что изменится»: показывает значения было/станет по периодам, ничего не сохраняет", async () => {
+    const { calls } = mockFetch({
+      ...routes([def()]),
+      [`POST ${A}/wildberries/validate`]: { ok: true, mode: "row", mode_hint: "Построчно", fields: ["quantity"], calcs: [] },
+      [`POST ${A}/wildberries/definitions/sales/impact`]: { periods: ["2026-07", "total"], dependents: [], changed: [{ code: "sales", name: "Продажи", edited: true, error: null, rows: { total: { old: "250.00", new: "150.00" } } }] },
+    });
+    await openTab();
+    await userEvent.click(await screen.findByRole("button", { name: "Продажи" }));
+    const btn = screen.getByRole("button", { name: "Что изменится" });
+    expect(btn).toBeDisabled();                                                                 // сначала нужно выбрать организацию для предпросмотра
+    await userEvent.selectOptions(screen.getByLabelText(/Предпросмотр на данных организации/), ORG);
+    await userEvent.click(screen.getByRole("button", { name: "Что изменится" }));
+    expect(await screen.findByText("250.00")).toBeInTheDocument();
+    expect(screen.getByText("150.00")).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === "PUT")).toHaveLength(0);
+  });
+
   it("вкладка доступна только в администрировании платформы", async () => {
     mockFetch({ ...routes(), "GET /api/v1/auth/me": me("admin", false) });
     renderApp("/admin");

@@ -258,6 +258,38 @@ async def update(report: str, code: str, body: DefUpdate, request: Request, ctx:
                             filters=None if body.filters is None else [f.model_dump() for f in body.filters])
 
 
+class ImpactIn(BaseModel):
+    org_id: uuid.UUID
+    date_from: date
+    date_to: date
+    granularity: str = "month"
+    expression: str = Field(max_length=2000)
+    output_type: str = "number"
+    filters: list[FilterIn] | None = Field(default=None, max_length=10)
+
+
+@admin_router.post("/{report}/definitions/{code}/impact")
+async def impact(report: str, code: str, body: ImpactIn, _: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    """Предпросмотр правки: что изменится в отчёте организации за период (ничего не сохраняется)."""
+    if (body.date_to - body.date_from).days > 800:
+        raise HTTPException(422, "Период не длиннее ~2 лет")
+    if body.granularity not in ("day", "week", "month", "quarter", "year", "total"):
+        raise HTTPException(422, "Недопустимая детализация")
+    return await svc.impact(db, org_id=body.org_id, report=report, code=code, expression=body.expression, output_type=body.output_type,
+                            filters=None if body.filters is None else [f.model_dump() for f in body.filters],
+                            d1=body.date_from, d2=body.date_to, granularity=body.granularity)
+
+
+class RollbackIn(BaseModel):
+    version: int = Field(ge=1)
+
+
+@admin_router.post("/{report}/definitions/{code}/rollback", response_model=DefOut)
+async def rollback(report: str, code: str, body: RollbackIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    await general_svc.guard(db, report, code)
+    return await svc.rollback(db, report=report, code=code, version=body.version, user_id=ctx.user.id, ip=client_ip(request))
+
+
 @admin_router.delete("/{report}/definitions/{code}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete(report: str, code: str, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
     await general_svc.guard(db, report, code)

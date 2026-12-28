@@ -305,7 +305,8 @@ async def _run(db: AsyncSession, report: str, items, defs, params: dict, granula
 
 async def evaluate(db: AsyncSession, *, org_id: uuid.UUID, report: str, d1: date, d2: date, granularity: str,
                    account_id: uuid.UUID | list[uuid.UUID] | None = None, codes: tuple[str, ...] | None = None,
-                   extra: tuple[str, str, str] | None = None, extra_filters: list | None = None, row_filters: list | None = None) -> dict:
+                   extra: tuple[str, str, str] | None = None, extra_filters: list | None = None, row_filters: list | None = None,
+                   override: dict[str, tuple[str, str, list]] | None = None) -> dict:
     """Значения активных расчётных полей отчёта по периодам. extra=(код, формула, тип) — несохранённое поле для предпросмотра.
 
     Нет строк данных в периоде → None («нет данных»), а не 0. Ошибка одного поля не мешает остальным."""
@@ -318,7 +319,9 @@ async def evaluate(db: AsyncSession, *, org_id: uuid.UUID, report: str, d1: date
     compiled: dict[str, tuple[object, str]] = {}
     meta: list[dict] = []
     errors: dict[str, str] = {}
-    sources = [(d.code, d.name, d.expression, d.output_type, display_of(d), d.filters or []) for d in all_defs]
+    ov = override or {}                                           # код → (формула, тип, условия): несохранённая правка существующего поля
+    sources = [(d.code, d.name, *(ov[d.code][:2] if d.code in ov else (d.expression, d.output_type)), display_of(d),
+                ov[d.code][2] if d.code in ov else d.filters or []) for d in all_defs]
     if extra:
         sources.append((extra[0], extra[0], extra[1], extra[2], clean_display(None), extra_filters or []))
     for code, name, expr, otype, disp, flt in sources:
@@ -388,3 +391,47 @@ async def field_values(db: AsyncSession, report: str, key: str, q: str = "", lim
         "WHERE v IS NOT NULL AND v <> '' AND (:q = '' OR v ILIKE '%' || :q || '%') ORDER BY n DESC, v LIMIT :lim"),
         {"path": key.split("."), "mp": report, "q": q.strip()[:100], "lim": min(max(limit, 1), 200)})).scalars().all()
     return [str(v) for v in rows]
+
+
+# ------------------------- влияние правки и откат -------------------------
+async def impact(db: AsyncSession, *, org_id: uuid.UUID, report: str, code: str, expression: str, output_type: str, filters: list | None,
+                 d1: date, d2: date, granularity: str = "month") -> dict:
+    """Что изменится в отчёте, если применить правку: значения «было/стало» по периодам для самого поля и всех, кто на него ссылается.
+    Ничего не сохраняет. Возвращает только изменившиеся поля."""
+    check_report(report)
+    f = await get(db, report, code)
+    if f.row_style == "header":
+        raise HTTPException(422, "У заголовка раздела нет формулы")
+    v = await validate(db, report, expression, code=code)
+    if not v["ok"]:
+        raise HTTPException(422, detail={"message": v["error"]["message"], "pos": v["error"].get("pos")})
+    flt = clean_filters(filters, await catalog_for(db, report, fresh=True)) if filters is not None else (f.filters or [])
+    base = await evaluate(db, org_id=org_id, report=report, d1=d1, d2=d2, granularity=granularity)
+    new = await evaluate(db, org_id=org_id, report=report, d1=d1, d2=d2, granularity=granularity, override={code: (expression.strip(), output_type, flt)})
+    new_by = {x["code"]: x for x in new["fields"]}
+    changed = []
+    for old in base["fields"]:
+        nw = new_by.get(old["code"])
+        if nw is None or old.get("row_style") == "header":
+            continue
+        rows = {p: {"old": old["values"].get(p), "new": nw["values"].get(p)} for p in [*base["periods"], "total"]
+                if old["values"].get(p) != nw["values"].get(p)}
+        if rows or old.get("error") != nw.get("error"):
+            changed.append({"code": old["code"], "name": old["name"], "edited": old["code"] == code, "rows": rows,
+                            "error": nw.get("error")})
+    return {"periods": [*base["periods"], "total"], "changed": changed, "dependents": await dependents(db, report, code)}
+
+
+async def rollback(db: AsyncSession, *, report: str, code: str, version: int, user_id, ip) -> CalculationField:
+    """Вернуть определение к состоянию версии `version`: создаётся НОВАЯ версия с прежним содержимым (журнал не переписывается)."""
+    row = (await db.execute(select(CalculationFieldVersion).where(
+        CalculationFieldVersion.report == report, CalculationFieldVersion.code == code, CalculationFieldVersion.version == version,
+        CalculationFieldVersion.action != "delete").order_by(CalculationFieldVersion.id.desc()).limit(1))).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(404, "Такой версии нет")
+    disp = dict(row.display or {})
+    filters = disp.pop("filters", [])
+    f = await update(db, report=report, code=code, name=row.name, expression=row.expression, output_type=row.output_type,
+                     is_active=row.is_active, position=None, user_id=user_id, ip=ip, display=disp, filters=filters)
+    audit.record(db, "calculation.rolled_back", actor=user_id, ip=ip, report=report, code=code, to_version=version, new_version=f.version)
+    return f

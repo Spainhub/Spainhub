@@ -722,3 +722,32 @@ async def test_calc_health_reports_duplicates_missing_formulas_and_unused_hidden
     assert h["ok"] is True and h["issues"] == []
     c, _ = world["ua"]
     assert (await c.get(f"{A}/health")).status_code == 403                                            # только администратор платформы
+
+
+async def test_impact_preview_shows_changes_without_saving_and_rollback_restores(world, maker):
+    org = world["a"]["id"]
+    await seed(maker, org, "wildberries", [P(100, 2), P(50, 1)])
+    ac, ah, _ = world["admin"]
+    assert (await define(world, "revenue", "[retailPriceWithDisc] * [quantity]", otype="currency")).status_code == 201
+    assert (await define(world, "half", "{revenue} / 2", otype="currency")).status_code == 201
+    body = {"org_id": org, "date_from": "2026-07-01", "date_to": "2026-07-31", "granularity": "total", "expression": "[retailPriceWithDisc]", "output_type": "currency"}
+    r = await ac.post(f"{A}/wildberries/definitions/revenue/impact", headers=ah, json=body)
+    assert r.status_code == 200, r.text
+    ch = {c["code"]: c for c in r.json()["changed"]}
+    assert ch["revenue"]["edited"] is True and ch["revenue"]["rows"]["total"] == {"old": "250.00", "new": "150.00"}
+    assert ch["half"]["rows"]["total"] == {"old": "125.00", "new": "75.00"}          # зависимое поле пересчитано автоматически
+    assert r.json()["dependents"] == ["half"]
+    saved = (await ac.get(f"{A}/wildberries/definitions")).json()
+    assert {d["code"]: d["expression"] for d in saved}["revenue"] == "[retailPriceWithDisc] * [quantity]"   # предпросмотр ничего не сохранил
+    bad = await ac.post(f"{A}/wildberries/definitions/revenue/impact", headers=ah, json={**body, "expression": "[nope]"})
+    assert bad.status_code == 422
+
+    up = await ac.put(f"{A}/wildberries/definitions/revenue", headers=ah, json={"name": "revenue", "expression": "[retailPriceWithDisc]", "output_type": "currency"})
+    assert up.status_code == 200 and up.json()["version"] == 2
+    rb = await ac.post(f"{A}/wildberries/definitions/revenue/rollback", headers=ah, json={"version": 1})
+    assert rb.status_code == 200 and rb.json()["expression"] == "[retailPriceWithDisc] * [quantity]" and rb.json()["version"] == 3
+    vers = (await ac.get(f"{A}/wildberries/definitions/revenue/versions")).json()
+    assert [v["version"] for v in vers][:3] == [3, 2, 1]                                  # журнал не переписан, откат — новая версия
+    assert (await ac.post(f"{A}/wildberries/definitions/revenue/rollback", headers=ah, json={"version": 99})).status_code == 404
+    c, h = world["ua"]
+    assert (await c.post(f"{A}/wildberries/definitions/revenue/rollback", headers=h, json={"version": 1})).status_code == 403

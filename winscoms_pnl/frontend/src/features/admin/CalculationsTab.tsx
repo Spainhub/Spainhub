@@ -180,6 +180,7 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState("");
   const [org, setOrg] = useState("");
+  const [impact, setImpact] = useState<{ changed: { code: string; name: string; edited: boolean; rows: Record<string, { old: string | null; new: string | null }> }[] } | null>(null);
   const [history, setHistory] = useState<CalcVersion[] | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const today = isoDate(new Date());
@@ -223,6 +224,14 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
       else await api.put(`${base}/definitions/${d.code}`, { name: d.name.trim(), expression: header ? "" : d.expression, output_type, is_active: d.is_active, display, filters });
       onSaved(`Поле «${d.name.trim()}» сохранено`);
     } catch (x) { setErr(x instanceof ApiError ? x.message : "Не удалось сохранить"); } finally { setBusy(false); }
+  }
+  async function showImpact() {
+    setErr(null);
+    const to = new Date(), from = new Date(Date.now() - 90 * 86400_000), iso = (x: Date) => x.toISOString().slice(0, 10);
+    try {
+      const filters = d.filters.filter((f) => f.field && f.value.trim());
+      setImpact(await api.post(`${base}/definitions/${d.code}/impact`, { org_id: org, date_from: iso(from), date_to: iso(to), granularity: "month", expression: d.expression, output_type: d.output_type, filters }));
+    } catch (x) { setErr(x instanceof ApiError ? x.message : "Не удалось рассчитать влияние"); }
   }
   async function remove() {
     if (!window.confirm(`Удалить «${d.name}»? История изменений сохранится.`)) return;
@@ -336,8 +345,19 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
       <div className="form-actions calc-actions">
         {!d.isNew && <Button variant="ghost" onClick={async () => { try { setHistory(await api.get<CalcVersion[]>(`${base}/definitions/${d.code}/versions`)); } catch (x) { setErr(x instanceof ApiError ? x.message : "Ошибка"); } }}>История изменений</Button>}
         {!d.isNew && <Button variant="danger" disabled={busy} onClick={remove}>Удалить</Button>}
+        {!d.isNew && !header && <Button variant="ghost" disabled={!org || !d.expression.trim()} title={org ? undefined : "Выберите организацию в блоке предпросмотра"} onClick={showImpact}>Что изменится</Button>}
         <Button variant="primary" disabled={!canSave} onClick={save}>{busy ? "Сохраняем…" : "Сохранить"}</Button>
       </div>
+      {impact && (
+        <Modal title="Что изменится в отчёте" onClose={() => setImpact(null)} wide>
+          <p className="muted small">Организация выбрана в блоке предпросмотра, период — последние 90 дней по месяцам. Ничего не сохранено.</p>
+          {impact.changed.length === 0 ? <Notice kind="ok">Значения за период не изменятся.</Notice> : (
+            <div className="table-wrap"><table className="plain"><thead><tr><th>Показатель</th><th>Период</th><th className="num">Было</th><th className="num">Станет</th></tr></thead><tbody>
+              {impact.changed.flatMap((c) => Object.entries(c.rows).map(([p, v]) => <tr key={c.code + p}><td>{c.name}{c.edited ? " (правка)" : ""}</td><td>{p === "total" ? "Итого" : p}</td><td className="num">{v.old ?? "—"}</td><td className="num">{v.new ?? "—"}</td></tr>))}
+            </tbody></table></div>
+          )}
+        </Modal>
+      )}
       {history && (
         <Modal title={`История: ${d.name}`} onClose={() => setHistory(null)} wide>
           <div className="table-wrap"><table className="plain"><thead><tr><th>Версия</th><th>Действие</th><th>Когда</th><th>Формула</th><th>Статус</th><th /></tr></thead><tbody>
