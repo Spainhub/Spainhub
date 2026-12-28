@@ -182,6 +182,8 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
   const [org, setOrg] = useState("");
   const [impact, setImpact] = useState<{ changed: { code: string; name: string; edited: boolean; rows: Record<string, { old: string | null; new: string | null }> }[] } | null>(null);
   const [history, setHistory] = useState<CalcVersion[] | null>(null);
+  const [note, setNote] = useState("");                                 // комментарий к версии (черновик и публикация)
+  const [pending, setPending] = useState<{ payload: Record<string, unknown>; comment: string | null; updated_at: string } | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const today = isoDate(new Date());
   const header = d.row_style === "header";
@@ -221,9 +223,35 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
       const { output_type, ...display } = disp;
       const filters = header ? [] : d.filters.filter((f) => f.field && f.value.trim());
       if (d.isNew) await api.post(`${base}/definitions`, { code: d.code, name: d.name.trim(), expression: header ? "" : d.expression, output_type, is_active: d.is_active, ...display, filters });
-      else await api.put(`${base}/definitions/${d.code}`, { name: d.name.trim(), expression: header ? "" : d.expression, output_type, is_active: d.is_active, display, filters });
+      else await api.put(`${base}/definitions/${d.code}`, { name: d.name.trim(), expression: header ? "" : d.expression, output_type, is_active: d.is_active, display, filters, comment: note.trim() || undefined });
       onSaved(`Поле «${d.name.trim()}» сохранено`);
     } catch (x) { setErr(x instanceof ApiError ? x.message : "Не удалось сохранить"); } finally { setBusy(false); }
+  }
+  useEffect(() => {
+    setPending(null);
+    if (d.isNew) return;
+    api.get<typeof pending>(`${base}/definitions/${d.code}/draft`).then(setPending).catch(() => setPending(null));
+  }, [base, d.code, d.isNew]);
+  const body = () => {
+    const { output_type, ...display } = displayOf(d);
+    return { name: d.name.trim(), expression: header ? "" : d.expression, output_type, is_active: d.is_active, display, filters: header ? [] : d.filters.filter((f) => f.field && f.value.trim()), comment: note.trim() || undefined };
+  };
+  async function saveDraft() {
+    setBusy(true); setErr(null);
+    try { setPending(await api.put(`${base}/definitions/${d.code}/draft`, body())); } catch (x) { setErr(x instanceof ApiError ? x.message : "Не удалось сохранить черновик"); } finally { setBusy(false); }
+  }
+  async function publishDraft() {
+    setBusy(true); setErr(null);
+    try { await api.post(`${base}/definitions/${d.code}/draft/publish`, { comment: note.trim() || undefined }); onSaved(`Черновик «${d.name.trim()}» опубликован`); } catch (x) { setErr(x instanceof ApiError ? x.message : "Не удалось опубликовать"); } finally { setBusy(false); }
+  }
+  async function discardDraft() {
+    try { await api.del(`${base}/definitions/${d.code}/draft`); setPending(null); } catch (x) { setErr(x instanceof ApiError ? x.message : "Не удалось отбросить"); }
+  }
+  function loadDraft() {
+    if (!pending) return;
+    const p = pending.payload as { name: string; expression: string; output_type: CalcOutput; is_active: boolean; display?: Partial<CalcDisplay>; filters?: CalcFilter[] };
+    setD((x) => ({ ...x, name: p.name, expression: p.expression, output_type: p.output_type, is_active: p.is_active, ...(p.display ?? {}), filters: (p.filters ?? []).map((f) => ({ ...f })) }));
+    setNote(pending.comment ?? "");
   }
   async function showImpact() {
     setErr(null);
@@ -341,12 +369,18 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
         {!header && <p className="muted small calc-sample">Так будет выглядеть −1 234,5: <b className={sample.negative ? "neg" : ""}>{sample.text}</b></p>}
       </fieldset>
 
+      {pending && <Notice kind="warn">Есть неопубликованный черновик от {formatDateTime(pending.updated_at)}{pending.comment ? `: ${pending.comment}` : ""}. Отчёты его пока не учитывают.{" "}
+        <button type="button" className="link-btn" onClick={loadDraft}>Открыть в редакторе</button>{" "}
+        <button type="button" className="link-btn" disabled={busy} onClick={publishDraft}>Опубликовать черновик</button>{" "}
+        <button type="button" className="link-btn" onClick={discardDraft}>Отбросить</button></Notice>}
+      {!d.isNew && !header && <Field label="Комментарий к версии"><input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="Что и зачем меняете (необязательно)" /></Field>}
       {err && <Notice kind="error">{err}</Notice>}
       <div className="form-actions calc-actions">
         {!d.isNew && <Button variant="ghost" onClick={async () => { try { setHistory(await api.get<CalcVersion[]>(`${base}/definitions/${d.code}/versions`)); } catch (x) { setErr(x instanceof ApiError ? x.message : "Ошибка"); } }}>История изменений</Button>}
         {!d.isNew && <Button variant="danger" disabled={busy} onClick={remove}>Удалить</Button>}
         {!d.isNew && !header && <Button variant="ghost" disabled={!org || !d.expression.trim()} title={org ? undefined : "Выберите организацию в блоке предпросмотра"} onClick={showImpact}>Что изменится</Button>}
-        <Button variant="primary" disabled={!canSave} onClick={save}>{busy ? "Сохраняем…" : "Сохранить"}</Button>
+        {!d.isNew && !header && <Button disabled={!canSave} onClick={saveDraft} title="Не меняет отчёты, пока черновик не опубликован">Сохранить черновик</Button>}
+        <Button variant="primary" disabled={!canSave} onClick={save}>{busy ? "Сохраняем…" : d.isNew ? "Сохранить" : "Опубликовать"}</Button>
       </div>
       {impact && (
         <Modal title="Что изменится в отчёте" onClose={() => setImpact(null)} wide>
@@ -361,7 +395,7 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
       {history && (
         <Modal title={`История: ${d.name}`} onClose={() => setHistory(null)} wide>
           <div className="table-wrap"><table className="plain"><thead><tr><th>Версия</th><th>Действие</th><th>Когда</th><th>Формула</th><th>Статус</th><th /></tr></thead><tbody>
-            {history.map((h) => <tr key={h.version + h.action}><td>v{h.version}</td><td>{{ create: "создано", update: "изменено", delete: "удалено" }[h.action]}</td><td>{formatDateTime(h.changed_at)}</td><td className="small calc-expr">{h.expression}</td><td>{h.is_active ? "включено" : "выключено"}</td>
+            {history.map((h) => <tr key={h.version + h.action}><td>v{h.version}</td><td>{{ create: "создано", update: "изменено", delete: "удалено" }[h.action]}{h.comment && <div className="muted small">{h.comment}</div>}</td><td>{formatDateTime(h.changed_at)}</td><td className="small calc-expr">{h.expression}</td><td>{h.is_active ? "включено" : "выключено"}</td>
               <td>{h.action !== "delete" && <button type="button" className="link-btn" onClick={() => { setD((x) => ({ ...x, name: h.name, expression: h.expression, output_type: h.output_type, is_active: h.is_active, ...(h.display ?? {}), filters: (h.display?.filters ?? x.filters).map((f) => ({ ...f })) })); setHistory(null); setErr(null); }}>Вернуть в редактор</button>}</td></tr>)}
           </tbody></table></div>
         </Modal>

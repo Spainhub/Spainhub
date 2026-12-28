@@ -88,8 +88,8 @@ describe("вкладка «Расчёты»", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Продажи" }));
     expect(screen.getByLabelText(/^Код/)).toBeDisabled();
     await userEvent.type(screen.getByLabelText("Формула"), " + 1");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Сохранить" })).toBeEnabled());
-    await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Опубликовать" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Опубликовать" }));
     expect(await screen.findByText(/Циклическая ссылка/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "История изменений" }));
     expect(await screen.findByText("создано")).toBeInTheDocument();
@@ -112,6 +112,28 @@ describe("вкладка «Расчёты»", () => {
     expect(await screen.findByText("250.00")).toBeInTheDocument();
     expect(screen.getByText("150.00")).toBeInTheDocument();
     expect(calls.filter((c) => c.method === "PUT")).toHaveLength(0);
+  });
+
+  it("черновик: сохраняется отдельно от публикации, виден в редакторе и публикуется с комментарием", async () => {
+    const { calls } = mockFetch({
+      ...routes([def()]),
+      [`POST ${A}/wildberries/validate`]: { ok: true, mode: "row", mode_hint: "Построчно", fields: ["quantity"], calcs: [] },
+      [`GET ${A}/wildberries/definitions/sales/draft`]: { base_version: 1, comment: "новая логика", updated_at: "2026-07-02T10:00:00Z", payload: { name: "Продажи", expression: "[quantity] * 2", output_type: "number", is_active: true } },
+      [`PUT ${A}/wildberries/definitions/sales/draft`]: { base_version: 1, comment: "c", updated_at: "2026-07-03T10:00:00Z", payload: {} },
+      [`POST ${A}/wildberries/definitions/sales/draft/publish`]: def({ version: 2 }),
+    });
+    await openTab();
+    await userEvent.click(await screen.findByRole("button", { name: "Продажи" }));
+    expect(await screen.findByText(/Есть неопубликованный черновик/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Открыть в редакторе" }));
+    expect(screen.getByLabelText("Формула")).toHaveValue("[quantity] * 2");
+    await userEvent.type(screen.getByLabelText("Комментарий к версии"), "c");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Сохранить черновик" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить черновик" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PUT" && c.url.pathname.endsWith("/draft"))).toBe(true));
+    expect(calls.some((c) => c.method === "PUT" && c.url.pathname.endsWith("/definitions/sales"))).toBe(false);      // отчёты не затронуты
+    await userEvent.click(screen.getByRole("button", { name: "Опубликовать черновик" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.pathname.endsWith("/draft/publish"))).toBe(true));
   });
 
   it("вкладка доступна только в администрировании платформы", async () => {

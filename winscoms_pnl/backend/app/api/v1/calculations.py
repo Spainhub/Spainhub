@@ -65,6 +65,7 @@ class DefUpdate(BaseModel):
     position: int | None = None
     display: DisplayIn | None = None
     filters: list[FilterIn] | None = Field(default=None, max_length=10)
+    comment: str | None = Field(default=None, max_length=500)
 
 
 class FilterDefIn(BaseModel):
@@ -131,6 +132,7 @@ class VersionOut(BaseModel):
     output_type: str
     is_active: bool
     display: dict | None = None
+    comment: str | None = None
     changed_by: uuid.UUID | None
     changed_at: datetime
 
@@ -255,7 +257,7 @@ async def update(report: str, code: str, body: DefUpdate, request: Request, ctx:
     return await svc.update(db, report=report, code=code, name=body.name, expression=body.expression, output_type=body.output_type,
                             is_active=body.is_active, position=body.position, user_id=ctx.user.id, ip=client_ip(request),
                             display=body.display.model_dump() if body.display else None,
-                            filters=None if body.filters is None else [f.model_dump() for f in body.filters])
+                            filters=None if body.filters is None else [f.model_dump() for f in body.filters], comment=body.comment)
 
 
 class ImpactIn(BaseModel):
@@ -288,6 +290,54 @@ class RollbackIn(BaseModel):
 async def rollback(report: str, code: str, body: RollbackIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
     await general_svc.guard(db, report, code)
     return await svc.rollback(db, report=report, code=code, version=body.version, user_id=ctx.user.id, ip=client_ip(request))
+
+
+class DraftOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    base_version: int
+    payload: dict
+    comment: str | None = None
+    created_by: uuid.UUID | None = None
+    updated_at: datetime
+
+
+class PublishIn(BaseModel):
+    comment: str | None = Field(default=None, max_length=500)
+
+
+@admin_router.get("/{report}/drafts")
+async def list_drafts(report: str, _: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    svc.check_report(report)
+    from sqlalchemy import select
+    from app.models import CalculationDraft
+    return [r for r in (await db.execute(select(CalculationDraft.code).where(CalculationDraft.report == report))).scalars()]
+
+
+@admin_router.get("/{report}/definitions/{code}/draft", response_model=DraftOut | None)
+async def get_draft(report: str, code: str, _: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    svc.check_report(report)
+    return await svc.draft_get(db, report, code)
+
+
+@admin_router.put("/{report}/definitions/{code}/draft", response_model=DraftOut)
+async def save_draft(report: str, code: str, body: DefUpdate, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    await general_svc.guard(db, report, code)
+    return await svc.draft_save(db, report=report, code=code, name=body.name, expression=body.expression, output_type=body.output_type, is_active=body.is_active,
+                                display=body.display.model_dump() if body.display else None,
+                                filters=None if body.filters is None else [f.model_dump() for f in body.filters], comment=body.comment,
+                                user_id=ctx.user.id, ip=client_ip(request))
+
+
+@admin_router.delete("/{report}/definitions/{code}/draft", status_code=status.HTTP_204_NO_CONTENT)
+async def discard_draft(report: str, code: str, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    await svc.draft_discard(db, report=report, code=code, user_id=ctx.user.id, ip=client_ip(request))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@admin_router.post("/{report}/definitions/{code}/draft/publish", response_model=DefOut)
+async def publish_draft(report: str, code: str, body: PublishIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    await general_svc.guard(db, report, code)
+    return await svc.draft_publish(db, report=report, code=code, comment=body.comment, user_id=ctx.user.id, ip=client_ip(request))
 
 
 @admin_router.delete("/{report}/definitions/{code}", status_code=status.HTTP_204_NO_CONTENT)

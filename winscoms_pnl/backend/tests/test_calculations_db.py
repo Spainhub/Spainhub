@@ -790,3 +790,36 @@ async def test_trace_rows_sum_to_cell_value_and_respect_tenancy(world, maker):
     assert (await c.get(url, params={**q, "marketplace": "all", "code": "revenue"})).status_code == 422
     other = await c.get(f"/api/v1/orgs/{b}/reports/calculations/trace", params={**q, "code": "revenue"})
     assert other.status_code in (403, 404)
+
+
+async def test_draft_does_not_change_reports_until_published(world, maker):
+    org = world["a"]["id"]
+    await seed(maker, org, "wildberries", [P(100, 2), P(50, 1)])
+    ac, ah, _ = world["admin"]
+    assert (await define(world, "revenue", "[retailPriceWithDisc] * [quantity]", otype="currency")).status_code == 201
+    D = f"{A}/wildberries/definitions/revenue/draft"
+    body = {"name": "Выручка", "expression": "[retailPriceWithDisc]", "output_type": "currency", "comment": "без количества"}
+    assert (await ac.get(D)).json() is None
+    r = await ac.put(D, headers=ah, json=body)
+    assert r.status_code == 200 and r.json()["base_version"] == 1 and r.json()["payload"]["expression"] == "[retailPriceWithDisc]"
+    assert (await ac.get(f"{A}/wildberries/drafts")).json() == ["revenue"]
+    assert (await values(world, world["a"]))[0]["revenue"]["values"]["total"] == "250.00"          # отчёт не изменился
+    bad = await ac.put(D, headers=ah, json={**body, "expression": "[nope]"})
+    assert bad.status_code == 422                                                               # черновик проверяется так же, как публикация
+    assert (await ac.get(D)).json()["payload"]["expression"] == "[retailPriceWithDisc]"          # плохая правка черновик не затёрла
+
+    pub = await ac.post(f"{D}/publish", headers=ah, json={"comment": "согласовано с финансистом"})
+    assert pub.status_code == 200 and pub.json()["version"] == 2 and pub.json()["expression"] == "[retailPriceWithDisc]"
+    assert (await values(world, world["a"]))[0]["revenue"]["values"]["total"] == "150.00"
+    assert (await ac.get(D)).json() is None
+    v = (await ac.get(f"{A}/wildberries/definitions/revenue/versions")).json()[0]
+    assert v["version"] == 2 and v["comment"] == "согласовано с финансистом"
+    assert (await ac.post(f"{D}/publish", headers=ah, json={})).status_code == 404                # публиковать нечего
+
+    # конфликт: поле изменили после снятия черновика
+    await ac.put(D, headers=ah, json={**body, "expression": "[quantity]"})
+    await ac.put(f"{A}/wildberries/definitions/revenue", headers=ah, json={"name": "Выручка", "expression": "[forPay]", "output_type": "currency"})
+    assert (await ac.post(f"{D}/publish", headers=ah, json={})).status_code == 409
+    assert (await ac.delete(D, headers=ah)).status_code == 204 and (await ac.delete(D, headers=ah)).status_code == 404
+    c, h = world["ua"]
+    assert (await c.put(D, headers=h, json=body)).status_code == 403

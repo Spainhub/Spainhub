@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.calc import catalog as cat
 from app.calc.compile import ACCRUAL_ROWS_SQL, Ctx, build_query, check_sources, detect_cycle
 from app.calc.expr import OUTPUT_TYPES, CalcError, FieldInfo, analyze, dependencies, parse
-from app.models import CalculationField, CalculationFieldVersion
+from app.models import CalculationDraft, CalculationField, CalculationFieldVersion
 from app.services import audit
 
 MAX_FIELDS_PER_REPORT = 100
@@ -154,10 +154,10 @@ async def validate(db: AsyncSession, report: str, expression: str, *, code: str 
             else "По итогам: столбцы заменяются суммами за период, затем считается формула"}
 
 
-def _snapshot(db: AsyncSession, f: CalculationField, action: str, user_id) -> None:
+def _snapshot(db: AsyncSession, f: CalculationField, action: str, user_id, comment: str | None = None) -> None:
     db.add(CalculationFieldVersion(
         field_id=f.id, report=f.report, code=f.code, version=f.version, action=action, name=f.name, expression=f.expression,
-        output_type=f.output_type, is_active=f.is_active, display={**display_of(f), "filters": f.filters or []}, changed_by=user_id))
+        output_type=f.output_type, is_active=f.is_active, display={**display_of(f), "filters": f.filters or []}, changed_by=user_id, comment=(comment or None) and comment.strip()[:500]))
 
 
 async def _validated(db, report, code, expression, is_active) -> None:
@@ -212,7 +212,8 @@ async def dependents(db: AsyncSession, report: str, code: str) -> list[str]:
 
 
 async def update(db: AsyncSession, *, report: str, code: str, name: str, expression: str, output_type: str, is_active: bool,
-                 position: int | None, user_id, ip, display: dict | None = None, filters: list | None = None) -> CalculationField:
+                 position: int | None, user_id, ip, display: dict | None = None, filters: list | None = None,
+                 comment: str | None = None) -> CalculationField:
     check_report(report)
     f = await get(db, report, code)
     _check_meta(None, name, output_type)
@@ -250,7 +251,7 @@ async def update(db: AsyncSession, *, report: str, code: str, name: str, express
     f.updated_at = func.now()
     await db.flush()
     await db.refresh(f)
-    _snapshot(db, f, "update", user_id)
+    _snapshot(db, f, "update", user_id, comment)
     audit.record(db, "calculation.updated", actor=user_id, ip=ip, report=report, code=code, version=f.version)
     return f
 
@@ -512,3 +513,59 @@ def _dig(payload, key: str):
 def fields_in_ast(ast) -> list[str]:
     from app.calc.compile import fields_in
     return [n for n in fields_in(ast) if n != "_cost"]
+
+
+# ------------------------------ черновики ------------------------------
+async def draft_get(db: AsyncSession, report: str, code: str) -> CalculationDraft | None:
+    return (await db.execute(select(CalculationDraft).where(CalculationDraft.report == report, CalculationDraft.code == code))).scalar_one_or_none()
+
+
+async def draft_save(db: AsyncSession, *, report: str, code: str, name: str, expression: str, output_type: str, is_active: bool,
+                     display: dict | None, filters: list | None, comment: str | None, user_id, ip) -> CalculationDraft:
+    """Сохраняет правку как черновик: формула проверяется так же, как при публикации, но отчёты не меняются."""
+    check_report(report)
+    f = await get(db, report, code)
+    _check_meta(None, name, output_type)
+    disp = clean_display(display if display is not None else display_of(f))
+    if disp["row_style"] == "header":
+        expression, flt = "", []
+    else:
+        if not expression.strip():
+            raise HTTPException(422, "Введите формулу")
+        await _validated(db, report, code, expression, True)
+        flt = clean_filters(filters, await catalog_for(db, report, fresh=True)) if filters is not None else (f.filters or [])
+    payload = {"name": name.strip(), "expression": expression.strip(), "output_type": output_type, "is_active": is_active, "display": disp, "filters": flt}
+    d = await draft_get(db, report, code)
+    if d is None:
+        d = CalculationDraft(report=report, code=code, base_version=f.version, payload=payload, comment=(comment or None), created_by=user_id)
+        db.add(d)
+    else:
+        d.payload, d.comment, d.base_version, d.created_by, d.updated_at = payload, (comment or None), f.version, user_id, func.now()
+    await db.flush()
+    await db.refresh(d)
+    audit.record(db, "calculation.draft_saved", actor=user_id, ip=ip, report=report, code=code)
+    return d
+
+
+async def draft_discard(db: AsyncSession, *, report: str, code: str, user_id, ip) -> None:
+    d = await draft_get(db, report, code)
+    if d is None:
+        raise HTTPException(404, "Черновика нет")
+    await db.delete(d)
+    audit.record(db, "calculation.draft_discarded", actor=user_id, ip=ip, report=report, code=code)
+
+
+async def draft_publish(db: AsyncSession, *, report: str, code: str, comment: str | None, user_id, ip) -> CalculationField:
+    """Применяет черновик как новую версию поля. Если поле изменили после снятия черновика — отказ (чтобы не затереть чужую правку)."""
+    d = await draft_get(db, report, code)
+    if d is None:
+        raise HTTPException(404, "Черновика нет")
+    f = await get(db, report, code)
+    if f.version != d.base_version:
+        raise HTTPException(409, f"Поле изменилось после создания черновика (версия {f.version} вместо {d.base_version}): сохраните черновик заново")
+    p = d.payload
+    out = await update(db, report=report, code=code, name=p["name"], expression=p["expression"], output_type=p["output_type"], is_active=p["is_active"],
+                       position=None, user_id=user_id, ip=ip, display=p["display"], filters=p["filters"], comment=comment or d.comment)
+    await db.delete(d)
+    audit.record(db, "calculation.draft_published", actor=user_id, ip=ip, report=report, code=code, version=out.version)
+    return out
