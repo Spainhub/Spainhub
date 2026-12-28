@@ -367,6 +367,24 @@ async def calculated_values(
     return await _values(db, oc.org_id, marketplace, date_from, date_to, granularity, parse_accounts(account_id, account_ids), filters)
 
 
+@org_router.get("/reports/calculations/trace")
+async def trace_value(
+    marketplace: str, code: str, period: str, date_from: date, date_to: date,
+    granularity: str = Query("month", pattern="^(total|day|week|month|quarter)$"),
+    account_id: uuid.UUID | None = None, account_ids: str | None = Query(None, max_length=1000), filters: str | None = Query(None, max_length=4000),
+    leaf: int | None = Query(None, ge=0, le=200), limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=1_000_000),
+    oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session),
+):
+    """Расшифровка ячейки отчёта: слагаемые формулы, а по выбранному слагаемому — строки данных организации (права и RLS как у отчёта)."""
+    if marketplace == ALL:
+        raise HTTPException(422, "Расшифровка доступна в отчёте маркетплейса: выберите Wildberries или Ozon")
+    if date_to < date_from:
+        raise HTTPException(422, "date_to раньше date_from")
+    svc.check_report(marketplace)
+    return await svc.trace(db, org_id=oc.org_id, report=marketplace, code=code, granularity=granularity, key=period, d1=date_from, d2=date_to,
+                           account_id=parse_accounts(account_id, account_ids), row_filters=await rfs.selected(db, filters), leaf=leaf, limit=limit, offset=offset)
+
+
 @org_router.get("/reports/calculations/export")
 async def export_calculated_values(
     marketplace: str, date_from: date, date_to: date, granularity: str = Query("month", pattern="^(total|day|week|month|quarter)$"),

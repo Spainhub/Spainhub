@@ -1,5 +1,6 @@
 """«Расчёты»: API определений, права, версии, вычисление по сохранённым данным и изоляция организаций."""
 import uuid
+from decimal import Decimal
 from datetime import date
 
 import pytest
@@ -751,3 +752,41 @@ async def test_impact_preview_shows_changes_without_saving_and_rollback_restores
     assert (await ac.post(f"{A}/wildberries/definitions/revenue/rollback", headers=ah, json={"version": 99})).status_code == 404
     c, h = world["ua"]
     assert (await c.post(f"{A}/wildberries/definitions/revenue/rollback", headers=h, json={"version": 1})).status_code == 403
+
+
+async def test_trace_rows_sum_to_cell_value_and_respect_tenancy(world, maker):
+    a, b = world["a"]["id"], world["b"]["id"]
+    await seed(maker, a, "wildberries", [{**P(100, 2, pay="150"), "rrdId": 1}, {**P(50, 1, pay="40"), "rrdId": 2}, {**P(40, 1, doc="Возврат", pay="-30"), "rrdId": 3}])
+    await seed(maker, b, "wildberries", [P(999, 1, pay="999")])                                  # чужие данные
+    assert (await define(world, "revenue", "[retailPriceWithDisc] * [quantity]", otype="currency")).status_code == 201
+    assert (await define(world, "net", 'SUMIFS([forPay], [docTypeName], "Продажа")', otype="currency")).status_code == 201
+    assert (await define(world, "mix", "{revenue} - {net}", otype="currency")).status_code == 201
+    vals, _ = await values(world, world["a"])
+    c, _h = world["ua"]
+    url = f"/api/v1/orgs/{a}/reports/calculations/trace"
+    q = {"marketplace": "wildberries", "period": "total", "granularity": "total", "date_from": "2026-07-01", "date_to": "2026-07-31"}
+
+    r = await c.get(url, params={**q, "code": "revenue"})
+    assert r.status_code == 200, r.text
+    lv = r.json()["leaves"]
+    assert len(lv) == 1 and Decimal(lv[0]["value"]) == Decimal(vals["revenue"]["values"]["total"]) and lv[0]["rows"] == 3
+    rows = (await c.get(url, params={**q, "code": "revenue", "leaf": 0})).json()
+    assert rows["total_rows"] == 3 and sum(Decimal(x["value"]) for x in rows["rows"]) == Decimal(vals["revenue"]["values"]["total"])
+    assert all(x["source_id"] for x in rows["rows"]) and rows["columns"] == ["quantity", "retailPriceWithDisc"]
+
+    # слагаемое с условием SUMIFS: только строки «Продажа»
+    n = (await c.get(url, params={**q, "code": "net", "leaf": 0})).json()
+    assert n["total_rows"] == 2 and Decimal(n["total_value"]) == Decimal(vals["net"]["values"]["total"])
+    # составное поле раскладывается на слагаемые вложенных полей
+    m = (await c.get(url, params={**q, "code": "mix"})).json()["leaves"]
+    assert [x["label"].split(":")[0] for x in m] == ["{revenue}", "{net}"]
+    # пагинация
+    p = (await c.get(url, params={**q, "code": "revenue", "leaf": 0, "limit": 2, "offset": 2})).json()
+    assert len(p["rows"]) == 1 and p["total_rows"] == 3
+    # проверки входа и изоляция
+    assert (await c.get(url, params={**q, "code": "revenue", "period": "bad'; drop"})).status_code == 422
+    assert (await c.get(url, params={**q, "code": "revenue", "leaf": 5})).status_code == 404
+    assert (await c.get(url, params={**q, "code": "nope"})).status_code == 404
+    assert (await c.get(url, params={**q, "marketplace": "all", "code": "revenue"})).status_code == 422
+    other = await c.get(f"/api/v1/orgs/{b}/reports/calculations/trace", params={**q, "code": "revenue"})
+    assert other.status_code in (403, 404)

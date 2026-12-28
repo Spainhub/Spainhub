@@ -7,7 +7,7 @@ import { delta } from "../utils/delta";
 /** Таблица отчёта целиком из расчётных полей: период — в шапке (колонки), показатели — в строках.
  *  Первый столбец закреплён при горизонтальной прокрутке, шапка — при вертикальной. Ничего встроенного: состав строк,
  *  порядок, отступы, стиль, знаки и единицы задаёт администратор во вкладке «Расчёты». */
-export default function ReportTable({ data, label, lead }: { data: CalcValues; label: string; lead?: ReactNode }) {
+export default function ReportTable({ data, label, lead, onCell }: { data: CalcValues; label: string; lead?: ReactNode; onCell?: (code: string, period: string) => void }) {
   const cols = useMemo(() => [...data.periods.filter((p) => data.fields.some((f) => f.row_style !== "header" && !f.error && f.values[p] != null && Number(f.values[p]) !== 0)), "total"], [data]);   // колонки без значений (пустые периоды) не показываем
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const [deltas, setDeltas] = useState(() => { try { return localStorage.getItem("winscoms.pnl-deltas") !== "off"; } catch { return true; } });
@@ -82,7 +82,8 @@ export default function ReportTable({ data, label, lead }: { data: CalcValues; l
                     const d = deltas && prevCol && prevCol !== "total" ? delta(Number(v), f.values[prevCol] == null ? null : Number(f.values[prevCol]), f.output_type === "percent") : null;
                     const mx = rowMax.get(f.code) ?? 0;
                     const hs = heat && c !== "total" && mx > 0 ? ({ "--heat": (Math.abs(Number(v)) / mx).toFixed(2) } as CSSProperties) : undefined;
-                    return <td key={c} style={hs} className={`num ${negative ? "neg" : ""}${hs ? " heat" : ""}`}>{text}{d && <span className={`delta ${d.dir}`} title="Изменение к предыдущему периоду">{d.text}</span>}</td>;
+                    const open = onCell ? { tabIndex: 0, title: "Показать строки данных", onClick: () => onCell(f.code, c), onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter") onCell(f.code, c); } } : {};
+                    return <td key={c} style={hs} className={`num ${negative ? "neg" : ""}${hs ? " heat" : ""}${onCell ? " drill" : ""}`} {...open}>{text}{d && <span className={`delta ${d.dir}`} title="Изменение к предыдущему периоду">{d.text}</span>}</td>;
                   })}
               </tr>
             );

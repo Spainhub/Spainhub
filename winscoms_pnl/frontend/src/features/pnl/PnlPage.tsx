@@ -5,6 +5,7 @@ import { api, download } from "../../api/client";
 import type { CalcValues, Marketplace, SellerAccount } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import ReportTable from "../../components/ReportTable";
+import TraceModal, { type TraceQuery } from "../../components/TraceModal";
 import { EmptyState, ErrorState, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
 import { usePeriod } from "../../period/PeriodContext";
@@ -36,6 +37,7 @@ export default function PnlPage() {
   );
   const r = has(mp) && valid ? data.data : null;
   const isAdmin = !!me?.user.is_platform_admin;
+  const [trace, setTrace] = useState<TraceQuery | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportErr, setExportErr] = useState("");
   const exportXlsx = async () => {
@@ -78,7 +80,8 @@ export default function PnlPage() {
           {isAdmin && <Link className="btn btn-primary" to="/admin">Настроить расчёты</Link>}
         </EmptyState>
       )}
-      {r && r.fields.length > 0 && <div className={`pnl-${mp || "all"}`}><ReportTable lead={accounts.data && has(mp) ? <DataStatus accounts={accounts.data} selected={stores} marketplace={mp || undefined} coverage={valid ? cov.data : null} periodTo={period.to} cogs={valid ? cogs.data : null} /> : undefined} data={r} label={mp ? `Отчёт ${MP_TABS.find((t) => t.id === mp)!.title}` : "Отчёт по всем маркетплейсам"} /></div>}
+      {r && r.fields.length > 0 && <div className={`pnl-${mp || "all"}`}><ReportTable onCell={mp ? (code, p) => setTrace({ org, marketplace: mp, code, period: p, from: period.from, to: period.to, gran: period.gran, accountIds, filters: filtersJson }) : undefined} lead={accounts.data && has(mp) ? <DataStatus accounts={accounts.data} selected={stores} marketplace={mp || undefined} coverage={valid ? cov.data : null} periodTo={period.to} cogs={valid ? cogs.data : null} /> : undefined} data={r} label={mp ? `Отчёт ${MP_TABS.find((t) => t.id === mp)!.title}` : "Отчёт по всем маркетплейсам"} /></div>}
+      {trace && <TraceModal q={trace} onClose={() => setTrace(null)} />}
     </>
   );
 }

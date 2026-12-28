@@ -166,6 +166,24 @@ describe("P&L: сворачивание групп и экспорт", () => {
     expect(line("sales")).not.toBeNull();
   });
 
+  it("клик по ячейке открывает расшифровку: слагаемые → строки данных; в сводке «Все» ячейки не кликабельны", async () => {
+    const T = `GET /api/v1/orgs/${ORG}/reports/calculations/trace`;
+    const { calls } = mockFetch(base({ [CALC]: DATA, [T]: (u: URL) => (u.searchParams.get("leaf") === null
+      ? { code: "sales", name: "Продажи по цене продажи", expression: "[quantity]", period: "2026-07", leaves: [{ index: 0, label: "Σ [quantity]", value: "2500.50", rows: 2 }] }
+      : { code: "sales", name: "x", expression: "", period: "2026-07", total_rows: 2, total_value: "2500.5", limit: 50, offset: 0, columns: ["quantity"],
+          rows: [{ date: "2026-07-03", account_id: "a1", source: "realization", source_id: "777001", endpoint: "wb", value: "1500", fields: { quantity: "3" } }, { date: "2026-07-04", account_id: "a1", source: "realization", source_id: "777002", endpoint: "wb", value: "1000.5", fields: { quantity: "2" } }] }) }));
+    renderApp("/pnl");
+    expect(document.querySelector("td.drill")).toBeNull();                                      // «Все» — расшифровки нет
+    const region = await wb();
+    await userEvent.click(within(region.querySelector('tr[data-line="sales"]') as HTMLElement).getAllByRole("cell")[1]);
+    const dlg = await screen.findByRole("dialog");
+    expect(await within(dlg).findByText("777001")).toBeInTheDocument();                         // одно слагаемое — строки открываются сразу
+    expect(within(dlg).getByText("Строк: 2 · сумма 2 500,5")).toBeInTheDocument();
+    const q = calls.filter((c) => c.url.pathname.endsWith("/trace")).map((c) => c.url.searchParams);
+    expect(q[0].get("period")).toBe("2026-07");
+    expect(q[0].get("marketplace")).toBe("wildberries");
+  });
+
   it("тепловая карта включается флажком и красит ячейки по доле от максимума строки", async () => {
     mockFetch(base({ [CALC]: DATA }));
     renderApp("/pnl");

@@ -435,3 +435,80 @@ async def rollback(db: AsyncSession, *, report: str, code: str, version: int, us
                      is_active=row.is_active, position=None, user_id=user_id, ip=ip, display=disp, filters=filters)
     audit.record(db, "calculation.rolled_back", actor=user_id, ip=ip, report=report, code=code, to_version=version, new_version=f.version)
     return f
+
+
+# ------------------------------ расшифровка ячейки ------------------------------
+TRACE_MAX_ROWS = 200
+
+
+async def trace(db: AsyncSession, *, org_id: uuid.UUID, report: str, code: str, granularity: str, key: str, d1: date, d2: date,
+                account_id: list[uuid.UUID] | None, row_filters: list | None, leaf: int | None, limit: int, offset: int) -> dict:
+    """Без `leaf` — слагаемые формулы с их значениями за период; с `leaf` — строки данных этого слагаемого (постранично).
+    Сумма значений всех строк слагаемого равна его значению в отчёте."""
+    from app.calc import trace as tr                              # локально: модуль тянет компилятор формул
+    check_report(report)
+    f = await get(db, report, code)
+    if not f.is_active or f.row_style == "header":
+        raise HTTPException(422, "У этого показателя нет значений для расшифровки")
+    catalog = await catalog_for(db, report)
+    defs_list = [d for d in await list_defs(db, report, only_active=True) if d.row_style != "header"]
+    known = {d.code for d in defs_list}
+    compiled: dict[str, tuple] = {}
+    for d in defs_list:
+        try:
+            a = analyze_for(d.expression, catalog, known, d.code)
+            compiled[d.code] = (a.ast, a.mode, d.filters or [])
+        except CalcError:
+            continue
+    if code not in compiled:
+        raise HTTPException(422, "Формула поля содержит ошибку")
+    ctx = Ctx(catalog, compiled, accruals=report == "ozon")
+    rf = [x for x in (row_filters or []) if x.get("report") in (None, report)]
+    if rf:
+        from app.calc.compile import filter_sql
+        ctx.stack.append([filter_sql(ctx, x) for x in rf])
+    try:
+        lv = tr.leaves(ctx, *compiled[code])
+    except CalcError as e:
+        raise HTTPException(422, e.message)
+    params = {**ctx.params, "org": org_id, "mp": report, "d1": d1, "d2": d2, "acc": account_id}
+    try:
+        bc = tr.bucket_cond(granularity, key, params)
+    except CalcError as e:
+        raise HTTPException(422, e.message)
+    acc = " AND ft.seller_account_id = ANY(CAST(:acc AS uuid[]))" if account_id is not None else ""
+    base = (f"{tr.source_sql(ctx.accruals)}WHERE ft.organization_id = :org AND ft.marketplace = :mp AND ft.entry_date BETWEEN :d1 AND :d2{acc}{bc}")
+    where = lambda l: (" AND " + " AND ".join(l.conds)) if l.conds else ""      # noqa: E731
+    head = {"code": code, "name": f.name, "expression": f.expression, "period": key}
+    if leaf is None:
+        cols = ", ".join(f"COALESCE(SUM({l.value}) FILTER (WHERE {' AND '.join(l.conds) or 'true'}), 0) AS v{i}, "
+                         f"COUNT(*) FILTER (WHERE {' AND '.join(l.conds) or 'true'}) AS n{i}" for i, l in enumerate(lv))
+        row = (await db.execute(text(f"SELECT {cols} {base}" if lv else "SELECT 1"), params)).one() if lv else None
+        return {**head, "leaves": [{"index": i, "label": l.label, "value": str(row[2 * i]) if row else None, "rows": row[2 * i + 1] if row else 0}
+                                   for i, l in enumerate(lv)]}
+    if not 0 <= leaf < len(lv):
+        raise HTTPException(404, "Нет такого слагаемого")
+    l = lv[leaf]
+    limit = max(1, min(limit, TRACE_MAX_ROWS))
+    q = (f"SELECT ft.entry_date, ft.seller_account_id, ft.src, ft.source_id, ft.endpoint, ({l.value}) AS v, ft.payload {base}{where(l)} "
+         f"ORDER BY ft.entry_date, ft.source_id LIMIT :lim OFFSET :off")
+    total = (await db.execute(text(f"SELECT COUNT(*), COALESCE(SUM({l.value}), 0) {base}{where(l)}"), params)).one()
+    rows = (await db.execute(text(q), {**params, "lim": limit, "off": offset})).all()
+    shown = sorted({n for n in fields_in_ast(compiled[code][0])})
+    return {**head, "leaf": {"index": leaf, "label": l.label}, "total_rows": total[0], "total_value": str(total[1]), "limit": limit, "offset": offset,
+            "columns": shown, "rows": [{"date": r[0].isoformat(), "account_id": str(r[1]), "source": r[2], "source_id": r[3], "endpoint": r[4],
+                                         "value": None if r[5] is None else str(r[5]), "fields": {k: _dig(r[6], k) for k in shown}} for r in rows]}
+
+
+def _dig(payload, key: str):
+    cur = payload
+    for part in key.split("."):
+        if not isinstance(cur, dict):
+            return None
+        cur = cur.get(part)
+    return None if cur is None or isinstance(cur, (dict, list)) else str(cur)
+
+
+def fields_in_ast(ast) -> list[str]:
+    from app.calc.compile import fields_in
+    return [n for n in fields_in(ast) if n != "_cost"]

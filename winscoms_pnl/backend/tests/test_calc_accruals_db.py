@@ -115,3 +115,18 @@ async def test_no_accruals_means_no_data_not_zero_and_realization_is_untouched(w
     assert (await define(world, "all_acc", "SUM([acc.amount])", report="ozon")).status_code == 201
     v, _ = await values(world, a, report="ozon")
     assert v["net"]["values"]["total"] == "900.00" and v["all_acc"]["values"]["total"] == "0.00"
+
+
+async def test_trace_covers_accrual_rows_for_ozon(world, maker):
+    a = world["a"]
+    acc = await seed(maker, a["id"], "ozon", [OZ], name="oz")
+    await add_lines(maker, a["id"], acc, [("type:50", "non_item", -100, None), ("type:51", "non_item", -20, None)])
+    await classify(world, [{"line_code": "type:50", "class_code": "ads"}, {"line_code": "type:51", "class_code": "ads"}])
+    assert (await define(world, "ads", 'SUMIFS([acc.amount], [acc.class_code], "ads")', report="ozon")).status_code == 201
+    c, _h = world["ua"]
+    q = {"marketplace": "ozon", "code": "ads", "period": "2026-07", "granularity": "month", "date_from": "2026-07-01", "date_to": "2026-07-31"}
+    url = f"/api/v1/orgs/{a['id']}/reports/calculations/trace"
+    lv = (await c.get(url, params=q)).json()["leaves"]
+    assert lv[0]["value"].startswith("-120") and lv[0]["rows"] == 2
+    rows = (await c.get(url, params={**q, "leaf": 0})).json()
+    assert rows["total_rows"] == 2 and {r["source"] for r in rows["rows"]} == {"accrual"} and "acc.amount" in rows["columns"]

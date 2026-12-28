@@ -664,3 +664,5 @@ table.costs td, table.costs th { padding: 4px 10px; height: 34px; box-sizing: bo
 .recon-detail table .num, .recon-detail table th.num { text-align: right; width: 130px; font-variant-numeric: tabular-nums; } .recon-detail table th.num:last-child, .recon-detail table td.num:last-child { width: 70px; }
 .recon-detail table caption { text-align: left; padding: 6px 0 2px; } .recon-detail .indent { padding-left: 26px; }
 .all-toggle::before { content: "−"; font-weight: 700; } .all-toggle.is-folded::before { content: "+"; } table.rep.col-narrow .all-toggle { display: none; }
+table.rep td.drill { cursor: pointer; } table.rep td.drill:hover { text-decoration: underline dotted; } table.rep td.drill:focus-visible { outline: 2px solid var(--accent, #4a6cf7); outline-offset: -2px; }
+.trace-leaves { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 4px; } .trace-leaves .active { font-weight: 700; } .trace-rows { max-height: 52vh; overflow: auto; }
