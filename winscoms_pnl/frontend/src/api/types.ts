@@ -28,7 +28,7 @@ export type NegativeStyle = "red" | "parens" | "plain";
 /** Как показывается строка (настраивает администратор); на сам расчёт не влияет. */
 export interface CalcDisplay {
   output_type: CalcOutput; row_style: RowStyle; level: number; decimals: number | null; unit: string | null; negative_style: NegativeStyle;
-  show_total: boolean; description: string | null; color: string | null; on_dashboard: boolean; in_chart: boolean; in_combo: boolean; combo_line: boolean; in_pie: boolean; in_dynamics: boolean; hidden: boolean;
+  show_total: boolean; description: string | null; color: string | null; on_dashboard: boolean; in_chart: boolean; in_combo: boolean; combo_line: boolean; in_pie: boolean; in_dynamics: boolean; in_analytics: boolean; hidden: boolean;
 }
 export type FilterOp = "=" | "<>" | ">" | ">=" | "<" | "<=" | "in";
 export interface CalcFilter { field: string; op: FilterOp; value: string }
@@ -57,6 +57,7 @@ export interface Dashboard {
   date_from: string; date_to: string; previous_from: string; previous_to: string; granularity: "total" | "day" | "week" | "month" | "quarter"; periods: string[];
   has_formulas: boolean; has_data: boolean; account_id?: string | null; kpis: DashKpi[]; chart_fields: DashChartField[]; stores: DashStore[];
   combo: DashCombo | null; dynamics?: DashCombo | null; pie: DashPie | null;
+  structure?: (DashChartField & { total: string | null; previous: string | null })[];
 }
 
 export type ReportFilterKind = "select" | "text";

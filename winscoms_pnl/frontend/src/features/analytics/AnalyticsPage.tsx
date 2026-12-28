@@ -57,6 +57,21 @@ export default function AnalyticsPage() {
       {d && d.has_formulas && !d.has_data && <Notice kind="warn">За выбранный период нет данных. <Link to="/connections">Проверить загрузку</Link></Notice>}
       {d && d.has_formulas && d.has_data && (
         <div className="dash-charts">
+          {(d.structure?.length ?? 0) > 0 && (
+            <Card title="Структура" className="chart-card span-2">
+              <div className="table-wrap"><table className="plain" aria-label="Структура показателей">
+                <thead><tr><th>Показатель</th><th className="num">Сумма</th><th aria-hidden="true" /><th className="num">К прошлому периоду</th></tr></thead>
+                <tbody>{d.structure!.map((f) => {
+                  const v = num(f.total);
+                  const max = Math.max(...d.structure!.filter((x) => x.output_type !== "percent").map((x) => Math.abs(num(x.total) ?? 0)), 0);
+                  return (
+                    <tr key={f.code}><td>{f.name}</td><td className="num">{formatCell(f.total, { ...f, negative_style: "plain" }).text}</td>
+                      <td style={{ width: 160 }}>{f.output_type !== "percent" && v !== null && max > 0 && <div className="rank-bar" style={{ width: `${Math.round((Math.abs(v) / max) * 100)}%`, background: f.color ?? undefined }} />}</td>
+                      <td className="num"><Delta pct={f.output_type === "percent" ? null : pctChange(f.total, f.previous)} /></td></tr>);
+                })}</tbody>
+              </table></div>
+            </Card>
+          )}
           <Card title="Что изменилось" className="chart-card span-2">
             {moves.length === 0 ? <p className="muted">Нет данных за прошлый период для сравнения.</p> : (
               <div className="table-wrap"><table className="plain" aria-label="Что изменилось к прошлому периоду">

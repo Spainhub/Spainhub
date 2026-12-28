@@ -38,6 +38,7 @@ class DisplayIn(BaseModel):
     combo_line: bool = False                   # в диаграмме сравнения — линия, а не столбцы
     in_pie: bool = False                       # круговая диаграмма
     in_dynamics: bool = False                  # диаграмма «Динамика»
+    in_analytics: bool = False                 # раздел «Аналитика»: структура
     hidden: bool = False                       # служебное поле: не показывается в отчётах и диаграммах, но доступно по {код}
 
 
@@ -118,6 +119,7 @@ class DefOut(BaseModel):
     combo_line: bool
     in_pie: bool
     in_dynamics: bool
+    in_analytics: bool
     hidden: bool
     is_general: bool
     filters: list

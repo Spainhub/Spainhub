@@ -603,16 +603,17 @@ async def test_percent_is_recomputed_over_totals_and_dynamics_has_three_slices(w
     s1 = await seed(maker, org, "wildberries", [P(100, 2, pay="150"), P(50, 1, pay="40")], name="WB-1")      # выручка 250
     await seed(maker, org, "ozon", [{"_day": "2026-07-05", "rowNumber": 1, "delivery_commission": {"amount": 1000}, "return_commission": {"amount": 100}}], name="OZ-1")   # 900
     ex = {"wildberries": "[retailPriceWithDisc] * [quantity]", "ozon": "[delivery_commission.amount] - [return_commission.amount]"}
-    assert (await general(world, "rev", ex, name="Выручка", on_dashboard=True, in_chart=True, in_pie=True, in_dynamics=True, in_combo=True)).status_code == 201
+    assert (await general(world, "rev", ex, name="Выручка", on_dashboard=True, in_chart=True, in_pie=True, in_dynamics=True, in_combo=True, in_analytics=True)).status_code == 201
     pr = {"wildberries": "{rev} / 5", "ozon": "{rev} / 5"}                                                 # прибыль = 20 % выручки в обоих (для простоты проверки)
     assert (await general(world, "profit", pr, name="Прибыль", on_dashboard=True, in_dynamics=True, in_combo=True, in_pie=True)).status_code == 201
     same = {"wildberries": "{profit} / {rev} * 100", "ozon": "{profit} / {rev} * 100"}
-    assert (await general(world, "margin", same, name="Маржа %", output_type="percent", on_dashboard=True, in_dynamics=True, in_combo=True)).status_code == 201
+    assert (await general(world, "margin", same, name="Маржа %", output_type="percent", on_dashboard=True, in_dynamics=True, in_combo=True, in_analytics=True)).status_code == 201
     d = (await c.get(url, params=q)).json()
     k = {x["code"]: x for x in d["kpis"]}
     assert k["margin"]["total"] == "20.00"                                                                # пересчёт над итогами, не «—»
     assert {m["marketplace"]: m["value"] for m in k["margin"]["by_marketplace"]} == {"wildberries": "20.00", "ozon": "20.00"}
     assert k["margin"]["series"]["2026-07"] == "20.00" and k["margin"]["previous"] is None
+    assert [(f["code"], f["total"]) for f in d["structure"]] == [("rev", "1150.00"), ("margin", "20.00")]       # только отмеченные, в порядке администратора; процент пересчитан
     dyn = {f["code"]: f for f in d["dynamics"]["fields"]}
     assert set(dyn) == {"rev", "profit", "margin"} and dyn["rev"]["series"]["2026-07"] == "1150.00"
     assert dyn["rev"]["by_marketplace"] == {"wildberries": {"2026-07": "250.00"}, "ozon": {"2026-07": "900.00"}}

@@ -34,6 +34,23 @@ describe("аналитика", () => {
     expect(names()[2]).toContain("Ozon магазин");
   });
 
+  it("структура: показатели, отмеченные суперадмином, в его порядке; без отметок блока нет", async () => {
+    const st = [{ code: "costs", name: "Расходы", color: "#aa0000", unit: null, output_type: "currency", decimals: null, total: "35000.00", previous: "30000.00" },
+                { code: "revenue", name: "Выручка", color: null, unit: null, output_type: "currency", decimals: null, total: "123600.00", previous: "100000.00" }];
+    mockFetch(base({ [DASH]: dashboard({ structure: st } as never) }));
+    renderApp("/analytics");
+    const t = await screen.findByRole("table", { name: "Структура показателей" });
+    expect(within(t).getAllByRole("row").slice(1).map((r) => (r as HTMLTableRowElement).cells[0].textContent)).toEqual(["Расходы", "Выручка"]);   // порядок задан администратором
+    expect(t).toHaveTextContent("+16,66");
+  });
+
+  it("без отметок «в Аналитику» блока «Структура» нет", async () => {
+    mockFetch(base({ [DASH]: dashboard() }));
+    renderApp("/analytics");
+    await screen.findByRole("table", { name: "Что изменилось к прошлому периоду" });
+    expect(screen.queryByRole("table", { name: "Структура показателей" })).toBeNull();
+  });
+
   it("без данных — предупреждение, без формул — подсказка настроить", async () => {
     mockFetch(base({ [DASH]: dashboard({ has_data: false }) }));
     renderApp("/analytics");

@@ -21,7 +21,7 @@ from app.models import SellerAccount
 from app.services import calculations as calc
 from app.services.combined import Merger
 
-_FLAGS = ("on_dashboard", "in_chart", "in_combo", "in_pie", "in_dynamics")      # combo_line — не самостоятельный флаг, а вид поля в диаграмме сравнения
+_FLAGS = ("on_dashboard", "in_chart", "in_combo", "in_pie", "in_dynamics", "in_analytics")      # combo_line — не самостоятельный флаг, а вид поля в диаграмме сравнения
 
 
 def _sum(values: list[str | None], decimals: int | None, output_type: str) -> str | None:
@@ -150,6 +150,10 @@ async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: 
         total = merged(cur_v, f["code"], "total")
         if total is not None and Decimal(total) > 0:
             slices.append({**f, "value": total})
+    # структура (раздел «Аналитика»): общие поля с отметкой, порядок — как задал суперадмин; значение и прошлый период по выборке
+    structure = [{**plain(f), "total": merged(cur_v, f["code"], "total"), "previous": merged(prev_v, f["code"], "total")}
+                 for f in ordered if f["in_analytics"] and f["general"]]
+    structure = [s for s in structure if s["total"] is not None]
     return {
         "date_from": d1.isoformat(), "date_to": d2.isoformat(), "previous_from": p1.isoformat(), "previous_to": p2.isoformat(),
         "granularity": granularity, "periods": plist, "has_formulas": has_formulas, "account_ids": [str(x) for x in picked], "marketplace": marketplace,
@@ -158,4 +162,5 @@ async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: 
         "combo": {"periods": plist, "fields": combo_fields} if combo_fields and plist else None,
         "dynamics": {"periods": plist, "fields": dyn_fields} if dyn_fields and plist else None,
         "pie": {"slices": slices, "fields": pie_fields} if slices else None,
+        "structure": structure,
     }

@@ -13,7 +13,7 @@ const OUTPUTS: { id: CalcOutput; title: string }[] = [{ id: "currency", title: "
 interface Draft { isNew: boolean; code: string; name: string; output_type: CalcOutput; is_active: boolean; display: GeneralField["display"]; expressions: Record<string, string>; same: boolean }
 const blank = (): Draft => ({
   isNew: true, code: "", name: "", output_type: "currency", is_active: true, expressions: { wildberries: "", ozon: "" }, same: false,
-  display: { row_style: "normal", level: 0, decimals: null, unit: "₽", negative_style: "red", show_total: true, description: null, color: null, on_dashboard: false, in_chart: false, in_combo: false, combo_line: false, in_pie: false, in_dynamics: false, hidden: false },
+  display: { row_style: "normal", level: 0, decimals: null, unit: "₽", negative_style: "red", show_total: true, description: null, color: null, on_dashboard: false, in_chart: false, in_combo: false, combo_line: false, in_pie: false, in_analytics: false, in_dynamics: false, hidden: false },
 });
 const fromField = (f: GeneralField): Draft => ({ isNew: false, code: f.code, name: f.name, output_type: f.output_type, is_active: f.is_active, display: { ...f.display }, expressions: { wildberries: "", ozon: "", ...f.expressions },
   same: !!f.expressions.wildberries && f.expressions.wildberries === f.expressions.ozon });
@@ -181,6 +181,7 @@ function GeneralEditor({ draft, onClose, onSaved, onOpenReport }: { draft: Draft
             <label className="check"><input type="checkbox" checked={d.display.in_combo} onChange={(e) => set({ in_combo: e.target.checked })} /> Добавить в диаграмму сравнения</label>
             {d.display.in_combo && <label className="check"><input type="checkbox" checked={d.display.combo_line} onChange={(e) => set({ combo_line: e.target.checked })} /> Сравниваемый показатель — линией</label>}
             <label className="check"><input type="checkbox" checked={d.display.in_pie} onChange={(e) => set({ in_pie: e.target.checked })} /> Добавить в круговую диаграмму</label>
+            <label className="check"><input type="checkbox" checked={d.display.in_analytics} onChange={(e) => set({ in_analytics: e.target.checked })} /> Добавить в «Аналитику» (структура показателей)</label>
             <label className="check"><input type="checkbox" checked={d.display.hidden} onChange={(e) => set({ hidden: e.target.checked })} /> Служебное: не показывать в отчётах и диаграммах (только для расчётов)</label>
             <label className="check"><input type="checkbox" checked={d.display.in_dynamics} onChange={(e) => set({ in_dynamics: e.target.checked })} /> Добавить в диаграмму «Динамика»</label>
             <label className="check"><input type="checkbox" checked={d.display.in_chart} onChange={(e) => set({ in_chart: e.target.checked })} /> Добавить в диаграмму «по магазинам»</label>
