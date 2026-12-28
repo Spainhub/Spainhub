@@ -12,7 +12,11 @@ concurrency:                         # два деплоя одновремен�
   cancel-in-progress: false
 
 jobs:
+  test:                              # красные тесты — выкладки нет
+    uses: ./.github/workflows/ci.yml
+
   deploy:
+    needs: test
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 25

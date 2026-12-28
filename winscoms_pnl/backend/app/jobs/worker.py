@@ -9,6 +9,7 @@ from app.core.config import get_settings
 from app.core.logging import setup_logging
 from app.db.session import dispose_engine, get_engine
 from app.integrations.registry import build_clients
+from app.jobs.alerts import check_and_notify
 from app.jobs.scheduler import enqueue_daily
 from app.jobs.sync_runner import process_next
 
@@ -22,6 +23,7 @@ async def main() -> None:
     maker = async_sessionmaker(get_engine(), expire_on_commit=False)
     clients = build_clients()
     last_schedule = 0.0
+    last_alert = 0.0
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -32,6 +34,9 @@ async def main() -> None:
             if loop.time() - last_schedule >= 60:             # планировщик: проверка раз в минуту
                 last_schedule = loop.time()
                 await enqueue_daily(maker)
+            if loop.time() - last_alert >= cfg.alert_check_minutes * 60:
+                last_alert = loop.time()
+                await check_and_notify(maker)
             worked = await process_next(maker, clients)
         except Exception:
             log.exception("worker iteration failed")

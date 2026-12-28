@@ -47,6 +47,14 @@ class Settings(BaseSettings):
     ozon_report_poll_attempts: int = 15       # опросов за один шаг; не успел — шаг повторится позже (TemporaryError)
     daily_sync_overlap_days_wb: int = 7
     daily_sync_overlap_days_ozon: int = 7
+    # Оповещения о сбоях загрузки (пусто — только запись в лог)
+    alert_telegram_token: str | None = None
+    alert_telegram_chat_id: str | None = None
+    alert_webhook_url: str | None = None
+    alert_stale_hours: int = 48           # данные магазина старше — проблема
+    alert_failed_jobs: int = 3            # столько загрузок подряд с ошибкой — проблема
+    alert_repeat_hours: int = 24          # повтор одного и того же сообщения не чаще
+    alert_check_minutes: int = 15
     daily_sync_hour_msk: int = 6          # час (МСК), после которого создаются ежедневные задания
 
     @model_validator(mode="after")
