@@ -18,6 +18,8 @@ class MembershipOut(BaseModel):
     organization_id: uuid.UUID
     organization_name: str
     role: str
+    position: str | None = None
+    sections: list[str] | None = None            # доступные разделы; None — все
 
 
 class UserOut(BaseModel):
@@ -80,10 +82,15 @@ class ColleagueCreate(BaseModel):
     password: Password
     full_name: str | None = Field(default=None, max_length=200)
     role: Annotated[str, StringConstraints(pattern="^(member|viewer)$")] = "viewer"
+    position: Annotated[str, StringConstraints(pattern="^(accountant|director|financier|manager)$")] | None = None
+    sections: list[Annotated[str, StringConstraints(pattern="^(dashboard|analytics|pnl|reconciliation|costs|expenses)$")]] | None = Field(default=None, max_length=6)
 
 
 class ColleagueUpdate(BaseModel):
-    role: Annotated[str, StringConstraints(pattern="^(member|viewer)$")]
+    """Все поля необязательные: меняется только то, что передано (sections: null — вернуть доступ ко всем разделам)."""
+    role: Annotated[str, StringConstraints(pattern="^(member|viewer)$")] | None = None
+    position: Annotated[str, StringConstraints(pattern="^(accountant|director|financier|manager)$")] | None = None
+    sections: list[Annotated[str, StringConstraints(pattern="^(dashboard|analytics|pnl|reconciliation|costs|expenses)$")]] | None = Field(default=None, max_length=6)
 
 
 class MemberAdd(BaseModel):
@@ -96,3 +103,5 @@ class MemberOut(BaseModel):
     email: str
     full_name: str | None
     role: str
+    position: str | None = None
+    sections: list[str] | None = None

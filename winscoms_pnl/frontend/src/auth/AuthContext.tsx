@@ -1,6 +1,6 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api, ApiError, onUnauthorized, setCsrfToken } from "../api/client";
-import type { Me, Membership, Role } from "../api/types";
+import type { Me, Membership, Role, Section } from "../api/types";
 
 interface AuthValue {
   me: Me | null;
@@ -10,6 +10,8 @@ interface AuthValue {
   role: Role | null;
   canWrite: boolean;
   isOrgAdmin: boolean;
+  /** Доступен ли раздел: администратор кабинета и суперадмин в режиме просмотра видят всё; у коллеги — выданные владельцем. */
+  can: (section: Section) => boolean;
   /** Суперадминистратор смотрит чужой личный кабинет (только чтение). */
   viewOrg: { id: string; name: string } | null;
   startView: (org: { id: string; name: string }) => void;
@@ -65,6 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return {
       me, ready, orgId: membership?.organization_id ?? null, membership, role,
       canWrite: role === "admin" || role === "member", isOrgAdmin: role === "admin",
+      can: (s: Section) => viewing || role === "admin" || !membership?.sections || membership.sections.includes(s) ? true : false,
       viewOrg: viewing, startView, stopView,
       setOrgId, refresh, login, logout,
     };

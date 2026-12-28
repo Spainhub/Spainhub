@@ -213,3 +213,36 @@ async def test_super_admin_deletes_organization_with_data(world):
     assert org not in {o["id"] for o in (await ac.get("/api/v1/admin/organizations", headers=ah)).json()}
     assert (await ac.get(f"/api/v1/orgs/{org}/members")).status_code == 404
     assert f"own-{world['tag']}@example.com" in await users_of(world)          # пользователи остаются
+
+
+async def test_owner_gives_colleague_access_to_chosen_reports_only(world):
+    oc, oh = world["owner"]
+    tag, org = world["tag"], world["a"]["id"]
+    url = f"/api/v1/orgs/{org}/members"
+    new = await oc.post(url, headers=oh, json={"email": f"acc-{tag}@example.com", "password": USER_PASSWORD, "full_name": "Бухгалтер", "role": "viewer",
+                                               "position": "accountant", "sections": ["pnl", "reconciliation", "costs", "pnl"]})
+    assert new.status_code == 201, new.text
+    assert new.json()["position"] == "accountant" and new.json()["sections"] == ["pnl", "reconciliation", "costs"]        # без повторов, в порядке меню
+    assert (await oc.post(url, headers=oh, json={"email": f"b1-{tag}@example.com", "password": USER_PASSWORD, "position": "ceo"})).status_code == 422
+    assert (await oc.post(url, headers=oh, json={"email": f"b2-{tag}@example.com", "password": USER_PASSWORD, "sections": ["admin"]})).status_code == 422
+    acc, _ = await world["login_as"](f"acc-{tag}@example.com")
+    q = {"date_from": "2026-07-01", "date_to": "2026-07-31"}
+    base = f"/api/v1/orgs/{org}"
+    assert (await acc.get(f"{base}/reports/dashboard", params=q)).status_code == 403            # дашборд не выдан
+    assert (await acc.get(f"{base}/reconciliation", params=q)).status_code != 403               # сверка выдана
+    assert (await acc.get(f"{base}/costs/items")).status_code != 403
+    assert (await acc.get(f"{base}/manual-entries")).status_code == 403                          # расходы не выданы
+    assert (await acc.get(f"{base}/seller-accounts")).status_code == 200                         # вспомогательное — открыто
+    me = (await acc.get("/api/v1/auth/me")).json()["memberships"][0]
+    assert me["position"] == "accountant" and me["sections"] == ["pnl", "reconciliation", "costs"]
+    # владелец выдаёт дашборд (аналитика читает тот же отчёт) и снимает ограничения
+    uid = new.json()["user_id"]
+    assert (await oc.patch(f"{url}/{uid}", headers=oh, json={"sections": ["analytics"]})).json()["sections"] == ["analytics"]
+    assert (await acc.get(f"{base}/reports/dashboard", params=q)).status_code != 403
+    assert (await acc.get(f"{base}/reconciliation", params=q)).status_code == 403
+    r = await oc.patch(f"{url}/{uid}", headers=oh, json={"sections": None})
+    assert r.json()["sections"] is None and r.json()["position"] == "accountant" and r.json()["role"] == "viewer"          # меняется только переданное
+    assert (await acc.get(f"{base}/manual-entries")).status_code == 200
+    # владелец (admin) разделами не ограничен, чужой не может менять
+    assert (await oc.get(f"{base}/manual-entries")).status_code == 200
+    assert (await acc.patch(f"{url}/{uid}", headers=world["owner"][1], json={"sections": []})).status_code == 403

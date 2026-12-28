@@ -669,3 +669,6 @@ table.rep td.drill { cursor: pointer; } table.rep td.drill:hover { text-decorati
 
 /* Аналитика: полоса доли в рейтинге магазинов */
 .rank-bar { height: 8px; border-radius: 4px; background: var(--primary, #4f46e5); opacity: .55; min-width: 2px; }
+
+.access-sections { border: 0; padding: 0; margin: 4px 0 0; display: flex; flex-wrap: wrap; gap: 4px 14px; grid-column: 1 / -1; }
+.member-row { flex-wrap: wrap; }

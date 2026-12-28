@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint, func, text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -37,4 +37,6 @@ class Membership(Base):
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     role: Mapped[str] = mapped_column(String(20))
+    position: Mapped[str | None] = mapped_column(String(20))              # должность: accountant | director | financier | manager
+    sections: Mapped[list | None] = mapped_column(JSONB)                  # доступные разделы; NULL — все
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

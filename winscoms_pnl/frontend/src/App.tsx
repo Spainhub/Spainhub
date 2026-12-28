@@ -19,13 +19,13 @@ export function App() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route element={<RequireAuth><Layout /></RequireAuth>}>
-        <Route index element={<RequireOrg><Dashboard /></RequireOrg>} />
-        <Route path="analytics" element={<RequireOrg><AnalyticsPage /></RequireOrg>} />
-        <Route path="pnl" element={<RequireOrg><PnlPage /></RequireOrg>} />
+        <Route index element={<RequireOrg section="dashboard"><Dashboard /></RequireOrg>} />
+        <Route path="analytics" element={<RequireOrg section="analytics"><AnalyticsPage /></RequireOrg>} />
+        <Route path="pnl" element={<RequireOrg section="pnl"><PnlPage /></RequireOrg>} />
         <Route path="connections" element={<RequireOrg><ConnectionsPage /></RequireOrg>} />
-        <Route path="costs" element={<RequireOrg><CostsPage /></RequireOrg>} />
-        <Route path="expenses" element={<RequireOrg><ExpensesPage /></RequireOrg>} />
-        <Route path="reconciliation" element={<RequireOrg><ReconciliationPage /></RequireOrg>} />
+        <Route path="costs" element={<RequireOrg section="costs"><CostsPage /></RequireOrg>} />
+        <Route path="expenses" element={<RequireOrg section="expenses"><ExpensesPage /></RequireOrg>} />
+        <Route path="reconciliation" element={<RequireOrg section="reconciliation"><ReconciliationPage /></RequireOrg>} />
         <Route path="settings" element={<RequireOrg><SettingsPage /></RequireOrg>} />
         <Route path="admin" element={<RequirePlatformAdmin><AdminPage /></RequirePlatformAdmin>} />
         <Route path="logs" element={<RequirePlatformAdmin><LogsPage /></RequirePlatformAdmin>} />

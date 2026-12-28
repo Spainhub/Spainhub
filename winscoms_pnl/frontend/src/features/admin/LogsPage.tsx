@@ -19,7 +19,7 @@ const ACTION: Record<string, string> = {
   "auth.login": "Вход", "auth.login_failed": "Неудачный вход", "auth.logout": "Выход",
   "user.created": "Создан пользователь", "user.password_reset": "Сброс пароля", "user.active_changed": "Доступ включён / отключён", "user.email_changed": "Изменён логин",
   "user.deleted": "Удалён пользователь", "organization.renamed": "Переименован личный кабинет", "organization.viewed": "Суперадминистратор открыл личный кабинет (просмотр)", "organization.created": "Создана организация",
-  "membership.added": "Добавлен в организацию", "membership.role_changed": "Изменены права", "membership.removed": "Удалён из организации",
+  "membership.added": "Добавлен в организацию", "membership.access_changed": "Изменены доступы участника", "membership.role_changed": "Изменены права", "membership.removed": "Удалён из организации",
   "seller_account.created": "Подключён магазин", "seller_account.token_replaced": "Заменён ключ", "seller_account.disconnected": "Магазин отключён",
   "sync.started": "Запущена загрузка", "sync.retried": "Повтор загрузки", "org_settings.updated": "Изменена учётная политика", "costs.imported": "Загружена себестоимость",
   "manual_entry.created": "Добавлен расход", "manual_entry.updated": "Изменён расход", "manual_entry.deleted": "Удалён расход",

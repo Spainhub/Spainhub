@@ -1,3 +1,4 @@
+import { SECTION_BY_PATH } from "../utils/access";
 import { useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
@@ -23,7 +24,7 @@ const GROUPS = [
 ];
 
 export default function Layout() {
-  const { me, membership, setOrgId, logout, viewOrg, stopView } = useAuth();
+  const { me, membership, setOrgId, logout, viewOrg, stopView, can } = useAuth();
   const nav = useNavigate();
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
@@ -33,6 +34,7 @@ export default function Layout() {
   const groups = me.user.is_platform_admin
     ? [...GROUPS.slice(0, 2), { title: "Управление", items: [...GROUPS[2].items, { to: "/admin", label: "Администрирование", icon: ICON.shield }, { to: "/logs", label: "Логи", icon: ICON.logs }] }]
     : GROUPS;
+  const visible = groups.map((g) => ({ ...g, items: g.items.filter((i) => { const s = SECTION_BY_PATH[i.to]; return !s || can(s); }) })).filter((g) => g.items.length > 0);   // разделы, не выданные владельцем, в меню не показываем
   return (
     <div className={`shell ${collapsed ? "nav-collapsed" : ""}`}>
       <header className="topbar">
@@ -52,7 +54,7 @@ export default function Layout() {
         </div>
       </header>
       <nav className={`sidenav ${open ? "open" : ""}`} aria-label="Основная навигация">
-        {groups.map((g) => (
+        {visible.map((g) => (
           <div key={g.title} className="nav-group">
             <div className="nav-title">{g.title}</div>
             {g.items.map((i) => (

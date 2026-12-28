@@ -5,7 +5,9 @@ import { useAuth } from "../../auth/AuthContext";
 import { PageHeader } from "../../components/PageHeader";
 import { Badge, Button, Card, ErrorState, Field, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
+import { POSITIONS, SECTIONS } from "../../utils/access";
 import { ROLE_HINT, ROLE_LABEL } from "../../utils/roles";
+import type { Position, Section } from "../../api/types";
 
 const DEFAULTS: OrgSettings = { tax_regime: "usn_income", usn_rate: "6", profit_tax_rate: "20", vat_sales_rate: "22", vat_services_rate: "22" };
 
@@ -13,27 +15,40 @@ const DEFAULTS: OrgSettings = { tax_regime: "usn_income", usn_rate: "6", profit_
  *  «Участник» (вносит расходы и себестоимость) или «Только просмотр». Администратора личного кабинета назначает суперадминистратор. */
 function Members({ org, selfId }: { org: string; selfId: string }) {
   const list = useAsync(() => api.get<OrgMember[]>(`/orgs/${org}/members`), [org]);
-  const [f, setF] = useState({ email: "", password: "", full_name: "", role: "viewer" as Role });
+  const [f, setF] = useState({ email: "", password: "", full_name: "", role: "viewer" as Role, position: "" as Position | "", sections: [] as Section[] });
+  const pickPosition = (id: Position | "") => setF({ ...f, position: id, sections: id ? POSITIONS.find((p) => p.id === id)!.sections : f.sections });     // должность подсказывает набор разделов, его можно менять
+  const toggle = (arr: Section[], s: Section) => SECTIONS.map((x) => x.id).filter((id) => (id === s ? !arr.includes(id) : arr.includes(id)));      // в порядке меню
   const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Promise<unknown>, ok?: string) => { setMsg(null); try { await fn(); if (ok) setMsg({ kind: "ok", text: ok }); list.reload(); } catch (x) { setMsg({ kind: "error", text: x instanceof ApiError ? x.message : "Не удалось выполнить" }); } };
   async function add(e: FormEvent) {
     e.preventDefault(); setBusy(true);
-    await run(async () => { await api.post(`/orgs/${org}/members`, { ...f, full_name: f.full_name || null }); setF({ email: "", password: "", full_name: "", role: f.role }); }, "Коллега добавлен. Передайте ему логин и пароль — войти можно сразу.");
+    await run(async () => { await api.post(`/orgs/${org}/members`, { ...f, full_name: f.full_name || null, position: f.position || null }); setF({ email: "", password: "", full_name: "", role: f.role, position: "", sections: [] }); }, "Коллега добавлен. Передайте ему логин и пароль — войти можно сразу.");
     setBusy(false);
   }
   return (
     <Card title="Участники личного кабинета">
-      <p className="muted small">Добавьте коллег в свой аккаунт и выберите права: «Участник» вносит расходы и себестоимость, «Только просмотр» видит отчёты, но ничего не меняет. Раздел «Администрирование» им недоступен.</p>
+      <p className="muted small">Добавьте коллег, укажите должность (бухгалтер, директор, финансист, менеджер) и отметьте разделы, которые они увидят. «Участник» ещё вносит расходы и себестоимость; «Только просмотр» ничего не меняет.</p>
       {list.loading && !list.data && <Spinner />}{list.error && <ErrorState message={list.error} onRetry={list.reload} />}
       <div className="members">
         {list.data?.map((m) => (
           <div className="member-row" key={m.user_id}>
             <div><b>{m.email}</b>{m.user_id === selfId && <> <Badge tone="accent">это вы</Badge></>}{m.full_name && <div className="muted small">{m.full_name}</div>}</div>
-            {m.role === "admin" ? <span className="muted small">{ROLE_LABEL.admin}</span> : (
+            {m.role === "admin" ? <span className="muted small">{ROLE_LABEL.admin}</span> : (<>
+              <select aria-label={`Должность ${m.email}`} value={m.position ?? ""} onChange={(e) => run(() => api.patch(`/orgs/${org}/members/${m.user_id}`, { position: e.target.value || null }))}>
+                <option value="">Должность не указана</option>{POSITIONS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+              </select>
               <select aria-label={`Права ${m.email}`} value={m.role} onChange={(e) => run(() => api.patch(`/orgs/${org}/members/${m.user_id}`, { role: e.target.value }))}>
                 <option value="member">{ROLE_LABEL.member}</option><option value="viewer">{ROLE_LABEL.viewer}</option>
-              </select>
+              </select></>
+            )}
+            {m.role !== "admin" && (
+              <fieldset className="access-sections" aria-label={`Доступ ${m.email}`}>
+                {SECTIONS.map((s) => (
+                  <label key={s.id} className="check"><input type="checkbox" checked={!m.sections || m.sections.includes(s.id)}
+                    onChange={() => run(() => api.patch(`/orgs/${org}/members/${m.user_id}`, { sections: toggle(m.sections ?? SECTIONS.map((x) => x.id), s.id) }))} /> {s.label}</label>
+                ))}
+              </fieldset>
             )}
             {m.role === "admin" ? <span /> : <Button variant="ghost" className="sm danger-text" aria-label={`Удалить ${m.email}`} onClick={() => { if (window.confirm(`Убрать ${m.email} из организации? Доступ будет закрыт.`)) run(() => api.del(`/orgs/${org}/members/${m.user_id}`)); }}>Убрать</Button>}
           </div>
@@ -45,6 +60,11 @@ function Members({ org, selfId }: { org: string; selfId: string }) {
         <Field label="Пароль (от 12 символов)"><input type="password" autoComplete="new-password" minLength={12} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required /></Field>
         <Field label="Имя"><input value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} maxLength={200} /></Field>
         <Field label="Права" hint={ROLE_HINT[f.role]}><select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value as Role })}><option value="viewer">{ROLE_LABEL.viewer}</option><option value="member">{ROLE_LABEL.member}</option></select></Field>
+        <Field label="Должность"><select value={f.position} onChange={(e) => pickPosition(e.target.value as Position | "")}><option value="">Не указана</option>{POSITIONS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select></Field>
+        <fieldset className="access-sections" aria-label="Доступные разделы">
+          <legend className="muted small">Какие отчёты и разделы видит</legend>
+          {SECTIONS.map((s) => <label key={s.id} className="check"><input type="checkbox" checked={f.sections.includes(s.id)} onChange={() => setF({ ...f, sections: toggle(f.sections, s.id) })} /> {s.label}</label>)}
+        </fieldset>
         <Button type="submit" variant="primary" disabled={busy}>Добавить</Button>
       </form>
       {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}

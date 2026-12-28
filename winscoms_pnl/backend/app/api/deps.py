@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import tokens_equal
 from app.db.session import get_session, set_rls_context
 from app.models import Membership, Organization, Role
+from app.services import access
 from app.services.auth import AuthContext, resolve_session
 
 SESSION_COOKIE = "wc_session"
@@ -48,29 +49,34 @@ class OrgContext:
     org_id: uuid.UUID
     role: str
     auth: AuthContext
+    sections: list[str] | None = None        # доступные разделы (None — все)
 
 
 async def org_context(
+    request: Request,
     org_id: uuid.UUID,
     ctx: AuthContext = Depends(current_auth),
     db: AsyncSession = Depends(get_session),
 ) -> OrgContext:
     """Доступ к организации только для её участников. Чужая организация выглядит как 404."""
-    role = (
+    row = (
         await db.execute(
-            select(Membership.role).where(
+            select(Membership.role, Membership.sections).where(
                 Membership.organization_id == org_id, Membership.user_id == ctx.user.id
             )
         )
-    ).scalar_one_or_none()
+    ).one_or_none()
+    role, sections = (row[0], row[1]) if row else (None, None)
     if role is None:
         # Суперадминистратор может открыть любой личный кабинет, но только для просмотра (роль viewer).
         if ctx.user.is_platform_admin and await db.get(Organization, org_id) is not None:
             role = "viewer"
         else:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Организация не найдена")
+    if not access.allowed(role, sections, request.url.path):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Нет доступа к этому разделу")
     await set_rls_context(db, org_id=org_id)
-    return OrgContext(org_id=org_id, role=role, auth=ctx)
+    return OrgContext(org_id=org_id, role=role, auth=ctx, sections=sections)
 
 
 def require_org_role(*roles: Role):

@@ -1,7 +1,9 @@
 export type Role = "admin" | "member" | "viewer";
 
 export interface User { id: string; email: string; full_name: string | null; is_active: boolean; is_platform_admin: boolean }
-export interface Membership { organization_id: string; organization_name: string; role: Role }
+export type Section = "dashboard" | "analytics" | "pnl" | "reconciliation" | "costs" | "expenses";
+export type Position = "accountant" | "director" | "financier" | "manager";
+export interface Membership { organization_id: string; organization_name: string; role: Role; position?: Position | null; sections?: Section[] | null }
 export interface Me { user: User; memberships: Membership[]; csrf_token: string }
 
 export type Marketplace = "wildberries" | "ozon";
@@ -20,7 +22,7 @@ export interface Cost { id: number; marketplace: Marketplace; nm_id: number; ven
 export interface OrgSettings { tax_regime: "usn_income" | "osno"; usn_rate: string; profit_tax_rate: string; vat_sales_rate: string; vat_services_rate: string }
 export interface Organization { id: string; name: string; is_active: boolean }
 export interface AdminUser { id: string; email: string; full_name: string | null; is_active: boolean; is_platform_admin: boolean; memberships?: { organization_id: string; organization_name: string; role: Role }[] }
-export interface OrgMember { user_id: string; email: string; full_name: string | null; role: Role }
+export interface OrgMember { user_id: string; email: string; full_name: string | null; role: Role; position?: Position | null; sections?: Section[] | null }
 
 export type CalcOutput = "number" | "integer" | "currency" | "percent";
 export type RowStyle = "normal" | "subtotal" | "header" | "memo";
