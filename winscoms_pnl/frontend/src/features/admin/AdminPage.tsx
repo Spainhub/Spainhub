@@ -7,6 +7,7 @@ import { PageHeader } from "../../components/PageHeader";
 import { Badge, Button, Card, ErrorState, Field, Modal, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
 import ReconciliationAdmin from "./ReconciliationAdmin";
+import AiTab from "./AiTab";
 import CalculationsTab from "./CalculationsTab";
 import { ROLE_LABEL } from "../../utils/roles";
 
@@ -179,7 +180,7 @@ function Users() {
 }
 
 export default function AdminPage() {
-  const [tab, setTab] = useState<"general" | "calc" | "recon">("general");
+  const [tab, setTab] = useState<"general" | "calc" | "recon" | "ai">("general");
   return (
     <>
       <PageHeader title="Администрирование" subtitle="Организации, пользователи, пароли и права доступа, правила расчётов" />
@@ -187,8 +188,9 @@ export default function AdminPage() {
         <button role="tab" aria-selected={tab === "general"} className={tab === "general" ? "active" : ""} onClick={() => setTab("general")}>Организации и пользователи</button>
         <button role="tab" aria-selected={tab === "calc"} className={tab === "calc" ? "active" : ""} onClick={() => setTab("calc")}>Расчёты</button>
         <button role="tab" aria-selected={tab === "recon"} className={tab === "recon" ? "active" : ""} onClick={() => setTab("recon")}>Сверка</button>
+        <button role="tab" aria-selected={tab === "ai"} className={tab === "ai" ? "active" : ""} onClick={() => setTab("ai")}>ИИ-помощник</button>
       </div>
-      {tab === "general" ? <><Orgs /><Users /></> : tab === "calc" ? <CalculationsTab /> : <ReconciliationAdmin />}
+      {tab === "general" ? <><Orgs /><Users /></> : tab === "calc" ? <CalculationsTab /> : tab === "ai" ? <AiTab /> : <ReconciliationAdmin />}
     </>
   );
 }

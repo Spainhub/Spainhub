@@ -200,3 +200,20 @@ class AccrualLine(Base):
     seller_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
     issues: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
     version: Mapped[int] = mapped_column(Integer)
+
+
+class AiCall(Base):
+    """Журнал обращений к ИИ-помощнику: кто, когда, для чего и сколько символов ушло. Тексты запросов не хранятся (в них только агрегаты)."""
+
+    __tablename__ = "ai_calls"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    feature: Mapped[str] = mapped_column(String(40))
+    model: Mapped[str] = mapped_column(String(60))
+    status: Mapped[str] = mapped_column(String(16))
+    prompt_chars: Mapped[int] = mapped_column(Integer, server_default="0")
+    response_chars: Mapped[int] = mapped_column(Integer, server_default="0")
+    error: Mapped[str | None] = mapped_column(String(300))

@@ -47,6 +47,13 @@ class Settings(BaseSettings):
     ozon_report_poll_attempts: int = 15       # опросов за один шаг; не успел — шаг повторится позже (TemporaryError)
     daily_sync_overlap_days_wb: int = 7
     daily_sync_overlap_days_ozon: int = 7
+    # ИИ-помощник (DeepSeek): только предлагает, ничего не применяет; выключен, пока нет ключа и ai_enabled
+    ai_enabled: bool = False
+    deepseek_api_key: str | None = None
+    deepseek_base_url: str = "https://api.deepseek.com"
+    deepseek_model: str = "deepseek-chat"
+    ai_timeout_seconds: float = 45.0
+    ai_max_prompt_chars: int = 12000
     # Оповещения о сбоях загрузки (пусто — только запись в лог)
     alert_telegram_token: str | None = None
     alert_telegram_chat_id: str | None = None

@@ -8,8 +8,8 @@ import { useAsync } from "../../hooks";
 interface Item { code: string; title: string; marketplace: number | string; ours: number | string; diff: number | string; status: "ok" | "diff"; pct?: number | null; hint?: string | null }
 interface Info { code: string; title: string; value: string | number; text: boolean }
 interface Lst { code: string; title: string; rows: { name: string; value: number | string }[] }
-interface WbReport { account: string; report_id: string; date_from: string; date_to: string; rows_loaded: number; payout: number | string; status: "ok" | "diff" | "missing"; items: Item[]; info: Info[]; lists: Lst[]; diff_total: number | string; account_id: string }
-interface Ozon { account: string; date_from: string; date_to: string; accrued: number | string; info: Info[]; lists: Lst[]; items: Item[]; status: "ok" | "diff"; computed_accrued: number | string; self_check_diff: number | string }
+interface WbReport { summary_id: number; account: string; report_id: string; date_from: string; date_to: string; rows_loaded: number; payout: number | string; status: "ok" | "diff" | "missing"; items: Item[]; info: Info[]; lists: Lst[]; diff_total: number | string; account_id: string }
+interface Ozon { summary_id: number; account: string; date_from: string; date_to: string; accrued: number | string; info: Info[]; lists: Lst[]; items: Item[]; status: "ok" | "diff"; computed_accrued: number | string; self_check_diff: number | string }
 interface Summary { wb_reports: number; wb_ok: number; wb_diff: number; wb_missing: number; wb_unmatched: number; ozon_windows: number; ozon_ok: number; ozon_diff: number; wb_diff_total: number | string }
 interface Data { summary: Summary; wildberries: WbReport[]; ozon: Ozon[]; fetched_at: string | null; note: string }
 interface Refresh { results: { account: string; ok: boolean; message: string }[] }
@@ -52,6 +52,26 @@ function Breakdown({ info, lists, caption }: { info: Info[]; lists: Lst[]; capti
 }
 
 const STATUS = { ok: { t: "Совпало", c: "ok" }, diff: { t: "Расхождение", c: "warn" }, missing: { t: "Не загружен", c: "error" } } as const;
+/** Версии причин расхождения от ИИ-помощника (только для суперадмина; ИИ лишь предлагает, выводы проверяет человек). */
+function AiExplain({ org, summaryId, from, to }: { org: string; summaryId: number; from: string; to: string }) {
+  const [text, setText] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function go() {
+    setBusy(true); setErr(null);
+    try { setText((await api.post<{ text: string }>("/admin/ai/reconciliation/explain", { org_id: org, summary_id: summaryId, date_from: from, date_to: to })).text); }
+    catch (e) { setErr(e instanceof ApiError ? e.message : "Не удалось получить ответ"); }
+    setBusy(false);
+  }
+  return (
+    <div className="ai-explain">
+      <Button className="sm" onClick={go} disabled={busy}>{busy ? "Думаю…" : "Объяснить расхождения (ИИ)"}</Button>
+      {err && <Notice kind="warn">{err}</Notice>}
+      {text && <Notice kind="info"><b>Версии ИИ — проверьте перед выводами:</b><div style={{ whiteSpace: "pre-wrap" }}>{text}</div></Notice>}
+    </div>
+  );
+}
+
 function Status({ s }: { s: "ok" | "diff" | "missing" }) { return <span className={`badge badge-${STATUS[s].c}`}>{STATUS[s].t}</span>; }
 
 const PAGE = 10;                                                          // окно просмотра: не больше 10 строк
@@ -59,7 +79,7 @@ type Row = { key: string; mp: "wb" | "oz"; account: string; from: string; to: st
 const MPS = [{ id: "", title: "Все" }, { id: "wb", title: "Wildberries" }, { id: "oz", title: "Ozon" }] as const;
 
 export default function ReconciliationPage() {
-  const { orgId, isOrgAdmin } = useAuth();
+  const { orgId, isOrgAdmin, me } = useAuth();
   const org = orgId!;
   const [def] = useState(lastMonth);
   const [from, setFrom] = useState(def[0]);
@@ -147,12 +167,14 @@ export default function ReconciliationPage() {
                         {r.wb.status === "missing" && <Notice kind="warn">Строки этого отчёта у нас не загружены — обновите данные магазина.</Notice>}
                         <p className="muted small">Строк загружено: {r.wb.rows_loaded} · к выплате на банк по данным WB: <b>{money(r.wb.payout)} ₽</b>{r.wb.status === "diff" && <> · сумма расхождений {money(r.wb.diff_total)} ₽</>}</p>
                         <Items items={r.wb.items} />
+                        {me?.user.is_platform_admin && r.wb.status === "diff" && <AiExplain org={org} summaryId={r.wb.summary_id} from={from} to={to} />}
                         <Breakdown info={r.wb.info} lists={r.wb.lists} caption="Данные WB" />
                       </>}
                       {r.oz && <>
                         <Breakdown info={r.oz.info} lists={r.oz.lists} caption="Разбивка баланса Ozon" />
                         {Math.abs(Number(r.oz.self_check_diff)) > 1 && <Notice kind="warn">Статьи баланса в сумме дают {money(r.oz.computed_accrued)} ₽, а Ozon указывает «Начислено» {money(r.oz.accrued)} ₽ (разница {money(r.oz.self_check_diff)} ₽): в ответе есть статьи, которые мы не учитываем.</Notice>}
                         <Items items={r.oz.items} />
+                        {me?.user.is_platform_admin && r.oz.status === "diff" && <AiExplain org={org} summaryId={r.oz.summary_id} from={from} to={to} />}
                       </>}
                     </td></tr>}
                   </Fragment>
