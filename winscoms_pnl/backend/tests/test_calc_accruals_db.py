@@ -130,3 +130,27 @@ async def test_trace_covers_accrual_rows_for_ozon(world, maker):
     assert lv[0]["value"].startswith("-120") and lv[0]["rows"] == 2
     rows = (await c.get(url, params={**q, "leaf": 0})).json()
     assert rows["total_rows"] == 2 and {r["source"] for r in rows["rows"]} == {"accrual"} and "acc.amount" in rows["columns"]
+
+
+async def test_mapping_preview_shows_effect_without_saving(world, maker):
+    a = world["a"]
+    acc = await seed(maker, a["id"], "ozon", [OZ], name="oz")
+    await add_lines(maker, a["id"], acc, [("type:50", "non_item", -100, None), ("type:51", "non_item", -20, None), ("type:52", "non_item", 5, None)])
+    await classify(world, [{"line_code": "type:50", "class_code": "ads"}])
+    c, h, _ = world["admin"]
+    P = f"/api/v1/admin/accruals/mapping/preview"
+    r = await c.post(P, headers=h, params={"org_id": a["id"]}, json=[{"line_code": "type:51", "class_code": "ads"}, {"line_code": "type:50", "class_code": None}])
+    assert r.status_code == 200, r.text
+    j = r.json()
+    by = {x["class_code"]: x for x in j["classes"]}
+    assert float(by["ads"]["before"]["amount"]) == -100 and float(by["ads"]["after"]["amount"]) == -20 and by["ads"]["changed"]
+    assert float(by["_none"]["after"]["amount"]) == -95 and j["totals_equal"] is True                    # type:50 (−100) и type:52 (+5) без статьи
+    assert {m["line_code"] for m in j["moved"]} == {"type:50", "type:51"} and j["moved_total"] == 2
+    assert [u["line_code"] for u in j["unmapped_after"]] == ["type:50", "type:52"]                       # по убыванию |суммы|
+    # ничего не сохранено: привязка прежняя
+    after = await values(world, a, report="ozon")
+    assert (await c.post(P, headers=h, json=[{"line_code": "type:50", "class_code": "nope"}])).status_code == 422
+    uc, uh = world["ua"]
+    assert (await uc.post(P, headers=uh, json=[])).status_code == 403
+    cur = {x["class_code"]: x for x in (await c.post(P, headers=h, params={"org_id": a["id"]}, json=[])).json()["classes"]}
+    assert float(cur["ads"]["after"]["amount"]) == -100 and not cur["ads"]["changed"]

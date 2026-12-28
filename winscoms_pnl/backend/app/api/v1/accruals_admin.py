@@ -81,6 +81,50 @@ async def set_mapping(body: Annotated[list[MapIn], Body(max_length=2000)], _: Au
     return {"updated": len(body)}
 
 
+@router.post("/mapping/preview")
+async def preview_mapping(body: Annotated[list[MapIn], Body(max_length=2000)], org_id: uuid.UUID | None = None, limit: int = Query(100, ge=1, le=500),
+                          _: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    """Что изменится от привязки, если её применить: суммы по статьям «было/станет», строки, которые переедут, и что останется
+    без статьи. Ничего не сохраняет (в отличие от PUT /mapping). org_id — посчитать на данных одной организации."""
+    classes = {c.code: c.title for c in (await db.execute(select(AccrualClass))).scalars()}
+    bad = sorted({m.class_code for m in body if m.class_code and m.class_code not in classes})
+    if bad:
+        raise HTTPException(422, f"Нет статьи: {', '.join(bad)}")
+    org = "AND l.organization_id = :org" if org_id else ""
+    rows = (await db.execute(text(f"""
+        SELECT l.line_code, coalesce(m.class_code, :none) AS cur, min(t.name) AS name, coalesce(l.currency, '—') AS cur_code,
+               count(*) AS n, coalesce(sum(l.amount), 0) AS amount
+        FROM accrual_lines l
+        LEFT JOIN accrual_line_map m ON m.marketplace = l.marketplace AND m.line_code = l.line_code
+        LEFT JOIN accrual_types t ON t.marketplace = l.marketplace AND t.type_id = l.type_id
+        WHERE l.marketplace = :mp {org} GROUP BY 1, 2, 4"""), {"mp": MP, "none": UNCLASSIFIED, **({"org": org_id} if org_id else {})})).all()
+    new = {m.line_code: (m.class_code or UNCLASSIFIED) for m in body}
+    before: dict[tuple[str, str], list] = {}
+    after: dict[tuple[str, str], list] = {}
+    moved, unmapped = [], []
+    for code, cur, name, ccy, n, amount in rows:
+        nxt = new.get(code, cur)
+        for acc, cls in ((before, cur), (after, nxt)):
+            e = acc.setdefault((cls, ccy), [0, 0])
+            e[0] += n
+            e[1] += amount
+        if nxt != cur:
+            moved.append({"line_code": code, "name": name, "currency": ccy, "lines": n, "amount": str(amount), "from": cur, "to": nxt})
+        if nxt == UNCLASSIFIED:
+            unmapped.append({"line_code": code, "name": name, "currency": ccy, "lines": n, "amount": str(amount)})
+    out = []
+    for key in sorted(set(before) | set(after)):
+        b, a = before.get(key, [0, 0]), after.get(key, [0, 0])
+        out.append({"class_code": key[0], "title": classes.get(key[0], "Не классифицировано"), "currency": key[1],
+                    "before": {"lines": b[0], "amount": str(b[1])}, "after": {"lines": a[0], "amount": str(a[1])}, "delta": str(a[1] - b[1]), "changed": a != b})
+    unmapped.sort(key=lambda x: -abs(float(x["amount"])))
+    moved.sort(key=lambda x: -abs(float(x["amount"])))
+    total_b = sum((v[1] for v in before.values()), 0)
+    total_a = sum((v[1] for v in after.values()), 0)
+    return {"classes": out, "moved": moved[:limit], "moved_total": len(moved), "unmapped_after": unmapped[:limit], "unmapped_total": len(unmapped),
+            "totals_equal": total_b == total_a}                       # перераспределение между статьями не меняет общую сумму
+
+
 @router.get("/catalog")
 async def catalog(org_id: uuid.UUID | None = None, _: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
     """Какие строки начислений реально встречаются (ключ, тип из справочника, число строк, сумма) и к какой статье привязаны."""
