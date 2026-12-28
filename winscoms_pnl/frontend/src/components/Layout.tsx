@@ -17,7 +17,7 @@ const ICON = {
   shield: I("M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"),
 };
 const GROUPS = [
-  { title: "Отчёты", items: [{ to: "/", label: "Дашборд", end: true, icon: ICON.home }, { to: "/pnl", label: "P&L отчёт", icon: ICON.chart }] },
+  { title: "Отчёты", items: [{ to: "/", label: "Дашборд", end: true, icon: ICON.home }, { to: "/pnl", label: "P&L отчёт", icon: ICON.chart }, { to: "/analytics", label: "Аналитика", icon: ICON.chart }] },
   { title: "Данные", items: [{ to: "/connections", label: "Подключения", icon: ICON.plug }, { to: "/costs", label: "Себестоимость", icon: ICON.tag }, { to: "/expenses", label: "OPEX", icon: ICON.wallet }, { to: "/reconciliation", label: "Сверка", icon: ICON.chart }] },
   { title: "Управление", items: [{ to: "/settings", label: "Настройки", icon: ICON.gear }] },
 ];
@@ -69,7 +69,7 @@ export default function Layout() {
               <Button className="sm" onClick={() => { stopView(); nav("/admin"); }}>Выйти из просмотра</Button>
             </div>
           )}
-          {(pathname === "/" || pathname === "/pnl") && <PeriodBar mode={pathname === "/" ? "dashboard" : "pnl"} />}
+          {(pathname === "/" || pathname === "/pnl" || pathname === "/analytics") && <PeriodBar mode={pathname === "/pnl" ? "pnl" : "dashboard"} />}
           <Outlet />
         </main>
       </PeriodProvider>

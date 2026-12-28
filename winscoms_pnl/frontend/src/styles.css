@@ -666,3 +666,6 @@ table.costs td, table.costs th { padding: 4px 10px; height: 34px; box-sizing: bo
 .all-toggle::before { content: "−"; font-weight: 700; } .all-toggle.is-folded::before { content: "+"; } table.rep.col-narrow .all-toggle { display: none; }
 table.rep td.drill { cursor: pointer; } table.rep td.drill:hover { text-decoration: underline dotted; } table.rep td.drill:focus-visible { outline: 2px solid var(--accent, #4a6cf7); outline-offset: -2px; }
 .trace-leaves { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 4px; } .trace-leaves .active { font-weight: 700; } .trace-rows { max-height: 52vh; overflow: auto; }
+
+/* Аналитика: полоса доли в рейтинге магазинов */
+.rank-bar { height: 8px; border-radius: 4px; background: var(--primary, #4f46e5); opacity: .55; min-width: 2px; }
