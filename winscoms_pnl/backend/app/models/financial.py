@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Identity, Index, Integer, Numeric, String, Text, UniqueConstraint, func, text
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Identity, Index, Integer, LargeBinary, Numeric, String, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -217,3 +217,23 @@ class AiCall(Base):
     prompt_chars: Mapped[int] = mapped_column(Integer, server_default="0")
     response_chars: Mapped[int] = mapped_column(Integer, server_default="0")
     error: Mapped[str | None] = mapped_column(String(300))
+
+
+class BackupSettings(Base):
+    """Внешнее хранилище резервных копий (одна запись). Ключи доступа хранятся зашифрованными и наружу не отдаются.
+    Пока это заглушка: настройки сохраняются, но отправку копий выполняет серверный скрипт (OFFSITE_*), а не приложение."""
+
+    __tablename__ = "backup_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    endpoint: Mapped[str] = mapped_column(String(300))
+    bucket: Mapped[str | None] = mapped_column(String(200))
+    path: Mapped[str | None] = mapped_column(String(300))
+    access_key_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
+    secret_key_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
+    key_hint: Mapped[str | None] = mapped_column(String(8))
+    encrypt_backups: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
