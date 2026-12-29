@@ -5,6 +5,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { PageHeader } from "../../components/PageHeader";
 import { Badge, Button, Card, ErrorState, Field, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
+import SubscriptionCard from "../../components/SubscriptionCard";
 import { POSITIONS, SECTIONS } from "../../utils/access";
 import { ROLE_HINT, ROLE_LABEL } from "../../utils/roles";
 import type { Position, Section } from "../../api/types";
@@ -115,6 +116,7 @@ export default function SettingsPage() {
   return (
     <>
       <PageHeader title="Настройки" subtitle={`Личный кабинет: ${membership?.organization_name}`} />
+      <SubscriptionCard />
       {isOrgAdmin && <OrgName org={org} current={membership?.organization_name ?? ""} />}
       {q.loading && <Spinner />}
       {q.error && <ErrorState message={q.error} onRetry={q.reload} />}

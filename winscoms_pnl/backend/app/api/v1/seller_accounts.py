@@ -15,7 +15,7 @@ from app.models import Role, SellerAccount, SyncJob
 from app.schemas.marketplace import (
     LastJobOut, SellerAccountCreate, SellerAccountOut, SyncJobOut, SyncStart, ValidateOut,
 )
-from app.services import audit
+from app.services import audit, billing
 from app.services import normalization
 from app.services import seller_accounts as svc
 
@@ -66,6 +66,7 @@ async def list_accounts(oc: OrgContext = Depends(org_context), db: AsyncSession 
 
 @router.post("", response_model=SellerAccountOut, status_code=status.HTTP_201_CREATED)
 async def create_account(body: SellerAccountCreate, request: Request, oc: OrgContext = Depends(_manage), db: AsyncSession = Depends(get_session), clients=Depends(get_clients)):
+    await billing.ensure_capacity(db, oc.org_id, "accounts")
     await _check_key(clients, body.marketplace, body.token.get_secret_value(), body.client_id)
     acc = await svc.create_account(
         db, org_id=oc.org_id, user_id=oc.auth.user.id, marketplace=body.marketplace, name=body.name,

@@ -1,8 +1,9 @@
 import enum
 import uuid
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint, func, text
+from sqlalchemy import Boolean, Date, Integer, Numeric, CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -22,6 +23,26 @@ class Organization(Base):
     name: Mapped[str] = mapped_column(String(200))
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    plan_code: Mapped[str | None] = mapped_column(String(32), ForeignKey("plans.code"), server_default="pilot")
+    subscription_status: Mapped[str] = mapped_column(String(16), server_default="active")       # active | suspended
+    paid_until: Mapped[date | None] = mapped_column(Date)
+
+
+class Plan(Base):
+    """Тариф: лимиты (NULL — без ограничения) и справочная цена. Платежей пока нет."""
+
+    __tablename__ = "plans"
+
+    code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    title: Mapped[str] = mapped_column(String(100))
+    max_accounts: Mapped[int | None] = mapped_column(Integer)
+    max_members: Mapped[int | None] = mapped_column(Integer)
+    history_days: Mapped[int | None] = mapped_column(Integer)
+    price_month: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    currency: Mapped[str] = mapped_column(String(8), server_default="RUB")
+    note: Mapped[str | None] = mapped_column(String(500))
+    position: Mapped[int] = mapped_column(Integer, server_default="0")
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
 
 
 class Membership(Base):

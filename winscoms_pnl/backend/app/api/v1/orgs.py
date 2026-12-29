@@ -9,7 +9,7 @@ from app.db.session import get_session
 from app.models import Membership, Organization, Role, User
 from app.repositories import memberships as members_repo
 from app.schemas.auth import ColleagueCreate, ColleagueUpdate, MemberOut, OrganizationOut, OrganizationRename
-from app.services import audit
+from app.services import audit, billing
 from app.services.access import SECTIONS
 from app.services.auth import create_user, get_user_by_email
 
@@ -42,6 +42,7 @@ async def list_members(oc: OrgContext = Depends(org_context), db: AsyncSession =
 async def add_colleague(body: ColleagueCreate, request: Request, oc: OrgContext = Depends(_owner), db: AsyncSession = Depends(get_session)) -> MemberOut:
     """Владелец организации сам добавляет коллегу в свой аккаунт: логин, пароль и права —
     member (вносит расходы и себестоимость) или viewer (только просмотр). Администратором организации коллега стать не может."""
+    await billing.ensure_capacity(db, oc.org_id, "members")
     if len(await members_repo.list_members(db, oc.org_id)) >= MAX_MEMBERS:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"В организации не более {MAX_MEMBERS} участников")
     if await get_user_by_email(db, body.email):

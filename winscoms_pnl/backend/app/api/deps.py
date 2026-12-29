@@ -1,4 +1,5 @@
 import uuid
+from datetime import date
 from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException, Request, status
@@ -8,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import tokens_equal
 from app.db.session import get_session, set_rls_context
 from app.models import Membership, Organization, Role
-from app.services import access
+from app.services import access, billing
 from app.services.auth import AuthContext, resolve_session
 
 SESSION_COOKIE = "wc_session"
@@ -75,6 +76,19 @@ async def org_context(
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Организация не найдена")
     if not access.allowed(role, sections, request.url.path):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Нет доступа к этому разделу")
+    if row is not None:                                               # тариф и подписка действуют на участников; суперадмин в режиме просмотра не ограничивается
+        sub = await billing.state(db, org_id)
+        if sub.read_only and request.method not in ("GET", "HEAD", "OPTIONS"):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Подписка приостановлена или истекла: данные доступны для просмотра, изменения закрыты. Обратитесь к администратору платформы")
+        floor = sub.history_floor()
+        if floor and access.sections_for(request.url.path):          # глубина истории — только для отчётов
+            raw = request.query_params.get("date_from")
+            try:
+                d1 = date.fromisoformat(raw[:10]) if raw else None
+            except ValueError:
+                d1 = None
+            if d1 and d1 < floor:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, f"Тариф «{sub.plan.title}» открывает историю за {sub.plan.history_days} дн. (с {floor.isoformat()})")
     await set_rls_context(db, org_id=org_id)
     return OrgContext(org_id=org_id, role=role, auth=ctx, sections=sections)
 

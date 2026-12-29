@@ -4,6 +4,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import PeriodBar from "../period/PeriodBar";
 import { PeriodProvider } from "../period/PeriodContext";
+import { SubscriptionBanner } from "./SubscriptionCard";
 import { Button } from "./ui";
 
 const I = (d: string) => <svg className="nav-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
@@ -71,6 +72,7 @@ export default function Layout() {
               <Button className="sm" onClick={() => { stopView(); nav("/admin"); }}>Выйти из просмотра</Button>
             </div>
           )}
+          {!viewOrg && <SubscriptionBanner />}
           {(pathname === "/" || pathname === "/pnl" || pathname === "/analytics") && <PeriodBar mode={pathname === "/pnl" ? "pnl" : "dashboard"} />}
           <Outlet />
         </main>

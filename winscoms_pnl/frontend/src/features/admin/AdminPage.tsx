@@ -9,6 +9,7 @@ import { useAsync } from "../../hooks";
 import ReconciliationAdmin from "./ReconciliationAdmin";
 import AiTab from "./AiTab";
 import BackupTab from "./BackupTab";
+import PlansTab from "./PlansTab";
 import CalculationsTab from "./CalculationsTab";
 import { ROLE_LABEL } from "../../utils/roles";
 
@@ -181,7 +182,7 @@ function Users() {
 }
 
 export default function AdminPage() {
-  const [tab, setTab] = useState<"general" | "calc" | "recon" | "ai" | "backup">("general");
+  const [tab, setTab] = useState<"general" | "calc" | "recon" | "ai" | "backup" | "plans">("general");
   return (
     <>
       <PageHeader title="Администрирование" subtitle="Организации, пользователи, пароли и права доступа, правила расчётов" />
@@ -191,8 +192,9 @@ export default function AdminPage() {
         <button role="tab" aria-selected={tab === "recon"} className={tab === "recon" ? "active" : ""} onClick={() => setTab("recon")}>Сверка</button>
         <button role="tab" aria-selected={tab === "ai"} className={tab === "ai" ? "active" : ""} onClick={() => setTab("ai")}>ИИ-помощник</button>
         <button role="tab" aria-selected={tab === "backup"} className={tab === "backup" ? "active" : ""} onClick={() => setTab("backup")}>Резервные копии</button>
+        <button role="tab" aria-selected={tab === "plans"} className={tab === "plans" ? "active" : ""} onClick={() => setTab("plans")}>Тарифы</button>
       </div>
-      {tab === "general" ? <><Orgs /><Users /></> : tab === "calc" ? <CalculationsTab /> : tab === "ai" ? <AiTab /> : tab === "backup" ? <BackupTab /> : <ReconciliationAdmin />}
+      {tab === "general" ? <><Orgs /><Users /></> : tab === "calc" ? <CalculationsTab /> : tab === "ai" ? <AiTab /> : tab === "backup" ? <BackupTab /> : tab === "plans" ? <PlansTab /> : <ReconciliationAdmin />}
     </>
   );
 }
