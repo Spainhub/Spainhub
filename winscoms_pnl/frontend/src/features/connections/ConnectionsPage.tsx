@@ -155,6 +155,7 @@ function Account({ orgId, acc, canManage, reload }: { orgId: string; acc: Seller
             <Button variant="primary" disabled={busy || acc.status !== "active" || active} onClick={() => act(async () => { await api.post(`${base}/sync`, acc.marketplace === "ozon" ? {} : { months: 3 }); setMsg({ kind: "info", text: acc.marketplace === "ozon" ? "Загрузка запущена: последние 3 полных месяца, затем данные по дням (если доступен Premium). Дальше данные обновляются автоматически каждый день." : "Загрузка запущена: последние 3 месяца. Лимит Wildberries — 1 запрос в минуту, это займёт время." }); jobs.reload(); })}>Загрузить за 3 месяца</Button>
             <Button disabled={busy} onClick={() => act(async () => { const r = await api.post<{ valid: boolean; message: string }>(`${base}/validate`); setMsg({ kind: r.valid ? "ok" : "error", text: r.message }); reload(); })}>Проверить подключение</Button>
           </div>
+          {acc.status !== "active" && <p className="muted small">Загрузка недоступна, пока ключ недействителен: нажмите «Заменить ключ» ниже и введите новый.</p>}
         </>
       )}
       {newToken !== null && (

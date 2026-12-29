@@ -685,3 +685,8 @@ table.rep td.drill { cursor: pointer; } table.rep td.drill:hover { text-decorati
   .period-bar > * { min-width: 0; } .period-bar select, .period-bar input { width: 100%; max-width: none; min-width: 0; }
   .period-bar > :first-child, .period-bar .period-problem, .period-bar .period-presets { grid-column: 1 / -1; }
 }
+/* P&L на телефоне: переключатели в одну строку, экспорт на всю ширину */
+@media (max-width: 560px) {
+  .rep-tools { display: flex; flex-wrap: wrap; gap: 6px 16px; } .rep-tools > .alert, .rep-tools > .notice, .rep-tools > :first-child:not(label) { flex: 1 1 100%; }
+  .mp-bar { flex-direction: column; align-items: stretch; gap: 10px; } .mp-bar > .btn { width: 100%; }
+}
