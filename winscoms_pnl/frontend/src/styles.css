@@ -705,3 +705,6 @@ table.rep td.drill { cursor: pointer; } table.rep td.drill:hover { text-decorati
 }
 .log-filters .check, .filters .check { white-space: nowrap; }
 @media (max-width: 560px) { .period-bar[aria-label="Фильтры себестоимости"] { grid-template-columns: 1fr; } .period-bar .check { white-space: nowrap; } }
+/* админка: отступ между таблицей и формой; подсказка о прокрутке таблиц на телефоне */
+.table-wrap + form, .table-wrap + h3, .table-wrap + .form-grid { margin-top: 16px; }
+@media (max-width: 640px) { .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; box-shadow: inset -12px 0 8px -10px rgba(0,0,0,.12); } }
