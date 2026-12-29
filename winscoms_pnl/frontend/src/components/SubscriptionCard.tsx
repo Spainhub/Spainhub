@@ -44,11 +44,11 @@ export default function SubscriptionCard() {
         <b>{p?.title ?? "—"}</b> {s.effective_status === "active" ? <Badge tone="ok">активна</Badge> : <Badge tone="warn">{s.effective_status === "expired" ? "истекла" : "приостановлена"}</Badge>}
         {s.paid_until && <span className="muted small"> · оплачено до {formatDate(s.paid_until)}</span>}
       </p>
-      <ul className="plain-list">
-        <li>Магазины: {lim(s.usage.accounts, p?.max_accounts)}</li>
-        <li>Участники: {lim(s.usage.members, p?.max_members)}</li>
-        <li>История отчётов: {p?.history_days ? `за последние ${p.history_days} дн.` : "без ограничения"}</li>
-      </ul>
+      <div className="sub-usage">
+        <div><span className="muted small">Магазины</span><b>{lim(s.usage.accounts, p?.max_accounts)}</b></div>
+        <div><span className="muted small">Участники</span><b>{lim(s.usage.members, p?.max_members)}</b></div>
+        <div><span className="muted small">История отчётов</span><b>{p?.history_days ? `${p.history_days} дн.` : "без ограничения"}</b></div>
+      </div>
       {p?.note && <p className="muted small">{p.note}</p>}
       <p className="muted small">Оплатить или продлить подписку, а также сменить тариф — на сайте. {payLink(s.pay_url, "Перейти к оплате")}</p>
     </Card>

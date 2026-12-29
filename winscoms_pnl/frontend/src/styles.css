@@ -671,4 +671,17 @@ table.rep td.drill { cursor: pointer; } table.rep td.drill:hover { text-decorati
 .rank-bar { height: 8px; border-radius: 4px; background: var(--primary, #4f46e5); opacity: .55; min-width: 2px; }
 
 .access-sections { border: 0; padding: 0; margin: 4px 0 0; display: flex; flex-wrap: wrap; gap: 4px 14px; grid-column: 1 / -1; }
-.member-row { flex-wrap: wrap; }
+
+
+/* ---- UX: участники, тариф, фильтры на телефоне ---- */
+.member-row { grid-template-columns: minmax(0, 1.5fr) minmax(160px, 1fr) minmax(150px, .8fr) auto; }
+.member-row .member-fixed { grid-column: 2 / 4; } .member-row .access-sections { grid-column: 1 / -1; margin: 0; padding-top: 2px; }
+@media (max-width: 860px) { .member-row { grid-template-columns: 1fr 1fr; } .member-row .member-who { grid-column: 1 / -1; } .member-row .member-fixed { grid-column: 1 / -1; } }
+@media (max-width: 520px) { .member-row { grid-template-columns: 1fr; } }
+.sub-usage { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 12px 0 8px; }
+.sub-usage > div { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-soft); } .sub-usage b { font-size: 15px; }
+@media (max-width: 560px) {
+  .period-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: end; }
+  .period-bar > * { min-width: 0; } .period-bar select, .period-bar input { width: 100%; max-width: none; min-width: 0; }
+  .period-bar > :first-child, .period-bar .period-problem, .period-bar .period-presets { grid-column: 1 / -1; }
+}

@@ -11,6 +11,9 @@ const I = (d: string) => <svg className="nav-ico" viewBox="0 0 24 24" width="18"
 const ICON = {
   home: I("M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"),
   chart: I("M4 20V10M10 20V4M16 20v-7M22 20H2"),
+  pnl: I("M4 19h16M6 15l4-4 3 3 5-6M18 8h2v2"),                                   // P&L: линия роста
+  analytics: I("M12 3a9 9 0 1 0 9 9h-9V3zM15 3.5A9 9 0 0 1 20.5 9H15V3.5z"),        // Аналитика: круговая диаграмма
+  recon: I("M7 7h11l-3-3M17 17H6l3 3M4 12h16"),                                     // Сверка: сопоставление туда-обратно
   plug: I("M9 2v6M15 2v6M7 8h10v4a5 5 0 0 1-10 0V8zM12 17v5"),
   wallet: I("M3 7h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zM3 7l3-3h11M16 14h2"),
   tag: I("M3 12V4h8l10 10-8 8L3 12zM7.5 8.5h.01"),
@@ -19,8 +22,8 @@ const ICON = {
   shield: I("M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"),
 };
 const GROUPS = [
-  { title: "Отчёты", items: [{ to: "/", label: "Дашборд", end: true, icon: ICON.home }, { to: "/pnl", label: "P&L отчёт", icon: ICON.chart }, { to: "/analytics", label: "Аналитика", icon: ICON.chart }] },
-  { title: "Данные", items: [{ to: "/connections", label: "Подключения", icon: ICON.plug }, { to: "/costs", label: "Себестоимость", icon: ICON.tag }, { to: "/expenses", label: "OPEX", icon: ICON.wallet }, { to: "/reconciliation", label: "Сверка", icon: ICON.chart }] },
+  { title: "Отчёты", items: [{ to: "/", label: "Дашборд", end: true, icon: ICON.home }, { to: "/pnl", label: "P&L отчёт", icon: ICON.pnl }, { to: "/analytics", label: "Аналитика", icon: ICON.analytics }] },
+  { title: "Данные", items: [{ to: "/connections", label: "Подключения", icon: ICON.plug }, { to: "/costs", label: "Себестоимость", icon: ICON.tag }, { to: "/expenses", label: "OPEX", icon: ICON.wallet }, { to: "/reconciliation", label: "Сверка", icon: ICON.recon }] },
   { title: "Управление", items: [{ to: "/settings", label: "Настройки", icon: ICON.gear }] },
 ];
 

@@ -33,9 +33,9 @@ describe("тарифы", () => {
   it("кабинет видит тариф, лимиты и предупреждение о приостановке", async () => {
     mockFetch({ "GET /api/v1/auth/me": me("viewer"), [`GET /api/v1/orgs/${ORG}/subscription`]: sub, [`GET /api/v1/orgs/${ORG}/settings`]: null });
     renderApp("/settings");
-    expect(await screen.findByText("Магазины: 2 из 3")).toBeInTheDocument();
-    expect(screen.getByText("Участники: 3 из 3")).toBeInTheDocument();
-    expect(screen.getByText(/за последние 365 дн/)).toBeInTheDocument();
+    expect(await screen.findByText("2 из 3")).toBeInTheDocument();                              // магазины
+    expect(screen.getByText("3 из 3")).toBeInTheDocument();                                     // участники
+    expect(screen.getByText("365 дн.")).toBeInTheDocument();
     expect(screen.getAllByText(/Подписка приостановлена/).length).toBeGreaterThan(0);
     expect(screen.getAllByRole("link", { name: "Оплатить на сайте" })[0]).toHaveAttribute("href", "https://winscoms.com");
   });

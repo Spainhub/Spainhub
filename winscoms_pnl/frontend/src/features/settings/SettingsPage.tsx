@@ -34,8 +34,8 @@ function Members({ org, selfId }: { org: string; selfId: string }) {
       <div className="members">
         {list.data?.map((m) => (
           <div className="member-row" key={m.user_id}>
-            <div><b>{m.email}</b>{m.user_id === selfId && <> <Badge tone="accent">это вы</Badge></>}{m.full_name && <div className="muted small">{m.full_name}</div>}</div>
-            {m.role === "admin" ? <span className="muted small">{ROLE_LABEL.admin}</span> : (<>
+            <div className="member-who"><b>{m.email}</b>{m.user_id === selfId && <> <Badge tone="accent">это вы</Badge></>}{m.full_name && <div className="muted small">{m.full_name}</div>}</div>
+            {m.role === "admin" ? <span className="muted small member-fixed">{ROLE_LABEL.admin}</span> : (<>
               <select aria-label={`Должность ${m.email}`} value={m.position ?? ""} onChange={(e) => run(() => api.patch(`/orgs/${org}/members/${m.user_id}`, { position: e.target.value || null }))}>
                 <option value="">Должность не указана</option>{POSITIONS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
               </select>
@@ -43,6 +43,7 @@ function Members({ org, selfId }: { org: string; selfId: string }) {
                 <option value="member">{ROLE_LABEL.member}</option><option value="viewer">{ROLE_LABEL.viewer}</option>
               </select></>
             )}
+            {m.role === "admin" ? <span /> : <Button variant="ghost" className="sm danger-text" aria-label={`Удалить ${m.email}`} onClick={() => { if (window.confirm(`Убрать ${m.email} из организации? Доступ будет закрыт.`)) run(() => api.del(`/orgs/${org}/members/${m.user_id}`)); }}>Убрать</Button>}
             {m.role !== "admin" && (
               <fieldset className="access-sections" aria-label={`Доступ ${m.email}`}>
                 {SECTIONS.map((s) => (
@@ -51,7 +52,6 @@ function Members({ org, selfId }: { org: string; selfId: string }) {
                 ))}
               </fieldset>
             )}
-            {m.role === "admin" ? <span /> : <Button variant="ghost" className="sm danger-text" aria-label={`Удалить ${m.email}`} onClick={() => { if (window.confirm(`Убрать ${m.email} из организации? Доступ будет закрыт.`)) run(() => api.del(`/orgs/${org}/members/${m.user_id}`)); }}>Убрать</Button>}
           </div>
         ))}
       </div>
