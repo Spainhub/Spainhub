@@ -75,6 +75,45 @@ function Uploads() {
   );
 }
 
+interface StoreDiag {
+  organization_id: string; organization_name: string; account_id: string; account_name: string; marketplace: string; status: string; last_success_at: string | null;
+  last_job: { status: string; error_code: string | null; error_message: string; at: string | null } | null; jobs_ok_7d: number; jobs_failed_7d: number; records_7d: number;
+  last_data_date: string | null; lag_days: number | null; days_with_data_30d: number; problem: boolean; reasons: string[];
+}
+
+/** Диагностика по магазинам: почему у клиента «нет данных» — ключ, ошибки загрузки, отставание, дыры за месяц. */
+function Stores() {
+  const [org, setOrg] = useState(""); const [onlyProblems, setOnlyProblems] = useState(false);
+  const orgs = useAsync(() => api.get<Organization[]>("/admin/organizations"), []);
+  const q = useAsync(() => api.get<{ total: number; problems: number; items: StoreDiag[] }>("/admin/logs/stores", { organization_id: org || undefined }), [org]);
+  const items = (q.data?.items ?? []).filter((x) => !onlyProblems || x.problem);
+  return (
+    <>
+      <div className="log-filters">
+        <select aria-label="Организация" value={org} onChange={(e) => setOrg(e.target.value)}><option value="">Все организации</option>{orgs.data?.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
+        <label className="check"><input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} /> Только с проблемами{q.data ? ` (${q.data.problems})` : ""}</label>
+        <Button onClick={q.reload}>Обновить</Button>
+      </div>
+      {q.loading && !q.data && <Spinner />}{q.error && <ErrorState message={q.error} onRetry={q.reload} />}
+      {q.data && items.length === 0 && <EmptyState title={onlyProblems ? "Проблем нет" : "Магазинов нет"} hint="Все подключённые магазины загружаются штатно." />}
+      {items.length > 0 && (
+        <div className="table-wrap"><table className="plain" aria-label="Диагностика магазинов">
+          <thead><tr><th>Организация / магазин</th><th>Состояние</th><th>Последняя успешная загрузка</th><th>Последняя загрузка</th><th className="num">7 дней: ок / ошибок</th><th>Данные до</th><th className="num">Дней с данными за 30</th></tr></thead>
+          <tbody>{items.map((x) => (
+            <tr key={x.account_id} className={x.problem ? "row-warn" : undefined}>
+              <td>{x.organization_name}<div className="muted small">{x.account_name} · {x.marketplace === "ozon" ? "Ozon" : "WB"}</div></td>
+              <td>{x.problem ? <><Badge tone="warn">проблема</Badge><div className="small">{x.reasons.join("; ")}</div></> : <Badge tone="ok">ок</Badge>}</td>
+              <td className="nowrap">{x.last_success_at ? formatDateTime(x.last_success_at) : "—"}</td>
+              <td>{x.last_job ? <>{x.last_job.status}{x.last_job.error_message && <div className="small muted">{x.last_job.error_message}</div>}</> : "—"}</td>
+              <td className="num">{x.jobs_ok_7d} / {x.jobs_failed_7d}</td>
+              <td className="nowrap">{x.last_data_date ?? "—"}{x.lag_days ? <span className="muted small"> ({x.lag_days} дн. назад)</span> : null}</td>
+              <td className="num">{x.days_with_data_30d}</td></tr>))}</tbody>
+        </table></div>
+      )}
+    </>
+  );
+}
+
 function Users() {
   const q = useAsync(() => api.get<LogUser[]>("/admin/logs/users"), []);
   return (
@@ -133,15 +172,15 @@ function Events() {
 
 /** Логи: только администратор платформы. Статус загрузок данных, активность пользователей и журнал действий. */
 export default function LogsPage() {
-  const [tab, setTab] = useState<"uploads" | "users" | "events">("uploads");
-  const tabs: [typeof tab, string][] = [["uploads", "Загрузки данных"], ["users", "Активность пользователей"], ["events", "Журнал действий"]];
+  const [tab, setTab] = useState<"uploads" | "stores" | "users" | "events">("uploads");
+  const tabs: [typeof tab, string][] = [["uploads", "Загрузки данных"], ["stores", "Магазины"], ["users", "Активность пользователей"], ["events", "Журнал действий"]];
   return (
     <>
       <PageHeader title="Логи" subtitle="Состояние загрузок данных и активность пользователей по всем организациям" />
       <div className="tabs" role="tablist" aria-label="Разделы логов">
         {tabs.map(([id, t]) => <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>{t}</button>)}
       </div>
-      <Card>{tab === "uploads" ? <Uploads /> : tab === "users" ? <Users /> : <Events />}</Card>
+      <Card>{tab === "uploads" ? <Uploads /> : tab === "stores" ? <Stores /> : tab === "users" ? <Users /> : <Events />}</Card>
     </>
   );
 }

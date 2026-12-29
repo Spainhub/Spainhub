@@ -6,7 +6,7 @@ import { Badge, Card, Notice } from "./ui";
 
 export interface Subscription {
   plan: { code: string; title: string; max_accounts: number | null; max_members: number | null; history_days: number | null; price_month: string | null; currency: string; note: string | null } | null;
-  status: "active" | "suspended"; effective_status: "active" | "suspended" | "expired"; paid_until: string | null; usage: { accounts: number; members: number };
+  status: "active" | "suspended"; effective_status: "active" | "suspended" | "expired"; paid_until: string | null; days_left: number | null; pay_url: string; usage: { accounts: number; members: number };
 }
 const lim = (used: number, max: number | null | undefined) => (max == null ? `${used} (без ограничения)` : `${used} из ${max}`);
 
@@ -16,10 +16,21 @@ export function useSubscription() {
   return useAsync(() => api.get<Subscription>(`/orgs/${orgId}/subscription`), [orgId, viewOrg?.id], !!orgId);
 }
 
+const SOON_DAYS = 7;
+const daysWord = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? "день" : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? "дня" : "дней");
+const payLink = (url: string, text: string) => <a className="btn sm" href={url} target="_blank" rel="noopener noreferrer">{text}</a>;
+
+/** Предупреждение в кабинете: подписка приостановлена/истекла (режим просмотра) или скоро закончится. Оплата — на сайте. */
 export function SubscriptionBanner() {
   const s = useSubscription().data;
-  if (!s || s.effective_status === "active") return null;
-  return <Notice kind="warn">{s.effective_status === "expired" ? `Срок подписки истёк ${s.paid_until ? formatDate(s.paid_until) : ""}.` : "Подписка приостановлена."} Данные доступны для просмотра, изменения закрыты — обратитесь к администратору платформы.</Notice>;
+  if (!s) return null;
+  if (s.effective_status !== "active") {
+    return <Notice kind="warn">{s.effective_status === "expired" ? `Срок подписки истёк ${s.paid_until ? formatDate(s.paid_until) : ""}.` : "Подписка приостановлена."} Данные доступны для просмотра, изменения закрыты. {payLink(s.pay_url, "Оплатить на сайте")}</Notice>;
+  }
+  if (s.days_left !== null && s.days_left <= SOON_DAYS) {
+    return <Notice kind="warn">Подписка заканчивается {s.days_left === 0 ? "сегодня" : `через ${s.days_left} ${daysWord(s.days_left)}`} ({formatDate(s.paid_until!)}). {payLink(s.pay_url, "Продлить на сайте")}</Notice>;
+  }
+  return null;
 }
 
 export default function SubscriptionCard() {
@@ -39,7 +50,7 @@ export default function SubscriptionCard() {
         <li>История отчётов: {p?.history_days ? `за последние ${p.history_days} дн.` : "без ограничения"}</li>
       </ul>
       {p?.note && <p className="muted small">{p.note}</p>}
-      <p className="muted small">Сменить тариф или продлить подписку — через администратора платформы.</p>
+      <p className="muted small">Оплатить или продлить подписку, а также сменить тариф — на сайте. {payLink(s.pay_url, "Перейти к оплате")}</p>
     </Card>
   );
 }

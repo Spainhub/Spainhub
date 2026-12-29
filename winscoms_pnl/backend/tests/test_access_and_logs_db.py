@@ -26,7 +26,7 @@ async def users_of(w):
 
 
 async def test_regular_users_cannot_reach_administration_calculations_or_logs(world):
-    paths = ["/admin/users", "/admin/organizations", "/admin/sync-jobs", "/admin/calculations/reports", "/admin/logs/uploads", "/admin/logs/users", "/admin/logs/events"]
+    paths = ["/admin/users", "/admin/organizations", "/admin/sync-jobs", "/admin/calculations/reports", "/admin/logs/uploads", "/admin/logs/stores", "/admin/logs/users", "/admin/logs/events"]
     for who in ("owner", "mem", "vw"):
         c, h = world[who]
         for p in paths:
@@ -174,6 +174,12 @@ async def test_logs_uploads_users_and_events(world, maker):
         await db.commit()
     f = (await ac.get("/api/v1/admin/logs/uploads", params={"status": "failed", "organization_id": world["a"]["id"]})).json()
     assert [j["error_message"] for j in f["items"]] == ["Ключ отклонён"] and f["total"] == 1
+    # диагностика по магазинам: последняя загрузка с ошибкой и отсутствие данных — проблема, причины названы
+    st = (await ac.get("/api/v1/admin/logs/stores", params={"organization_id": world["a"]["id"]})).json()
+    one = next(x for x in st["items"] if x["account_id"] == acc["id"])
+    assert one["problem"] and "последняя загрузка с ошибкой" in one["reasons"] and "данных нет" in one["reasons"]
+    assert one["last_job"]["error_message"] == "Ключ отклонён" and one["jobs_failed_7d"] == 1 and one["last_success_at"] is None and one["last_data_date"] is None
+    assert st["problems"] >= 1 and (await ac.get("/api/v1/admin/logs/stores", params={"organization_id": world["b"]["id"]})).json()["items"] == []
     assert (await ac.get("/api/v1/admin/logs/uploads", params={"status": "bogus"})).status_code == 422
     assert (await ac.get("/api/v1/admin/logs/uploads", params={"organization_id": world["b"]["id"]})).json()["items"] == []
     # активность пользователей

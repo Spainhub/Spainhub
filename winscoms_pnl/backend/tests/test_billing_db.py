@@ -31,6 +31,7 @@ async def assign(world, plan, status="active", paid_until=None):
 async def test_default_plan_is_unlimited_and_visible_to_the_cabinet(world):
     oc, _ = world["owner"]
     j = (await oc.get(f"/api/v1/orgs/{world['a']['id']}/subscription")).json()
+    assert j["pay_url"] == "https://winscoms.com" and j["days_left"] is None
     assert j["plan"]["code"] == "pilot" and j["plan"]["max_accounts"] is None and j["effective_status"] == "active" and j["usage"]["members"] >= 1
 
 
@@ -60,6 +61,7 @@ async def test_member_limit_and_history_depth_and_read_only(world):
     assert (await oc.post(f"/api/v1/orgs/{org}/manual-entries", headers=oh, json={"entry_date": "2026-07-03", "category": "opex_other", "amount": "1"})).status_code == 403
     await assign(world, "pilot", paid_until=(date.today() + timedelta(days=30)).isoformat())
     assert (await oc.post(f"/api/v1/orgs/{org}/manual-entries", headers=oh, json={"entry_date": "2026-07-03", "category": "opex_other", "amount": "1"})).status_code in (201, 409)
+    assert (await oc.get(f"/api/v1/orgs/{org}/subscription")).json()["days_left"] in (29, 30)
 
 
 async def test_plan_management(world):

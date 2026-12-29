@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import OrgContext, client_ip, org_context, require_platform_admin
+from app.core.config import get_settings
 from app.db.session import get_session
 from app.models import Organization, Plan
 from app.services import audit, billing
@@ -22,7 +23,8 @@ admin_router = APIRouter(prefix="/admin", tags=["billing-admin"])
 async def my_subscription(oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session)):
     sub = await billing.state(db, oc.org_id)
     return {"plan": billing.plan_out(sub.plan) if sub.plan else None, "status": sub.status, "effective_status": sub.effective,
-            "paid_until": sub.paid_until.isoformat() if sub.paid_until else None, "usage": await billing.usage(db, oc.org_id)}
+            "paid_until": sub.paid_until.isoformat() if sub.paid_until else None, "days_left": (sub.paid_until - date.today()).days if sub.paid_until else None,
+            "pay_url": get_settings().payment_url, "usage": await billing.usage(db, oc.org_id)}
 
 
 class PlanIn(BaseModel):

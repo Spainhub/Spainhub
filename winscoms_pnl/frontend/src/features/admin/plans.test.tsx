@@ -7,7 +7,7 @@ import { renderApp } from "../../test/render";
 beforeEach(() => localStorage.clear());
 const plans = [{ code: "pilot", title: "Пилот", max_accounts: null, max_members: null, history_days: null, price_month: null, currency: "RUB", note: null, position: 0, is_active: true },
                { code: "start", title: "Старт", max_accounts: 3, max_members: 3, history_days: 365, price_month: "990.00", currency: "RUB", note: null, position: 10, is_active: true }];
-const sub = { plan: plans[1], status: "suspended", effective_status: "suspended", paid_until: null, usage: { accounts: 2, members: 3 } };
+const sub = { plan: plans[1], status: "suspended", effective_status: "suspended", paid_until: null, days_left: null, pay_url: "https://winscoms.com", usage: { accounts: 2, members: 3 } };
 
 describe("тарифы", () => {
   it("суперадмин меняет тариф и срок организации; тариф создаётся с пустыми лимитами как «без ограничения»", async () => {
@@ -37,5 +37,13 @@ describe("тарифы", () => {
     expect(screen.getByText("Участники: 3 из 3")).toBeInTheDocument();
     expect(screen.getByText(/за последние 365 дн/)).toBeInTheDocument();
     expect(screen.getAllByText(/Подписка приостановлена/).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("link", { name: "Оплатить на сайте" })[0]).toHaveAttribute("href", "https://winscoms.com");
+  });
+
+  it("за 7 дней и меньше до конца — предупреждение со ссылкой «Продлить на сайте»; раньше — тишина", async () => {
+    mockFetch({ "GET /api/v1/auth/me": me("viewer"), [`GET /api/v1/orgs/${ORG}/subscription`]: { ...sub, status: "active", effective_status: "active", paid_until: "2099-01-05", days_left: 3 }, [`GET /api/v1/orgs/${ORG}/settings`]: null });
+    renderApp("/settings");
+    expect(await screen.findByText(/Подписка заканчивается через 3 дня/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Продлить на сайте" })).toHaveAttribute("href", "https://winscoms.com");
   });
 });

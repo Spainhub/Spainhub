@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     ozon_report_poll_attempts: int = 15       # опросов за один шаг; не успел — шаг повторится позже (TemporaryError)
     daily_sync_overlap_days_wb: int = 7
     daily_sync_overlap_days_ozon: int = 7
+    payment_url: str = "https://winscoms.com"   # оплата подписки — на сайте; кабинет только ведёт туда
     # ИИ-помощник (DeepSeek): только предлагает, ничего не применяет; выключен, пока нет ключа и ai_enabled
     ai_enabled: bool = False
     deepseek_api_key: str | None = None

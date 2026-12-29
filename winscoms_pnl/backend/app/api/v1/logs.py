@@ -8,10 +8,11 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_platform_admin
+from app.core.config import get_settings
 from app.db.session import get_session
 from app.models import AuditEvent, AuthSession, Membership, Organization, SellerAccount, SyncJob, User
 from app.services.auth import AuthContext
@@ -46,6 +47,54 @@ async def uploads(
             "error_code": j.error_code, "error_message": j.error_message, "created_at": j.created_at, "started_at": j.started_at, "finished_at": j.finished_at,
         } for j, acc, mp, org in rows],
     }
+
+
+@router.get("/stores")
+async def stores(organization_id: uuid.UUID | None = None, _: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
+    """Диагностика по магазинам: когда последний раз загружалось успешно, чем закончилась последняя загрузка, сколько ошибок за неделю,
+    как далеко данные (последняя дата операций) и сколько дней последнего месяца без данных. problem — повод заглянуть."""
+    cfg = get_settings()
+    now = datetime.now(timezone.utc)
+    q = select(SellerAccount, Organization.name).join(Organization, Organization.id == SellerAccount.organization_id).where(SellerAccount.status != "disconnected")
+    if organization_id:
+        q = q.where(SellerAccount.organization_id == organization_id)
+    accs = (await db.execute(q.order_by(Organization.name, SellerAccount.name))).all()
+    ids = [a.id for a, _ in accs]
+    jobs = {r[0]: r for r in (await db.execute(text("""
+        SELECT seller_account_id, max(finished_at) FILTER (WHERE status IN ('succeeded','partial')),
+               count(*) FILTER (WHERE status = 'failed' AND created_at > now() - interval '7 days'),
+               count(*) FILTER (WHERE status IN ('succeeded','partial') AND created_at > now() - interval '7 days'),
+               coalesce(sum(records_saved) FILTER (WHERE created_at > now() - interval '7 days'), 0)
+        FROM sync_jobs WHERE seller_account_id = ANY(:ids) GROUP BY 1"""), {"ids": ids})).all()}
+    last = {r[0]: r for r in (await db.execute(text("""
+        SELECT DISTINCT ON (seller_account_id) seller_account_id, status, error_code, error_message, finished_at, created_at
+        FROM sync_jobs WHERE seller_account_id = ANY(:ids) ORDER BY seller_account_id, created_at DESC"""), {"ids": ids})).all()}
+    cover = {r[0]: r for r in (await db.execute(text("""
+        SELECT seller_account_id, max(entry_date), count(DISTINCT entry_date) FILTER (WHERE entry_date > current_date - 30)
+        FROM financial_transactions WHERE seller_account_id = ANY(:ids) GROUP BY 1"""), {"ids": ids})).all()}
+    out = []
+    for a, org in accs:
+        j, lj, cv = jobs.get(a.id), last.get(a.id), cover.get(a.id)
+        last_date = cv[1] if cv else None
+        lag = (now.date() - last_date).days if last_date else None
+        reasons = []
+        if a.status == "auth_error":
+            reasons.append("ключ недействителен")
+        if lj and lj[1] == "failed":
+            reasons.append("последняя загрузка с ошибкой")
+        if j and j[2] >= cfg.alert_failed_jobs:
+            reasons.append(f"ошибок за 7 дней: {j[2]}")
+        if lag is None:
+            reasons.append("данных нет")
+        elif lag * 24 > cfg.alert_stale_hours:
+            reasons.append(f"данные отстают на {lag} дн.")
+        out.append({"organization_id": str(a.organization_id), "organization_name": org, "account_id": str(a.id), "account_name": a.name, "marketplace": a.marketplace, "status": a.status,
+                    "last_success_at": j[1] if j else None, "last_job": {"status": lj[1], "error_code": lj[2], "error_message": (lj[3] or "")[:300], "at": lj[4] or lj[5]} if lj else None,
+                    "jobs_ok_7d": int(j[3]) if j else 0, "jobs_failed_7d": int(j[2]) if j else 0, "records_7d": int(j[4]) if j else 0,
+                    "last_data_date": last_date.isoformat() if last_date else None, "lag_days": lag, "days_with_data_30d": int(cv[2]) if cv else 0,
+                    "problem": bool(reasons), "reasons": reasons})
+    out.sort(key=lambda x: (not x["problem"], x["organization_name"], x["account_name"]))
+    return {"total": len(out), "problems": sum(1 for x in out if x["problem"]), "items": out}
 
 
 @router.get("/users")
