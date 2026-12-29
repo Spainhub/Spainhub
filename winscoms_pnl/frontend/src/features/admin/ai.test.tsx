@@ -1,7 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
-import { me, mockFetch } from "../../test/fixtures";
+import { me, mockFetch, ORG } from "../../test/fixtures";
 import { renderApp } from "../../test/render";
 
 beforeEach(() => localStorage.clear());
@@ -41,5 +41,36 @@ describe("ИИ-помощник в администрировании", () => {
     expect(await screen.findByText("Привязано строк: 1")).toBeInTheDocument();
     const put = calls.find((c) => c.method === "PUT")!;
     expect(JSON.parse(String(put.init?.body))).toEqual([{ line_code: "type:50", class_code: "ads" }]);
+  });
+});
+
+describe("подсказка формулы от ИИ в редакторе", () => {
+  const A = "/api/v1/admin/calculations";
+  const calcRoutes = (status: object) => base({
+    [`GET ${A}/wildberries/definitions`]: [], [`GET ${A}/wildberries/filters`]: [], [`GET ${A}/wildberries/fields`]: [{ key: "quantity", label: "quantity", type: "number", in_data: true, sample: "2" }],
+    "GET /api/v1/admin/organizations": [{ id: ORG, name: "ООО", is_active: true }], "GET /api/v1/admin/ai/status": status,
+    "POST /api/v1/admin/ai/formulas/suggest": { name: "Штуки", expression: "SUM([quantity])", output_type: "integer", explanation: "Сумма количества.", valid: true, error: null, mode_hint: "По итогам" },
+  });
+  async function openEditor() {
+    renderApp("/admin");
+    await userEvent.click(await screen.findByRole("tab", { name: "Расчёты" }));
+    await userEvent.click(await screen.findByRole("button", { name: "+ Новое поле" }));
+  }
+
+  it("ИИ включён: описание → формула подставлена в редактор, ничего не сохранено", async () => {
+    const { calls } = mockFetch(calcRoutes(on));
+    await openEditor();
+    await userEvent.type(await screen.findByLabelText("Описание формулы"), "сколько штук продано");
+    await userEvent.click(screen.getByRole("button", { name: "Подсказать формулу (ИИ)" }));
+    expect(await screen.findByText(/Формула подставлена в редактор/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Формула")).toHaveValue("SUM([quantity])");
+    expect(calls.some((c) => c.method === "POST" && c.url.pathname.endsWith("/definitions"))).toBe(false);
+  });
+
+  it("ИИ выключен: поля подсказки нет", async () => {
+    mockFetch(calcRoutes({ ...on, enabled: false, configured: false }));
+    await openEditor();
+    await screen.findByLabelText("Формула");
+    expect(screen.queryByLabelText("Описание формулы")).toBeNull();
   });
 });

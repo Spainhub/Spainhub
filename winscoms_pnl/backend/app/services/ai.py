@@ -127,3 +127,47 @@ async def suggest_mapping(db: AsyncSession, *, user_id: uuid.UUID | None, org_id
             out.append({"line_code": s["line_code"], "class_code": s["class_code"], "reason": str(s.get("reason") or "")[:300],
                         "name": by_code[s["line_code"]]["name"], "amount": by_code[s["line_code"]]["amount"], "lines": by_code[s["line_code"]]["lines"]})
     return {"suggestions": out, "unmapped": len(lines)}
+
+
+# ------------------------------- помощник по формулам -------------------------------
+FORMULA_RULES = """Язык формул:
+- [поле] — столбец данных, {код} — другое расчётное поле этого отчёта. Арифметика + - * / и скобки. Десятичный разделитель — точка (0.22).
+- Формула без функций и {ссылок} — построчная: считается для каждой строки и суммируется. С функциями или {ссылками} — по итогам: голый [столбец] = сумма за период.
+- Функции: SUM(выражение), SUMIF(сумма, [поле], "критерий"), SUMIFS(сумма, [п1], "к1", [п2], "к2"), COUNT(), COUNTIF([поле], "крит"), COUNTIFS(...),
+  ABS(x), ROUND(x, знаков), MIN(a, b), MAX(a, b), IF(условие, то, иначе). Критерии: "Продажа", "<>Возврат", ">0".
+- Нельзя смешивать в одном агрегате поля реализации и начислений (acc.*). Деление на ноль даёт «нет данных».
+Используй ТОЛЬКО перечисленные поля и коды."""
+
+
+def formula_prompt(report_title: str, description: str, fields: list[dict], calcs: list[dict], error: str | None = None, previous: str | None = None) -> str:
+    fl = "\n".join(f"- [{f['key']}] — {f['label']} ({f['type']})" for f in fields)
+    cl = "\n".join(f"- {{{c['code']}}} — {c['name']}: {c['expression'][:200]}" for c in calcs) or "—"
+    retry = f"\n\nТвоя прошлая формула `{previous}` не прошла проверку: {error}. Исправь." if error else ""
+    return (f"{FORMULA_RULES}\n\nОтчёт: {report_title}.\nПоля данных:\n{fl}\n\nУже есть расчётные поля:\n{cl}\n\nЗадача: {description}{retry}\n\n"
+            'Ответь JSON: {"name":"название поля","expression":"формула","output_type":"currency|number|integer|percent|text","explanation":"1–2 предложения, что считает формула и какие допущения"}.')
+
+
+async def suggest_formula(db: AsyncSession, *, user_id: uuid.UUID | None, report: str, description: str) -> dict:
+    """Предлагает формулу по описанию, проверяет её тем же валидатором, что и публикация (одна попытка исправления). Ничего не сохраняет."""
+    from app.calc import catalog as cat
+    from app.services import calculations as svc
+    ensure_enabled()
+    svc.check_report(report)
+    fields = [{"key": f["key"], "label": f["label"], "type": f["type"]} for f in await cat.discover(db, report)][:400]       # без примеров значений
+    calcs = [{"code": d.code, "name": d.name, "expression": d.expression} for d in await svc.list_defs(db, report, only_active=True) if d.row_style != "header"][:150]
+    title, error, prev, prop = cat.REPORTS[report], None, None, {}
+    for _ in range(2):
+        raw = await chat(db, user_id=user_id, org_id=None, feature="formula_suggest", json_mode=True,
+                         prompt=formula_prompt(title, description, fields, calcs, error, prev))
+        try:
+            prop = json.loads(raw)
+            expr = str(prop["expression"]).strip()
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise HTTPException(502, "ИИ вернул ответ не в том формате. Повторите запрос")
+        v = await svc.validate(db, report, expr)
+        if v["ok"]:
+            break
+        error, prev = v["error"]["message"], expr
+    ot = prop.get("output_type") if prop.get("output_type") in svc.OUTPUT_TYPES else "number"
+    return {"name": str(prop.get("name") or "")[:200], "expression": expr, "output_type": ot, "explanation": str(prop.get("explanation") or "")[:500],
+            "valid": bool(v["ok"]), "error": None if v["ok"] else error, "mode_hint": v.get("mode_hint")}

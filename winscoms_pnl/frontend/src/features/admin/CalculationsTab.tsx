@@ -168,6 +168,35 @@ export default function CalculationsTab() {
   );
 }
 
+/** Подсказка формулы от ИИ: только подставляет текст в редактор (ничего не сохраняет); проверка и публикация — как обычно. Скрыта, пока ИИ не включён. */
+function AiFormula({ report, onFill }: { report: string; onFill: (r: { name: string; expression: string; output_type: CalcOutput }) => void }) {
+  const st = useAsync(() => api.get<{ enabled: boolean; configured: boolean }>("/admin/ai/status"), []);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<{ explanation: string; valid: boolean; error: string | null } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  if (!st.data?.enabled || !st.data.configured) return null;
+  async function go() {
+    setBusy(true); setErr(null); setRes(null);
+    try {
+      const r = await api.post<{ name: string; expression: string; output_type: CalcOutput; explanation: string; valid: boolean; error: string | null }>("/admin/ai/formulas/suggest", { report, description: text });
+      onFill({ name: r.name, expression: r.expression, output_type: r.output_type });
+      setRes(r);
+    } catch (e) { setErr(e instanceof ApiError ? e.message : "Не удалось получить ответ"); }
+    setBusy(false);
+  }
+  return (
+    <div className="ai-formula">
+      <Field label="Опишите, что считать (ИИ предложит формулу)">
+        <input value={text} maxLength={1000} onChange={(e) => setText(e.target.value)} placeholder="Например: выручка по продажам без возвратов" aria-label="Описание формулы" />
+      </Field>
+      <Button type="button" className="sm" disabled={busy || text.trim().length < 5} onClick={go}>{busy ? "Думаю…" : "Подсказать формулу (ИИ)"}</Button>
+      {err && <Notice kind="warn">{err}</Notice>}
+      {res && <Notice kind={res.valid ? "info" : "warn"}>{res.valid ? "Формула подставлена в редактор — проверьте и сохраните как черновик. " : `ИИ не смог составить рабочую формулу (${res.error}); текст подставлен как заготовка. `}{res.explanation}</Notice>}
+    </div>
+  );
+}
+
 function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, onClose, onSaved }: {
   base: string; draft: Draft; fields: CalcFieldInfo[]; fieldsLoading: boolean; fieldsError: string | null; defs: CalcDef[]; orgs: Organization[];
   onClose: () => void; onSaved: (text: string) => void;
@@ -280,6 +309,7 @@ function Editor({ base, draft, fields, fieldsLoading, fieldsError, defs, orgs, o
         {!header && <Field label="Тип значения"><select value={d.output_type} onChange={(e) => set({ output_type: e.target.value as CalcOutput })}>{OUTPUTS.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}</select></Field>}
       </div>
 
+      {!header && <AiFormula report={base.split("/").pop()!} onFill={(r) => set({ expression: r.expression, output_type: r.output_type, name: d.name || r.name })} />}
       {!header && (
         <div className="calc-builder">
           <div>

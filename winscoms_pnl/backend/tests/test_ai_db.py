@@ -114,3 +114,39 @@ async def test_reconciliation_explain_sends_only_amounts(world, maker, llm):
         assert (await c.post(f"{API}/reconciliation/explain", headers=h, json={"org_id": a["id"], "summary_id": 999999, "date_from": "2026-07-01", "date_to": "2026-07-31"})).status_code == 404
     finally:
         uc._transport.app.dependency_overrides.pop(get_clients, None)
+
+
+def sequence(monkeypatch, replies):
+    """Ответы модели по очереди; возвращает список полученных запросов."""
+    sent, it = [], iter(replies)
+
+    def handler(req: httpx.Request):
+        sent.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": next(it)}}]})
+    monkeypatch.setattr(ai, "_TRANSPORT", httpx.MockTransport(handler))
+    monkeypatch.setattr(ai, "get_settings", cfg())
+    return sent
+
+
+async def test_formula_suggestion_is_validated_retried_and_not_saved(world, maker, monkeypatch):
+    a = world["a"]
+    await seed(maker, a["id"], "wildberries", [{"retailPriceWithDisc": 123456, "quantity": 2, "docTypeName": "Продажа"}], name="s")
+    c, h, _ = world["admin"]
+    bad = json.dumps({"name": "Выручка", "expression": "[nope_field] * [quantity]", "output_type": "currency", "explanation": "x"})
+    good = json.dumps({"name": "Выручка", "expression": "[retailPriceWithDisc] * [quantity]", "output_type": "currency", "explanation": "Цена со скидкой на количество"})
+    sent = sequence(monkeypatch, [bad, good])
+    r = await c.post(f"{API}/formulas/suggest", headers=h, json={"report": "wildberries", "description": "выручка по продажам"})
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["valid"] is True and j["expression"] == "[retailPriceWithDisc] * [quantity]" and j["output_type"] == "currency" and j["mode_hint"]
+    assert len(sent) == 2 and "не прошла проверку" in sent[1]["messages"][1]["content"]             # одна попытка исправления с текстом ошибки
+    prompt = sent[0]["messages"][1]["content"]
+    assert "[retailPriceWithDisc]" in prompt and "123456" not in prompt                              # поля есть, значений из данных нет
+    # неисправимая формула помечается valid=false, мусорный тип вывода заменяется
+    sequence(monkeypatch, [json.dumps({"name": "X", "expression": "[nope]", "output_type": "weird"})] * 2)
+    r = await c.post(f"{API}/formulas/suggest", headers=h, json={"report": "wildberries", "description": "что-то невозможное"})
+    assert r.json()["valid"] is False and r.json()["error"] and r.json()["output_type"] == "number"
+    assert (await c.post(f"{API}/formulas/suggest", headers=h, json={"report": "nope", "description": "выручка по продажам"})).status_code == 404
+    assert (await c.post(f"{API}/formulas/suggest", headers=h, json={"report": "wildberries", "description": "ab"})).status_code == 422
+    uc, uh = world["ua"]
+    assert (await uc.post(f"{API}/formulas/suggest", headers=uh, json={"report": "wildberries", "description": "выручка по продажам"})).status_code == 403
