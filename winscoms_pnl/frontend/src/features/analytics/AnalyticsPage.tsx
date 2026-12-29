@@ -1,7 +1,11 @@
 import { useMemo, useState } from "react";
+import ComboChart from "../../components/ComboChart";
+import PieChart from "../../components/PieChart";
+import StackedBars, { BarItem, PALETTE } from "../../components/StackedBars";
+import { MP_COLORS } from "../dashboard/breakdown";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
-import type { DashKpi, Dashboard as Dash } from "../../api/types";
+import type { DashCombo, DashKpi, DashPie, DashWidget, Dashboard as Dash } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { Card, EmptyState, ErrorState, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
@@ -23,6 +27,21 @@ function Delta({ pct }: { pct: string | null }) {
   if (pct === null) return <span className="muted">—</span>;
   const neg = isNegative(pct);
   return <span className={`kpi-delta ${neg ? "down" : "up"}`}>{neg ? "−" : "+"}{formatPercent(pct.replace("-", ""))}</span>;
+}
+
+/** Один блок, собранный суперадмином: вид диаграммы и поля заданы в «Администрирование → Аналитика». */
+function Widget({ w, d }: { w: DashWidget; d: Dash }) {
+  const bars: BarItem[] = useMemo(() => w.kind !== "stores" ? [] : d.stores.map((s) => ({
+    id: s.id, label: s.name, sublabel: s.title, subColor: MP_COLORS[s.marketplace],
+    segs: w.fields.map((f, i) => ({ key: f.code, label: f.name, color: f.color ?? PALETTE[i % PALETTE.length], value: num(s.values[f.code]), text: formatCell(s.values[f.code], { ...f, negative_style: "plain" }).text })),
+  })), [w, d.stores]);
+  return (
+    <Card title={w.title} className={`chart-card ${w.wide ? "span-2" : ""}`}>
+      {w.kind === "combo" && <ComboChart data={w.data as DashCombo} label={w.title} />}
+      {w.kind === "pie" && <PieChart data={w.data as DashPie} label={w.title} />}
+      {w.kind === "stores" && <StackedBars bars={bars} label={w.title} />}
+    </Card>
+  );
 }
 
 /** Аналитика: всё считается по тем же формулам, что и дашборд (ни одной «зашитой» метрики). */
@@ -72,6 +91,7 @@ export default function AnalyticsPage() {
               </table></div>
             </Card>
           )}
+          {(d.widgets ?? []).map((w) => <Widget key={w.id} w={w} d={d} />)}
           <Card title="Что изменилось" className="chart-card span-2">
             {moves.length === 0 ? <p className="muted">Нет данных за прошлый период для сравнения.</p> : (
               <div className="table-wrap"><table className="plain" aria-label="Что изменилось к прошлому периоду">

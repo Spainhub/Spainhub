@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.calc.catalog import REPORTS
-from app.models import SellerAccount
+from app.models import AnalyticsWidget, SellerAccount
 from app.services import calculations as calc
 from app.services.combined import Merger
 
@@ -51,6 +51,8 @@ async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: 
         accounts = [a for a in accounts if a.id in picked]
     if (picked or marketplace is not None) and not accounts:
         raise HTTPException(404, "Магазин не найден")
+    widgets = list((await db.execute(select(AnalyticsWidget).where(AnalyticsWidget.is_active).order_by(AnalyticsWidget.position, AnalyticsWidget.created_at))).scalars())
+    wcodes = {c for w in widgets for c in (w.fields or [])}          # поля блоков «Аналитики» считаются даже без отметок в формулах
     single = len({a.marketplace for a in accounts}) == 1             # в выборке один маркетплейс — доступны и его собственные (не общие) поля
     prev_len = (d2 - d1).days + 1
     p1, p2 = d1 - timedelta(days=prev_len), d1 - timedelta(days=1)
@@ -70,7 +72,7 @@ async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: 
         if not mp_accounts:
             continue
         all_defs = [d for d in await calc.list_defs(db, mp, only_active=True) if d.row_style != "header"]
-        flagged = {d.code: d for d in all_defs if any(getattr(d, f) for f in _FLAGS) and (d.is_general or single)}
+        flagged = {d.code: d for d in all_defs if (any(getattr(d, f) for f in _FLAGS) or d.code in wcodes) and (d.is_general or single)}
         if not flagged:
             continue
         has_formulas = True
@@ -154,7 +156,28 @@ async def build_dashboard(db: AsyncSession, *, org_id: uuid.UUID, d1: date, d2: 
     structure = [{**plain(f), "total": merged(cur_v, f["code"], "total"), "previous": merged(prev_v, f["code"], "total")}
                  for f in ordered if f["in_analytics"] and f["general"]]
     structure = [s for s in structure if s["total"] is not None]
+    out_widgets = []                                              # блоки, собранные суперадмином (раздел «Аналитика»)
+    for w in widgets:
+        fs = [flags[c] for c in (w.fields or []) if c in flags]
+        item = {"id": str(w.id), "title": w.title, "kind": w.kind, "wide": w.wide, "fields": [plain(f) for f in fs], "data": None}
+        if w.kind == "combo":
+            cf = [{**plain(f), "line": f["line"], **series_of(f["code"])} for f in fs]
+            cf = [c for c in cf if any(v is not None for v in c["series"].values())]
+            item["data"] = {"periods": plist, "fields": cf} if cf and plist else None
+        elif w.kind == "pie":
+            sl = []
+            for f in fs:
+                t = merged(cur_v, f["code"], "total")
+                if f["output_type"] != "percent" and t is not None and Decimal(t) > 0:
+                    sl.append({**plain(f), "value": t})
+            item["data"] = {"slices": sl} if sl else None
+        elif w.kind == "stores":
+            item["fields"] = [x for x in item["fields"] if x["output_type"] != "percent"]
+            item["data"] = {} if item["fields"] and stores else None
+        if item["data"] is not None:
+            out_widgets.append(item)
     return {
+        "widgets": out_widgets,
         "date_from": d1.isoformat(), "date_to": d2.isoformat(), "previous_from": p1.isoformat(), "previous_to": p2.isoformat(),
         "granularity": granularity, "periods": plist, "has_formulas": has_formulas, "account_ids": [str(x) for x in picked], "marketplace": marketplace,
         "has_data": any(v is not None for k in kpis for v in [k["total"], *(m["value"] for m in k["by_marketplace"])]) or bool(slices),

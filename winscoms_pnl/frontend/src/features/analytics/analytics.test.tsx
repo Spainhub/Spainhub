@@ -56,4 +56,16 @@ describe("аналитика", () => {
     renderApp("/analytics");
     expect(await screen.findByText(/нет данных/)).toBeInTheDocument();
   });
+
+  it("блоки суперадмина: заголовки и диаграммы выводятся в заданном порядке", async () => {
+    const fld = { code: "revenue", name: "Выручка", color: null, unit: null, output_type: "currency" as const, decimals: null };
+    const widgets = [
+      { id: "w1", title: "Доли выручки", kind: "pie" as const, wide: false, fields: [fld], data: { slices: [{ ...fld, value: "100.00" }, { ...fld, code: "tax", name: "Налог", value: "20.00" }] } },
+      { id: "w2", title: "Выручка по периодам", kind: "combo" as const, wide: true, fields: [fld], data: { periods: ["2026-06", "2026-07"], fields: [{ ...fld, series: { "2026-06": "10.00", "2026-07": "20.00" } }] } },
+    ];
+    mockFetch(base({ [DASH]: dashboard({ widgets }) }));
+    renderApp("/analytics");
+    expect(await screen.findByRole("heading", { name: "Доли выручки" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Выручка по периодам" })).toBeInTheDocument();
+  });
 });

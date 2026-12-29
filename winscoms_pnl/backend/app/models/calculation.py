@@ -112,3 +112,18 @@ class ReportFilter(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     __table_args__ = (UniqueConstraint("report", "name", name="uq_report_filters_report_name"),)
+
+
+class AnalyticsWidget(Base):
+    """Блок раздела «Аналитика», созданный суперадмином: вид диаграммы и список общих полей расчёта. Значения считаются теми же формулами."""
+
+    __tablename__ = "analytics_widgets"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    title: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(16))                         # combo — столбцы и линия по периодам · pie — доли показателей · stores — столбцы по магазинам
+    fields: Mapped[list] = mapped_column(JSONB, server_default="[]")
+    wide: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    position: Mapped[int] = mapped_column(Integer, server_default="0")
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

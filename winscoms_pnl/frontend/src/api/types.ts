@@ -55,10 +55,14 @@ export interface DashSeriesField { code: string; name: string; color: string | n
 export interface DashCombo { periods: string[]; fields: DashSeriesField[] }
 export type DashPieField = { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null };
 export interface DashPie { fields?: DashPieField[]; slices: { code: string; name: string; color: string | null; unit: string | null; output_type: CalcOutput; decimals: number | null; value: string; sub?: string; subColor?: string; extra?: Record<string, string | null> }[]; extras?: DashPieField[] }
+export type WidgetKind = "combo" | "pie" | "stores";
+/** Блок «Аналитики», собранный суперадмином: data — готовые данные для диаграммы (combo/pie); для stores данные берутся из stores. */
+export interface DashWidget { id: string; title: string; kind: WidgetKind; wide: boolean; fields: DashChartField[]; data: DashCombo | DashPie | Record<string, never> }
 export interface Dashboard {
   date_from: string; date_to: string; previous_from: string; previous_to: string; granularity: "total" | "day" | "week" | "month" | "quarter"; periods: string[];
   has_formulas: boolean; has_data: boolean; account_id?: string | null; kpis: DashKpi[]; chart_fields: DashChartField[]; stores: DashStore[];
   combo: DashCombo | null; dynamics?: DashCombo | null; pie: DashPie | null;
+  widgets?: DashWidget[];
   structure?: (DashChartField & { total: string | null; previous: string | null })[];
 }
 

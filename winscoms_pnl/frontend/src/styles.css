@@ -636,8 +636,8 @@ table.rep td.num .delta { display: block; margin: 0; line-height: 1.2; font-size
 table.rep { font-size: 13px; } table.rep th, table.rep td { padding: 3px 10px; line-height: 1.25; } table.rep .num { min-width: 88px; }
 table.rep tbody th, table.rep tbody th.sticky-col { padding-left: calc(10px + var(--lvl, 0) * 14px); } table.rep thead th.sticky-col { padding-left: 10px; }
 tr.rep-header th, tr.rep-header td { padding-top: 6px; padding-bottom: 3px; } table.rep thead th { font-size: 11.5px; } .rep-wrap { max-height: calc(100vh - 170px); }
-table.rep td.num.heat { background: rgba(124, 77, 255, calc(var(--heat, 0) * 0.34)); }
-table.rep tbody tr:hover td.heat { background: rgba(124, 77, 255, calc(var(--heat, 0) * 0.34 + 0.06)); }
+table.rep td.num.heat { background: rgba(124, 77, 255, calc(var(--heat, 0) * 0.15)); }
+table.rep tbody tr:hover td.heat { background: rgba(124, 77, 255, calc(var(--heat, 0) * 0.15 + 0.04)); }
 .col-toggle { all: unset; cursor: pointer; width: 18px; height: 18px; margin-right: 6px; text-align: center; line-height: 18px; border-radius: 4px; color: var(--muted); } .col-toggle:hover { background: #ececf0; } .col-toggle:focus-visible { outline: 2px solid var(--accent, #4a6cf7); }
 table.rep.col-narrow .sticky-col { min-width: 56px; max-width: 56px; width: 56px; overflow: hidden; } table.rep.col-narrow .col-name, table.rep.col-narrow .warn-mark { display: none; }
 .form-section { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px 12px; margin: 0; display: grid; gap: 10px; min-width: 0; }
@@ -708,3 +708,25 @@ table.rep td.drill { cursor: pointer; } table.rep td.drill:hover { text-decorati
 /* админка: отступ между таблицей и формой; подсказка о прокрутке таблиц на телефоне */
 .table-wrap + form, .table-wrap + h3, .table-wrap + .form-grid { margin-top: 16px; }
 @media (max-width: 640px) { .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; box-shadow: inset -12px 0 8px -10px rgba(0,0,0,.12); } }
+
+/* ===== Единый размер элементов управления (последним: перекрывает прежние значения) =====
+   Токены: высота --ctl-h, кегль --ctl-fs. Компьютер — компактно (30 px / 13 px), планшет и телефон — 34 px под палец, кегль тот же. */
+:root { --ctl-h: 30px; --ctl-fs: 13px; --ctl-px: 12px; --chip-h: 26px; }
+@media (max-width: 860px) { :root { --ctl-h: 34px; --chip-h: 30px; } }
+input, select, .btn, .range-btn, .file-name { height: var(--ctl-h); font-size: var(--ctl-fs); }
+input, select { padding: 0 var(--ctl-px); } select { padding-right: 28px; background-position: right 10px center; }
+input[type=checkbox], input[type=radio] { height: auto; }
+textarea { font-size: var(--ctl-fs); }
+.btn, .range-btn { padding: 0 var(--ctl-px); gap: 6px; } .btn.sm, table .btn { height: 24px; padding: 0 9px; font-size: 12px; }
+@media (max-width: 860px) { .btn.sm, table .btn { height: 30px; } }
+.chip, .sum-chip, .period-presets .chip { height: var(--chip-h); font-size: 12px; padding: 0 10px; }
+.tabs button, .mp-tabs button { height: 34px; font-size: var(--ctl-fs); padding: 0 12px; }
+.period-field input, .period-field select { height: var(--ctl-h); font-size: var(--ctl-fs); min-width: 120px; }
+.period-presets, .period-problem { height: var(--ctl-h); } .period-bar { gap: 8px 10px; }
+.period-bar select { min-width: 130px; } .chart-split { height: 26px; font-size: 12px; }
+.sidenav a { font-size: 13.5px; } .badge { font-size: 11px; }
+label, .field > span, .field-label { font-size: 12px; }
+.check { font-size: var(--ctl-fs); }
+.form-grid.cols > .btn { margin-top: var(--label-h); }
+.multi-btn { height: var(--ctl-h); font-size: var(--ctl-fs); padding: 0 var(--ctl-px); min-width: 150px; border-color: var(--border-strong); border-radius: 6px; }
+.multi-btn span { font-size: 10px; color: var(--muted); } .multi-pop { font-size: var(--ctl-fs); }

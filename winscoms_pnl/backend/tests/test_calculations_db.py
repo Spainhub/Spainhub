@@ -636,6 +636,40 @@ async def test_percent_is_recomputed_over_totals_and_dynamics_has_three_slices(w
     assert {f["code"]: f for f in one["dynamics"]["fields"]}["rev"]["series"]["2026-07"] == "250.00"
 
 
+async def test_analytics_widgets_built_by_super_admin(world, maker):
+    """Суперадмин собирает блоки «Аналитики»: вид диаграммы + поля (даже без отметок в формулах); значения те же, что в дашборде."""
+    org = world["a"]["id"]
+    c, _ = world["ua"]
+    ac, ah, _ = world["admin"]
+    q = {"date_from": "2026-07-01", "date_to": "2026-07-31", "granularity": "month"}
+    await seed(maker, org, "wildberries", [P(100, 2, pay="150")], name="WB-1")
+    await seed(maker, org, "ozon", [{"_day": "2026-07-05", "rowNumber": 1, "delivery_commission": {"amount": 1000}, "return_commission": {"amount": 100}}], name="OZ-1")
+    ex = {"wildberries": "[retailPriceWithDisc] * [quantity]", "ozon": "[delivery_commission.amount] - [return_commission.amount]"}
+    assert (await general(world, "rev", ex, name="Выручка", on_dashboard=True)).status_code == 201
+    assert (await general(world, "tax", {"wildberries": "{rev} / 10", "ozon": "{rev} / 10"}, name="Налог")).status_code == 201      # без единой отметки
+    url = f"/api/v1/orgs/{org}/reports/dashboard"
+    assert (await c.get(url, params=q)).json()["widgets"] == []
+    W = "/api/v1/admin/analytics-widgets"
+    assert (await c.get(W)).status_code == 403
+    assert (await ac.post(W, headers=ah, json={"title": "x", "kind": "radar", "fields": ["rev"]})).status_code == 422
+    assert (await ac.post(W, headers=ah, json={"title": "x", "kind": "pie", "fields": []})).status_code == 422
+    w1 = (await ac.post(W, headers=ah, json={"title": "Выручка и налог", "kind": "combo", "fields": ["rev", "tax"], "position": 2})).json()
+    w2 = (await ac.post(W, headers=ah, json={"title": "Доли", "kind": "pie", "fields": ["rev", "tax"], "position": 1, "wide": False})).json()
+    w3 = (await ac.post(W, headers=ah, json={"title": "Скрытый", "kind": "stores", "fields": ["rev"], "is_active": False})).json()
+    d = (await c.get(url, params=q)).json()
+    assert [w["title"] for w in d["widgets"]] == ["Доли", "Выручка и налог"]                         # порядок суперадмина, неактивные не показываются
+    combo = d["widgets"][1]
+    assert combo["kind"] == "combo" and {f["code"]: f["series"]["2026-07"] for f in combo["data"]["fields"]} == {"rev": "1100.00", "tax": "110.00"}
+    assert d["widgets"][0]["wide"] is False and {s["code"]: s["value"] for s in d["widgets"][0]["data"]["slices"]} == {"rev": "1100.00", "tax": "110.00"}
+    assert [k["code"] for k in d["kpis"]] == ["rev"] and d["combo"] is None                          # дашборд не изменился
+    assert (await ac.put(f"{W}/{w3['id']}", headers=ah, json={"title": "По магазинам", "kind": "stores", "fields": ["rev"], "is_active": True})).status_code == 200
+    st = (await c.get(url, params=q)).json()["widgets"]
+    assert [w["kind"] for w in st] == ["stores", "pie", "combo"] and len(st[0]["fields"]) == 1
+    assert (await ac.delete(f"{W}/{w1['id']}", headers=ah)).status_code == 204
+    assert (await ac.delete(f"{W}/{w1['id']}", headers=ah)).status_code == 404
+    assert len((await ac.get(W)).json()) == 2
+
+
 async def test_hidden_fields_are_computed_and_referenced_but_not_shown(world, maker):
     """Служебное поле маркетплейса: не в отчёте и не в диаграммах, но на него можно ссылаться из общей формулы."""
     org = world["a"]["id"]
