@@ -72,7 +72,8 @@ export function periodLabel(key: string): string {
     const names = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
     return `${names[Number(m) - 1]} ${y}`;
   }
-  return formatDate(key).slice(0, 5);
+  if (/^\d{4}-\d{2}-\d{2}/.test(key)) return formatDate(key).slice(0, 5);
+  return key;                                                  // подпись строки разреза (артикул, магазин…) — как есть
 }
 
 /** Сокращённая подпись суммы над столбцом: 25 606 → «25,6 тыс.», 1 200 000 → «1,2 млн». */

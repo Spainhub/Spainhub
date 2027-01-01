@@ -7,7 +7,7 @@ import { useAsync } from "../../hooks";
 import type { GeneralField } from "./GeneralTab";
 
 interface Catalog { dimensions: { key: string; title: string; reports: string[] }[]; kinds: BiKind[]; granularities: string[] }
-export const KIND_LABEL: Record<BiKind, string> = { bar: "Столбцы с накоплением", columns: "Столбцы рядом", line: "Линия по периодам", pie: "Круговая (доли)", pivot: "Сводная таблица", table: "Таблица", kpi: "Карточки показателей" };
+export const KIND_LABEL: Record<BiKind, string> = { bar: "Столбцы с накоплением", columns: "Столбцы рядом", line: "Линия по периодам", pie: "Круговая (доли)", pivot: "Сводная таблица", table: "Таблица", kpi: "Карточки показателей", abc: "ABC-анализ (Парето)" };
 const GRAN: Record<string, string> = { day: "по дням", week: "по неделям", month: "по месяцам", quarter: "по кварталам" };
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const EMPTY: Draft = { id: "", title: "", kind: "pivot", wide: true, position: 0, is_active: true, config: { rows: "vendor_code", columns: "measures", measures: [], granularity: "month", sort: null, top_n: 20, other: true, totals: true, heat: false } };
@@ -30,9 +30,9 @@ export default function BiTab() {
   const body = () => ({ title: f.title, kind: f.kind, wide: f.wide, position: f.position, is_active: f.is_active, config: cfg });
   const save = async (e: FormEvent) => { e.preventDefault(); if (await run(() => (f.id ? api.put(`/admin/bi/reports/${f.id}`, body()) : api.post("/admin/bi/reports", body())), f.id ? "Отчёт сохранён" : "Отчёт добавлен")) { setF(EMPTY); setPrev(null); } };
   const toggle = (code: string) => setCfg({ measures: cfg.measures.includes(code) ? cfg.measures.filter((c) => c !== code) : [...cfg.measures, code] });
-  const single = cfg.columns === "period" || f.kind === "pie";                    // один показатель: матрица «строка × период» и круговая
+  const single = cfg.columns === "period" || f.kind === "pie" || f.kind === "abc";                    // один показатель: матрица «строка × период» и круговая
   const dims = cat.data?.dimensions ?? [];
-  const valid = f.title.trim() !== "" && cfg.measures.length > 0 && !(cfg.columns === "period" && cfg.measures.length !== 1) && !(cfg.rows === "period" && cfg.columns === "period");
+  const valid = f.title.trim() !== "" && !(f.kind === "abc" && (cfg.rows === "period" || cfg.columns !== "measures")) && cfg.measures.length > 0 && !(cfg.columns === "period" && cfg.measures.length !== 1) && !(cfg.rows === "period" && cfg.columns === "period");
   const show = async () => {
     if (!org) { setPrev({ error: "Выберите организацию для предпросмотра" }); return; }
     setPrev({ loading: true });
@@ -61,13 +61,13 @@ export default function BiTab() {
         <h3>{f.id ? "Изменить отчёт" : "Новый отчёт"}</h3>
         <div className="form-grid cols">
           <Field label="Название"><input value={f.title} maxLength={120} required onChange={(e) => setF({ ...f, title: e.target.value })} /></Field>
-          <Field label="Вид"><select aria-label="Вид отчёта" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value as BiKind })}>{(cat.data?.kinds ?? Object.keys(KIND_LABEL) as BiKind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}</select></Field>
+          <Field label="Вид"><select aria-label="Вид отчёта" value={f.kind} onChange={(e) => { const kind = e.target.value as BiKind; setF({ ...f, kind, config: kind === "abc" ? { ...cfg, rows: cfg.rows === "period" ? "vendor_code" : cfg.rows, columns: "measures", measures: cfg.measures.slice(0, 1), top_n: 0 } : cfg }); }}>{(cat.data?.kinds ?? Object.keys(KIND_LABEL) as BiKind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}</select></Field>
           <Field label="Строки"><select aria-label="Строки" value={cfg.rows} onChange={(e) => setCfg({ rows: e.target.value, columns: e.target.value === "period" ? "measures" : cfg.columns })}>
-            <option value="period">Период</option>{dims.map((d) => <option key={d.key} value={d.key}>{d.title}{d.reports.length === 1 ? ` (${d.reports[0] === "ozon" ? "Ozon" : "WB"})` : ""}</option>)}</select></Field>
+            {f.kind !== "abc" && <option value="period">Период</option>}{dims.map((d) => <option key={d.key} value={d.key}>{d.title}{d.reports.length === 1 ? ` (${d.reports[0] === "ozon" ? "Ozon" : "WB"})` : ""}</option>)}</select></Field>
           <Field label="Столбцы"><select aria-label="Столбцы" value={cfg.columns} onChange={(e) => setCfg({ columns: e.target.value as BiConfig["columns"], measures: e.target.value === "period" ? cfg.measures.slice(0, 1) : cfg.measures })}>
             <option value="measures">Показатели</option><option value="period" disabled={cfg.rows === "period"}>Периоды (один показатель)</option></select></Field>
           {(cfg.rows === "period" || cfg.columns === "period") && <Field label="Периоды"><select aria-label="Детализация" value={cfg.granularity} onChange={(e) => setCfg({ granularity: e.target.value as BiConfig["granularity"] })}>{Object.entries(GRAN).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>}
-          {cfg.rows !== "period" && <Field label="Топ строк (0 — все)"><input type="number" min={0} max={200} value={cfg.top_n} onChange={(e) => setCfg({ top_n: Number(e.target.value) || 0 })} /></Field>}
+          {cfg.rows !== "period" && f.kind !== "abc" && <Field label="Топ строк (0 — все)"><input type="number" min={0} max={200} value={cfg.top_n} onChange={(e) => setCfg({ top_n: Number(e.target.value) || 0 })} /></Field>}
           <Field label="Порядок"><input type="number" value={f.position} onChange={(e) => setF({ ...f, position: Number(e.target.value) || 0 })} /></Field>
         </div>
         <fieldset className="access-sections" aria-label="Показатели отчёта">

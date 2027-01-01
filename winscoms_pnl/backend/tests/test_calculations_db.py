@@ -907,6 +907,20 @@ async def test_bi_reports_group_by_dimension_and_match_totals(world, maker):
     s = (await c.get(url(sto), params=q)).json()
     assert {r["label"]: r["cells"]["total"]["rev"] for r in s["table"]} == {"WB-1": "285.00", "OZ-1": "1000.00"}        # подписи — названия магазинов
     assert (await c.get(url(brd), params=q)).status_code == 200                                                        # измерение только WB: Ozon не входит
+    # ABC-анализ: класс по накопленной доле; настройки подгоняются (без «Прочее»), период в строках нельзя
+    assert (await ac.post(f"{B}/reports", headers=ah, json={"title": "ABC", "kind": "abc", "config": {"rows": "period", "measures": ["rev"]}})).status_code == 422
+    abc = (await ac.post(f"{B}/reports", headers=ah, json={"title": "ABC", "kind": "abc", "position": 7, "config": {"rows": "vendor_code", "measures": ["rev"], "top_n": 1}})).json()
+    assert abc["config"]["top_n"] == 0
+    a = (await c.get(url(abc), params=q)).json()
+    assert [r["key"] for r in a["table"]] == ["A", "B", "C"] and a["abc"]["rows"]["A"]["cls"] == "A" and a["abc"]["rows"]["C"]["cls"] == "C"        # A = 95,7 % выручки; до B накоплено 95,7 ≥ 95 — поэтому B и C попадают в класс C
+    assert sum(Decimal(v["share"]) for v in a["abc"]["rows"].values()) in (Decimal("100.00"), Decimal("99.99"), Decimal("100.01")) and a["abc"]["rows"]["C"]["cum"] == "100.00"
+    x = await c.get(f"/api/v1/orgs/{org}/bi/reports/{piv['id']}/export", params={**q, "date_to": "2026-08-31"})
+    assert x.status_code == 200 and x.headers["content-type"].startswith("application/vnd.openxml") and x.content[:2] == b"PK"
+    from openpyxl import load_workbook
+    import io
+    ws = load_workbook(io.BytesIO(x.content)).active
+    rows_x = [[cc.value for cc in r] for r in ws.iter_rows()]
+    assert rows_x[3][0] == "Артикул" and any(r[0] == "B" and r[-1] == 70.0 for r in rows_x) and rows_x[-1][0] == "Итого"
     # предпросмотр — только суперадмин; права и неактивные отчёты
     body = {"kind": "bar", "config": {"rows": "vendor_code", "measures": ["rev"], "top_n": 0}}
     assert (await c.post(f"/api/v1/orgs/{org}/bi/preview", params=q, json=body)).status_code == 403

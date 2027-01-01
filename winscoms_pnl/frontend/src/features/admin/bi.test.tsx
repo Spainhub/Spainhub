@@ -34,6 +34,15 @@ describe("конструктор отчётов", () => {
     const { container } = render(<BiView d={d} title="Рядом" />);
     expect(container.querySelector("svg, [role=img]")).not.toBeNull();
   });
+  it("ABC: классы, доли и накопленная доля", () => {
+    const d = data({ kind: "abc", hidden_rows: 0, table: [{ key: "x1", label: "ART-1", cells: { total: { rev: "900.00" } } }, { key: "x2", label: "ART-2", cells: { total: { rev: "100.00" } } }],
+      abc: { rows: { x1: { share: "90.00", cum: "90.00", cls: "A" }, x2: { share: "10.00", cum: "100.00", cls: "C" } }, counts: { A: 1, B: 0, C: 1 }, positive_total: "1000.00" } });
+    render(<BiView d={d} title="ABC по артикулам" />);
+    const t = screen.getByRole("table", { name: "ABC по артикулам" });
+    expect(t).toHaveTextContent("90,00 %"); expect(t).toHaveTextContent("100,00 %"); expect(within(t).getAllByText(/^[ABC]$/).map((x) => x.textContent)).toEqual(["A", "C"]);
+    expect(screen.getByText(/первые 80 %/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("undef");          // подписи оси — названия строк, а не «undef»
+  });
   it("карточки показателей и пустое состояние", () => {
     const { unmount } = render(<BiView d={data({ kind: "kpi" })} title="Карточки" />);
     expect(screen.getByText("Выручка")).toBeInTheDocument(); expect(screen.getByText(/1 285,00/)).toBeInTheDocument();

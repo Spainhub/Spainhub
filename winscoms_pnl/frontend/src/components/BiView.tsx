@@ -32,6 +32,26 @@ export default function BiView({ d, title }: { d: BiData; title: string }) {
   }, [d, byPeriod, cols, m0]);
   const pie: DashPie | null = useMemo(() => d.kind !== "pie" ? null : { slices: d.table.map((r, i) => ({ ...m0, code: r.key, name: r.label, color: PALETTE[i % PALETTE.length], value: r.cells.total?.[m0.code] ?? "0" })).filter((s) => Number(s.value) > 0) }, [d, m0]);
 
+  if (d.kind === "abc" && d.abc) {
+    const rows = d.table.filter((r) => d.abc!.rows[r.key]);
+    const pareto: DashCombo = { periods: rows.map((r) => r.label), fields: [
+      { ...m0, series: Object.fromEntries(rows.map((r) => [r.label, r.cells.total?.[m0.code] ?? null])) },
+      { code: "cum", name: "Накопленная доля", color: "#f26a1b", unit: "%", output_type: "percent", decimals: 1, line: true, series: Object.fromEntries(rows.map((r) => [r.label, d.abc!.rows[r.key].cum])) }] };
+    const n = d.abc.counts;
+    return (
+      <>
+        <p className="muted small bi-note">Класс A — строки, дающие первые 80 % показателя «{m0.name}» ({n.A}); B — до 95 % ({n.B}); C — остальные ({n.C}).</p>
+        {rows.length > 0 && rows.length <= 60 && <ComboChart data={pareto} label={`${title}: Парето`} />}
+        <div className="table-wrap"><table className="plain bi-table" aria-label={title}>
+          <thead><tr><th>№</th><th>{dimTitle(d.rows)}</th><th className="num">{m0.name}</th><th className="num">Доля</th><th className="num">Накопленная</th><th>Класс</th></tr></thead>
+          <tbody>{rows.map((r, i) => { const a = d.abc!.rows[r.key]; return (
+            <tr key={r.key}><td>{i + 1}</td><td>{r.label}</td><td className="num">{formatCell(r.cells.total?.[m0.code], { ...m0, negative_style: "plain" }).text}</td>
+              <td className="num">{a.share.replace(".", ",")} %</td><td className="num">{a.cum.replace(".", ",")} %</td>
+              <td><span className={`badge ${a.cls === "A" ? "badge-ok" : a.cls === "B" ? "badge-warn" : ""}`}>{a.cls}</span></td></tr>); })}</tbody>
+        </table></div>
+      </>
+    );
+  }
   if (d.kind === "kpi") {
     return (
       <div className="kpis" aria-label={title}>{d.measures.map((m) => { const s = formatCell(d.totals[m.code], { ...m, negative_style: "plain" }); return (

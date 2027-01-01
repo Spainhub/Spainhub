@@ -19,7 +19,7 @@ from app.services import calculations as calc
 from app.services.combined import Merger, scope
 from app.services.pnl import MAX_DAYS_DAILY
 
-KINDS = ("bar", "columns", "line", "pie", "pivot", "table", "kpi")
+KINDS = ("bar", "columns", "line", "pie", "pivot", "table", "kpi", "abc")
 GRANULARITIES = ("day", "week", "month", "quarter")
 MAX_ROWS = 2000                                                     # строк без топ-N: защита от тяжёлых разрезов
 MAX_GROUPS = 50000                                                  # групп в разрезе, из которых берётся топ-N
@@ -44,6 +44,32 @@ def cache_put(key: tuple, value: dict) -> None:
         for k in [k for k, (t, _) in _CACHE.items() if t <= now] or [next(iter(_CACHE))]:
             _CACHE.pop(k, None)
     _CACHE[key] = (time.monotonic() + CACHE_TTL, value)
+
+
+def prepare(kind: str, cfg: dict) -> dict:
+    """Настройки с учётом вида. ABC: разрез по строке (не период), один показатель, без свёртки в «Прочее» — нужны все строки."""
+    if kind == "abc":
+        if cfg.get("rows") == "period" or cfg.get("columns") != "measures" or len(cfg.get("measures", [])) != 1:
+            raise HTTPException(422, "ABC-анализ: выберите разрез в строках и один показатель")
+        cfg = {**cfg, "top_n": 0, "other": False}
+    return cfg
+
+
+def finish(kind: str, res: dict) -> dict:
+    """ABC-анализ: доля и накопленная доля положительных значений, класс A — до 80 %, B — до 95 %, C — остальное. Строки уже по убыванию."""
+    if kind != "abc":
+        return res
+    m = res["measures"][0]["code"]
+    vals = [(r["key"], Decimal(r["cells"]["total"][m])) for r in res["table"] if r["cells"]["total"][m] is not None and Decimal(r["cells"]["total"][m]) > 0]
+    total = sum((v for _, v in vals), Decimal(0))
+    acc, rows, counts = Decimal(0), {}, {"A": 0, "B": 0, "C": 0}
+    for k, v in vals:
+        before = acc / total * 100 if total else Decimal(0)         # класс по накопленной доле ДО строки: самый крупный всегда A
+        acc += v
+        cls = "A" if before < 80 else "B" if before < 95 else "C"
+        counts[cls] += 1
+        rows[k] = {"share": str((v / total * 100).quantize(Decimal("0.01"))), "cum": str((acc / total * 100).quantize(Decimal("0.01"))), "cls": cls}
+    return {**res, "abc": {"rows": rows, "counts": counts, "positive_total": str(total)}}
 
 
 def dimension_catalog() -> list[dict]:

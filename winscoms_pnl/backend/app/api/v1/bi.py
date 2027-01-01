@@ -13,6 +13,7 @@ from app.api.v1.calculations import parse_accounts
 from app.db.session import get_session
 from app.models import BiReport
 from app.services import audit, bi
+from app.services.bi_export import build_bi_xlsx
 from app.services import report_filters as rfs
 from app.services.auth import AuthContext
 
@@ -34,7 +35,7 @@ class Config(BaseModel):
 
 class ReportIn(BaseModel):
     title: str = Field(min_length=1, max_length=120)
-    kind: Literal["bar", "columns", "line", "pie", "pivot", "table", "kpi"]
+    kind: Literal["bar", "columns", "line", "pie", "pivot", "table", "kpi", "abc"]
     config: Config
     wide: bool = True
     position: int = 0
@@ -57,7 +58,7 @@ async def list_reports(_: AuthContext = Depends(require_platform_admin), db: Asy
 
 @admin_router.post("/reports", status_code=status.HTTP_201_CREATED)
 async def create_report(body: ReportIn, request: Request, ctx: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_session)):
-    cfg = body.config.model_dump()
+    cfg = bi.prepare(body.kind, body.config.model_dump())
     bi.check_config(cfg)
     r = BiReport(title=body.title, kind=body.kind, config=cfg, wide=body.wide, position=body.position, is_active=body.is_active)
     db.add(r)
@@ -71,7 +72,7 @@ async def update_report(report_id: uuid.UUID, body: ReportIn, request: Request, 
     r = await db.get(BiReport, report_id)
     if r is None:
         raise HTTPException(404, "Отчёт не найден")
-    cfg = body.config.model_dump()
+    cfg = bi.prepare(body.kind, body.config.model_dump())
     bi.check_config(cfg)
     r.title, r.kind, r.config, r.wide, r.position, r.is_active = body.title, body.kind, cfg, body.wide, body.position, body.is_active
     r.updated_at = datetime.now(timezone.utc)
@@ -115,9 +116,20 @@ async def data(report_id: uuid.UUID, date_from: date, date_to: date, account_id:
     key = (str(oc.org_id), str(r.id), r.updated_at.isoformat() if r.updated_at else "", date_from, date_to, tuple(sorted(map(str, accs or []))), marketplace or "", filters or "")
     res = bi.cache_get(key)
     if res is None:
-        res = await bi.run(db, org_id=oc.org_id, cfg=r.config, d1=date_from, d2=date_to, account_ids=accs, marketplace=marketplace or None, row_filters=await rfs.selected(db, filters))
+        res = bi.finish(r.kind, await bi.run(db, org_id=oc.org_id, cfg=r.config, d1=date_from, d2=date_to, account_ids=accs, marketplace=marketplace or None, row_filters=await rfs.selected(db, filters)))
         bi.cache_put(key, res)
     return {"id": str(r.id), "title": r.title, "kind": r.kind, "wide": r.wide, "config": r.config, **res}
+
+
+@org_router.get("/reports/{report_id}/export")
+async def export(report_id: uuid.UUID, date_from: date, date_to: date, account_id: uuid.UUID | None = None, account_ids: str | None = Query(None, max_length=1000),
+                 marketplace: str | None = None, filters: str | None = Query(None, max_length=4000),
+                 oc: OrgContext = Depends(org_context), db: AsyncSession = Depends(get_session)):
+    """Тот же отчёт, что на экране, — файлом Excel (.xlsx): параметры и права те же, что у просмотра."""
+    payload = await data(report_id, date_from, date_to, account_id, account_ids, marketplace, filters, oc, db)
+    body = build_bi_xlsx(payload, payload["title"])
+    name = f"report_{date_from.isoformat()}_{date_to.isoformat()}.xlsx"
+    return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @org_router.post("/preview")
@@ -128,5 +140,5 @@ async def preview(body: PreviewIn, date_from: date, date_to: date, account_ids: 
         raise HTTPException(403, "Недостаточно прав")
     if date_to < date_from:
         raise HTTPException(422, "date_to раньше date_from")
-    res = await bi.run(db, org_id=oc.org_id, cfg=body.config.model_dump(), d1=date_from, d2=date_to, account_ids=parse_accounts(None, account_ids))
+    res = bi.finish(body.kind, await bi.run(db, org_id=oc.org_id, cfg=bi.prepare(body.kind, body.config.model_dump()), d1=date_from, d2=date_to, account_ids=parse_accounts(None, account_ids)))
     return {"kind": body.kind, "config": body.config.model_dump(), **res}
