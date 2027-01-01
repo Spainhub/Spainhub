@@ -735,3 +735,11 @@ label, .field > span, .field-label { font-size: 12px; }
 .bi-table td.num { font-variant-numeric: tabular-nums; } .bi-table tr.bi-total td { font-weight: 600; background: var(--bg-soft); }
 .bi-table td.heat { background: rgba(124, 77, 255, calc(var(--heat, 0) * 0.15)); } .bi-note { margin: 8px 12px; }
 .bi-block + .bi-block { margin-top: 16px; }
+
+/* Лимит высоты таблиц и списков: видна часть строк, остальное — прокруткой внутри окна (большая номенклатура не растягивает страницу). Шапка остаётся на месте. */
+:root { --table-max-h: 440px; }
+.table-wrap { max-height: var(--table-max-h); overflow: auto; }
+.table-wrap thead th { position: sticky; top: 0; z-index: 2; background: var(--bg-soft, #f7f8fa); }
+.bi-table-scroll, .cost-window { max-height: var(--table-max-h); }
+.plain-list, .picker-list, .multi-pop, select[multiple] { max-height: 280px; overflow-y: auto; }
+@media (max-width: 860px) { :root { --table-max-h: 380px; } }
