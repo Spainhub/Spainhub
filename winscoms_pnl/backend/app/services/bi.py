@@ -19,7 +19,7 @@ from app.services import calculations as calc
 from app.services.combined import Merger, scope
 from app.services.pnl import MAX_DAYS_DAILY
 
-KINDS = ("bar", "columns", "line", "pie", "pivot", "table", "kpi", "abc")
+KINDS = ("bar", "columns", "line", "pie", "pivot", "table", "kpi", "abc", "waterfall")
 GRANULARITIES = ("day", "week", "month", "quarter")
 MAX_ROWS = 2000                                                     # строк без топ-N: защита от тяжёлых разрезов
 MAX_GROUPS = 50000                                                  # групп в разрезе, из которых берётся топ-N
@@ -52,11 +52,21 @@ def prepare(kind: str, cfg: dict) -> dict:
         if cfg.get("rows") == "period" or cfg.get("columns") != "measures" or len(cfg.get("measures", [])) != 1:
             raise HTTPException(422, "ABC-анализ: выберите разрез в строках и один показатель")
         cfg = {**cfg, "top_n": 0, "other": False}
+    if kind == "waterfall":
+        if len(cfg.get("measures", [])) < 2:
+            raise HTTPException(422, "Водопад: выберите начальный показатель и хотя бы один шаг")
+        cfg = {**cfg, "rows": "period", "columns": "measures", "totals_only": True, "top_n": 0}
+        cfg["negate"] = [m for m in cfg.get("negate", []) if m in cfg["measures"][1:]]
     return cfg
 
 
 def finish(kind: str, res: dict) -> dict:
     """ABC-анализ: доля и накопленная доля положительных значений, класс A — до 80 %, B — до 95 %, C — остальное. Строки уже по убыванию."""
+    if kind == "waterfall":
+        ms = res["measures"]
+        if any(m["output_type"] == "percent" for m in ms):
+            raise HTTPException(422, "Водопад: проценты не складываются — выберите суммы")
+        return res
     if kind != "abc":
         return res
     m = res["measures"][0]["code"]
@@ -135,7 +145,9 @@ async def run(db: AsyncSession, *, org_id: uuid.UUID, cfg: dict, d1: date, d2: d
         for f in tot["fields"]:
             if f["code"] in general:
                 metas.setdefault(f["code"], {"code": f["code"], "name": f["name"], "color": f["color"], "unit": f["unit"], "output_type": f["output_type"], "decimals": f["decimals"]})
-        if rows_dim == "period":
+        if cfg.get("totals_only"):                                  # водопад и карточки: нужны только итоги
+            data[mp] = {}
+        elif rows_dim == "period":
             r = await calc.evaluate(db, granularity=gran, **kw)
             data[mp] = {p: {f["code"]: {"total": f["values"].get(p)} for f in r["fields"]} for p in r["periods"]}
         else:

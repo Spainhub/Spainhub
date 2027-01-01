@@ -921,6 +921,14 @@ async def test_bi_reports_group_by_dimension_and_match_totals(world, maker):
     ws = load_workbook(io.BytesIO(x.content)).active
     rows_x = [[cc.value for cc in r] for r in ws.iter_rows()]
     assert rows_x[3][0] == "Артикул" and any(r[0] == "B" and r[-1] == 70.0 for r in rows_x) and rows_x[-1][0] == "Итого"
+    # водопад: нужны начальный показатель и шаги; итоги без разреза; проценты не допускаются
+    assert (await ac.post(f"{B}/reports", headers=ah, json={"title": "W", "kind": "waterfall", "config": {"rows": "period", "measures": ["rev"]}})).status_code == 422
+    wf = (await ac.post(f"{B}/reports", headers=ah, json={"title": "Водопад", "kind": "waterfall", "position": 8, "config": {"rows": "store", "measures": ["rev", "half"], "negate": ["half", "rev"]}})).json()
+    assert wf["config"]["negate"] == ["half"] and wf["config"]["rows"] == "period"                                    # вычитаться может только шаг; разрез не нужен
+    w = (await c.get(url(wf), params=q)).json()
+    assert w["totals"]["rev"] == "1285.00" and w["totals"]["half"] == "642.50" and w["table"] == []
+    badw = (await ac.post(f"{B}/reports", headers=ah, json={"title": "P", "kind": "waterfall", "position": 9, "config": {"rows": "period", "measures": ["rev", "share"]}})).json()
+    assert (await c.get(url(badw), params=q)).status_code == 422
     # предпросмотр — только суперадмин; права и неактивные отчёты
     body = {"kind": "bar", "config": {"rows": "vendor_code", "measures": ["rev"], "top_n": 0}}
     assert (await c.post(f"/api/v1/orgs/{org}/bi/preview", params=q, json=body)).status_code == 403

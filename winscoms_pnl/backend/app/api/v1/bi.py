@@ -30,12 +30,13 @@ class Config(BaseModel):
     top_n: int = Field(default=20, ge=0, le=200)                            # 0 — без ограничения
     other: bool = True                                                      # хвост за пределами топ-N → строка «Прочее»
     totals: bool = True
+    negate: list[str] = Field(default_factory=list, max_length=8)           # водопад: эти шаги вычитаются (берётся модуль значения)
     heat: bool = False                                                      # тепловая заливка (сводная)
 
 
 class ReportIn(BaseModel):
     title: str = Field(min_length=1, max_length=120)
-    kind: Literal["bar", "columns", "line", "pie", "pivot", "table", "kpi", "abc"]
+    kind: Literal["bar", "columns", "line", "pie", "pivot", "table", "kpi", "abc", "waterfall"]
     config: Config
     wide: bool = True
     position: int = 0

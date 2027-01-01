@@ -75,3 +75,16 @@ describe("конструктор отчётов", () => {
     expect(JSON.parse(post.init!.body as string)).toMatchObject({ title: "Топ артикулов", kind: "pivot", config: { rows: "vendor_code", measures: ["rev"], top_n: 20 } });
   });
 });
+
+describe("водопад", () => {
+  it("шаги: начало, вычет по модулю, прибавка и итог; таблица значений", async () => {
+    const { buildSteps } = await import("../../components/Waterfall");
+    const mm = (code: string, name: string) => ({ code, name, color: null, unit: null, output_type: "currency" as const, decimals: null });
+    const steps = buildSteps([mm("rev", "Выручка"), mm("comm", "Комиссия"), mm("bonus", "Бонусы")], { rev: "1000.00", comm: "-200.00", bonus: "50.00" }, ["comm"]);
+    expect(steps.map((s) => [s.name, s.value, s.kind])).toEqual([["Выручка", 1000, "start"], ["Комиссия", -200, "down"], ["Бонусы", 50, "up"], ["Итог", 850, "end"]]);
+    render(<BiView d={data({ kind: "waterfall", config: { ...cfg, negate: ["comm"] }, measures: [mm("rev", "Выручка"), mm("comm", "Комиссия")], totals: { rev: "1000.00", comm: "200.00" }, table: [] })} title="Водопад" />);
+    const t = screen.getByRole("table", { name: "Водопад: значения" });
+    expect(t).toHaveTextContent("Итог"); expect(t).toHaveTextContent("800,00");
+    expect(screen.getByRole("img", { name: "Водопад" })).toBeInTheDocument();
+  });
+});

@@ -4,6 +4,7 @@ import { formatCell } from "../utils/calcFormat";
 import { periodLabel } from "../utils/format";
 import ComboChart from "./ComboChart";
 import PieChart from "./PieChart";
+import Waterfall, { buildSteps } from "./Waterfall";
 import StackedBars, { BarItem, PALETTE } from "./StackedBars";
 import { EmptyState } from "./ui";
 
@@ -32,6 +33,7 @@ export default function BiView({ d, title }: { d: BiData; title: string }) {
   }, [d, byPeriod, cols, m0]);
   const pie: DashPie | null = useMemo(() => d.kind !== "pie" ? null : { slices: d.table.map((r, i) => ({ ...m0, code: r.key, name: r.label, color: PALETTE[i % PALETTE.length], value: r.cells.total?.[m0.code] ?? "0" })).filter((s) => Number(s.value) > 0) }, [d, m0]);
 
+  if (d.kind === "waterfall") return <Waterfall steps={buildSteps(d.measures, d.totals, d.config.negate ?? [])} label={title} />;
   if (d.kind === "abc" && d.abc) {
     const rows = d.table.filter((r) => d.abc!.rows[r.key]);
     const pareto: DashCombo = { periods: rows.map((r) => r.label), fields: [
