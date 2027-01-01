@@ -22,12 +22,13 @@ export default function BiView({ d, title }: { d: BiData; title: string }) {
       : d.measures.map((m, i) => ({ key: m.code, label: m.name, color: m.color ?? PALETTE[i % PALETTE.length], value: num(r.cells.total?.[m.code]), text: formatCell(r.cells.total?.[m.code], { ...m, negative_style: "plain" }).text })),
   })), [d, byPeriod, cols, m0]);
   const line: DashCombo | null = useMemo(() => {
-    if (d.kind !== "line") return null;
+    if (d.kind !== "line" && d.kind !== "columns") return null;
+    const asLine = (m: typeof m0) => d.kind === "line" || m.output_type === "percent";      // «рядом»: суммы — столбцы, проценты — линия
     if (byPeriod) {                                                    // ряд — строка отчёта (артикул, магазин…), ось — периоды
       const periods = cols.filter((c) => c.key !== "total").map((c) => c.key);
-      return { periods, fields: d.table.map((r, i) => ({ ...m0, code: r.key, name: r.label, color: PALETTE[i % PALETTE.length], line: true, series: Object.fromEntries(periods.map((p) => [p, r.cells[p]?.[m0.code] ?? null])) })) };
+      return { periods, fields: d.table.map((r, i) => ({ ...m0, code: r.key, name: r.label, color: PALETTE[i % PALETTE.length], line: asLine(m0), series: Object.fromEntries(periods.map((p) => [p, r.cells[p]?.[m0.code] ?? null])) })) };
     }
-    return { periods: d.table.map((r) => r.key), fields: d.measures.map((m) => ({ ...m, line: true, series: Object.fromEntries(d.table.map((r) => [r.key, r.cells.total?.[m.code] ?? null])) })) };
+    return { periods: d.table.map((r) => r.key), fields: d.measures.map((m) => ({ ...m, line: asLine(m), series: Object.fromEntries(d.table.map((r) => [r.key, r.cells.total?.[m.code] ?? null])) })) };
   }, [d, byPeriod, cols, m0]);
   const pie: DashPie | null = useMemo(() => d.kind !== "pie" ? null : { slices: d.table.map((r, i) => ({ ...m0, code: r.key, name: r.label, color: PALETTE[i % PALETTE.length], value: r.cells.total?.[m0.code] ?? "0" })).filter((s) => Number(s.value) > 0) }, [d, m0]);
 
@@ -39,7 +40,7 @@ export default function BiView({ d, title }: { d: BiData; title: string }) {
   }
   if (d.table.length === 0) return <EmptyState title="Нет данных за период" hint="Измените период или выбранные магазины." />;
   if (d.kind === "bar") return <StackedBars bars={bars} label={title} />;
-  if (d.kind === "line" && line) return <ComboChart data={line} label={title} />;
+  if ((d.kind === "line" || d.kind === "columns") && line) return <ComboChart data={line} label={title} />;
   if (d.kind === "pie" && pie) return <PieChart data={pie} label={title} nameHeader="Строка" valueHeader={m0.name} />;
 
   // сводная таблица / таблица: строки × (показатели | периоды); «Итого» — отдельная строка и столбец; тепловая заливка — по столбцу

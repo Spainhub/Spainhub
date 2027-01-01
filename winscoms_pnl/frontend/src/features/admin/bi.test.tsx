@@ -28,6 +28,12 @@ describe("конструктор отчётов", () => {
     expect(within(t).getAllByRole("columnheader")).toHaveLength(3);
     expect(t).toHaveTextContent("50,00"); expect(t).toHaveTextContent("70,00");
   });
+  it("столбцы рядом: диаграмма по периодам выводится", () => {
+    const d = data({ kind: "columns", config: { ...cfg, rows: "period", totals: false }, rows: "period", hidden_rows: 0,
+      table: [{ key: "2026-06", label: "2026-06", cells: { total: { rev: "10.00" } } }, { key: "2026-07", label: "2026-07", cells: { total: { rev: "20.00" } } }] });
+    const { container } = render(<BiView d={d} title="Рядом" />);
+    expect(container.querySelector("svg, [role=img]")).not.toBeNull();
+  });
   it("карточки показателей и пустое состояние", () => {
     const { unmount } = render(<BiView d={data({ kind: "kpi" })} title="Карточки" />);
     expect(screen.getByText("Выручка")).toBeInTheDocument(); expect(screen.getByText(/1 285,00/)).toBeInTheDocument();

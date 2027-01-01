@@ -884,6 +884,8 @@ async def test_bi_reports_group_by_dimension_and_match_totals(world, maker):
     top = (await ac.post(f"{B}/reports", headers=ah, json={"title": "Артикулы", "kind": "bar", "position": 1, "config": {"rows": "vendor_code", "measures": ["rev", "share"], "top_n": 2}})).json()
     piv = (await ac.post(f"{B}/reports", headers=ah, json={"title": "Сводная", "kind": "pivot", "position": 2, "config": {"rows": "vendor_code", "columns": "period", "measures": ["rev"], "top_n": 0, "granularity": "month"}})).json()
     per = (await ac.post(f"{B}/reports", headers=ah, json={"title": "Динамика", "kind": "line", "position": 3, "config": {"rows": "period", "measures": ["rev"]}})).json()
+    col = (await ac.post(f"{B}/reports", headers=ah, json={"title": "Рядом", "kind": "columns", "position": 6, "config": {"rows": "period", "measures": ["rev", "half"]}}))
+    assert col.status_code == 201 and col.json()["kind"] == "columns"
     sto = (await ac.post(f"{B}/reports", headers=ah, json={"title": "Магазины", "kind": "bar", "position": 4, "config": {"rows": "store", "measures": ["rev"]}})).json()
     brd = (await ac.post(f"{B}/reports", headers=ah, json={"title": "Бренды", "kind": "table", "position": 5, "config": {"rows": "brand", "measures": ["rev"]}})).json()
     url = lambda r: f"/api/v1/orgs/{org}/bi/reports/{r['id']}/data"

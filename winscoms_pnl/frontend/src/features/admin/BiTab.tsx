@@ -7,7 +7,7 @@ import { useAsync } from "../../hooks";
 import type { GeneralField } from "./GeneralTab";
 
 interface Catalog { dimensions: { key: string; title: string; reports: string[] }[]; kinds: BiKind[]; granularities: string[] }
-export const KIND_LABEL: Record<BiKind, string> = { bar: "Столбцы", line: "Линия по периодам", pie: "Круговая (доли)", pivot: "Сводная таблица", table: "Таблица", kpi: "Карточки показателей" };
+export const KIND_LABEL: Record<BiKind, string> = { bar: "Столбцы с накоплением", columns: "Столбцы рядом", line: "Линия по периодам", pie: "Круговая (доли)", pivot: "Сводная таблица", table: "Таблица", kpi: "Карточки показателей" };
 const GRAN: Record<string, string> = { day: "по дням", week: "по неделям", month: "по месяцам", quarter: "по кварталам" };
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const EMPTY: Draft = { id: "", title: "", kind: "pivot", wide: true, position: 0, is_active: true, config: { rows: "vendor_code", columns: "measures", measures: [], granularity: "month", sort: null, top_n: 20, other: true, totals: true, heat: false } };
