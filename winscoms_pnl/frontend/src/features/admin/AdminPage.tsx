@@ -11,6 +11,7 @@ import AiTab from "./AiTab";
 import BackupTab from "./BackupTab";
 import PlansTab from "./PlansTab";
 import WidgetsTab from "./WidgetsTab";
+import BiTab from "./BiTab";
 import CalculationsTab from "./CalculationsTab";
 import { ROLE_LABEL } from "../../utils/roles";
 
@@ -183,7 +184,7 @@ function Users() {
 }
 
 export default function AdminPage() {
-  const [tab, setTab] = useState<"general" | "calc" | "recon" | "ai" | "backup" | "plans" | "widgets">("general");
+  const [tab, setTab] = useState<"general" | "calc" | "recon" | "ai" | "backup" | "plans" | "widgets" | "bi">("general");
   return (
     <>
       <PageHeader title="Администрирование" subtitle="Организации, пользователи, пароли и права доступа, правила расчётов" />
@@ -193,10 +194,11 @@ export default function AdminPage() {
         <button role="tab" aria-selected={tab === "recon"} className={tab === "recon" ? "active" : ""} onClick={() => setTab("recon")}>Сверка</button>
         <button role="tab" aria-selected={tab === "ai"} className={tab === "ai" ? "active" : ""} onClick={() => setTab("ai")}>ИИ-помощник</button>
         <button role="tab" aria-selected={tab === "backup"} className={tab === "backup" ? "active" : ""} onClick={() => setTab("backup")}>Резервные копии</button>
+        <button role="tab" aria-selected={tab === "bi"} className={tab === "bi" ? "active" : ""} onClick={() => setTab("bi")}>Конструктор отчётов</button>
         <button role="tab" aria-selected={tab === "widgets"} className={tab === "widgets" ? "active" : ""} onClick={() => setTab("widgets")}>Аналитика</button>
         <button role="tab" aria-selected={tab === "plans"} className={tab === "plans" ? "active" : ""} onClick={() => setTab("plans")}>Тарифы</button>
       </div>
-      {tab === "general" ? <><Orgs /><Users /></> : tab === "calc" ? <CalculationsTab /> : tab === "ai" ? <AiTab /> : tab === "backup" ? <BackupTab /> : tab === "plans" ? <PlansTab /> : tab === "widgets" ? <WidgetsTab /> : <ReconciliationAdmin />}
+      {tab === "general" ? <><Orgs /><Users /></> : tab === "calc" ? <CalculationsTab /> : tab === "ai" ? <AiTab /> : tab === "backup" ? <BackupTab /> : tab === "plans" ? <PlansTab /> : tab === "bi" ? <BiTab /> : tab === "widgets" ? <WidgetsTab /> : <ReconciliationAdmin />}
     </>
   );
 }

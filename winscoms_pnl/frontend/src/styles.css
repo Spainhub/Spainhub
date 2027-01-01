@@ -730,3 +730,8 @@ label, .field > span, .field-label { font-size: 12px; }
 .form-grid.cols > .btn { margin-top: var(--label-h); }
 .multi-btn { height: var(--ctl-h); font-size: var(--ctl-fs); padding: 0 var(--ctl-px); min-width: 150px; border-color: var(--border-strong); border-radius: 6px; }
 .multi-btn span { font-size: 10px; color: var(--muted); } .multi-pop { font-size: var(--ctl-fs); }
+
+/* конструктор отчётов: сводная таблица */
+.bi-table td.num { font-variant-numeric: tabular-nums; } .bi-table tr.bi-total td { font-weight: 600; background: var(--bg-soft); }
+.bi-table td.heat { background: rgba(124, 77, 255, calc(var(--heat, 0) * 0.15)); } .bi-note { margin: 8px 12px; }
+.bi-block + .bi-block { margin-top: 16px; }

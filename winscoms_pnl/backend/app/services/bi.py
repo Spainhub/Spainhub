@@ -16,7 +16,7 @@ from app.models import SellerAccount
 from app.services import calculations as calc
 from app.services.combined import Merger, scope
 
-KINDS = ("bar", "stacked", "line", "area", "pie", "pivot", "table", "kpi")
+KINDS = ("bar", "line", "pie", "pivot", "table", "kpi")
 GRANULARITIES = ("day", "week", "month", "quarter")
 MAX_ROWS = 2000                                                     # защита от тяжёлых разрезов (артикулы большого магазина)
 

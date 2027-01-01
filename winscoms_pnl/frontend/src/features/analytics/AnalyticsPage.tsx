@@ -5,7 +5,8 @@ import StackedBars, { BarItem, PALETTE } from "../../components/StackedBars";
 import { MP_COLORS } from "../dashboard/breakdown";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
-import type { DashCombo, DashKpi, DashPie, DashWidget, Dashboard as Dash } from "../../api/types";
+import BiView from "../../components/BiView";
+import type { BiData, BiReportDef, DashCombo, DashKpi, DashPie, DashWidget, Dashboard as Dash } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { Card, EmptyState, ErrorState, Notice, Spinner } from "../../components/ui";
 import { useAsync } from "../../hooks";
@@ -44,6 +45,19 @@ function Widget({ w, d }: { w: DashWidget; d: Dash }) {
   );
 }
 
+/** Отчёт конструктора: настройки задаёт суперадмин, клиент меняет только период и магазины (общая панель фильтров). */
+function BiBlock({ r, org }: { r: BiReportDef; org: string }) {
+  const { period, valid, stores, dashMp, filtersJson } = usePeriod();
+  const q = useAsync(() => api.get<BiData>(`/orgs/${org}/bi/reports/${r.id}/data`, { date_from: period.from, date_to: period.to, account_ids: stores.length ? stores.join(",") : undefined, marketplace: dashMp || undefined, filters: filtersJson || undefined }),
+    [org, r.id, period.from, period.to, stores, dashMp, filtersJson], valid);
+  return (
+    <Card title={r.title} className={`chart-card ${r.wide ? "span-2" : ""}`}>
+      {q.loading && !q.data && <Spinner />}{q.error && <ErrorState message={q.error} onRetry={q.reload} />}
+      {q.data && <BiView d={q.data} title={r.title} />}
+    </Card>
+  );
+}
+
 /** Аналитика: всё считается по тем же формулам, что и дашборд (ни одной «зашитой» метрики). */
 export default function AnalyticsPage() {
   const { orgId, me } = useAuth();
@@ -52,6 +66,7 @@ export default function AnalyticsPage() {
   const q = useAsync(() => api.get<Dash>(`/orgs/${org}/reports/dashboard`, { date_from: period.from, date_to: period.to, granularity: "total", account_ids: stores.length ? stores.join(",") : undefined, marketplace: dashMp || undefined, filters: filtersJson }),
     [org, period.from, period.to, stores, dashMp, filtersJson], valid);
   const d = valid ? q.data : null;
+  const bi = useAsync(() => api.get<BiReportDef[]>(`/orgs/${org}/bi/reports`), [org]);
   const [sortBy, setSortBy] = useState("");
   const noAccounts = q.errorStatus === 409;
 
@@ -92,6 +107,7 @@ export default function AnalyticsPage() {
             </Card>
           )}
           {(d.widgets ?? []).map((w) => <Widget key={w.id} w={w} d={d} />)}
+          {(bi.data ?? []).map((r) => <BiBlock key={r.id} r={r} org={org} />)}
           <Card title="Что изменилось" className="chart-card span-2">
             {moves.length === 0 ? <p className="muted">Нет данных за прошлый период для сравнения.</p> : (
               <div className="table-wrap"><table className="plain" aria-label="Что изменилось к прошлому периоду">

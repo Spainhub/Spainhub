@@ -34,7 +34,7 @@ class Config(BaseModel):
 
 class ReportIn(BaseModel):
     title: str = Field(min_length=1, max_length=120)
-    kind: Literal["bar", "stacked", "line", "area", "pie", "pivot", "table", "kpi"]
+    kind: Literal["bar", "line", "pie", "pivot", "table", "kpi"]
     config: Config
     wide: bool = True
     position: int = 0

@@ -58,6 +58,14 @@ export interface DashPie { fields?: DashPieField[]; slices: { code: string; name
 export type WidgetKind = "combo" | "pie" | "stores";
 /** Блок «Аналитики», собранный суперадмином: data — готовые данные для диаграммы (combo/pie); для stores данные берутся из stores. */
 export interface DashWidget { id: string; title: string; kind: WidgetKind; wide: boolean; fields: DashChartField[]; data: DashCombo | DashPie | Record<string, never> }
+export type BiKind = "bar" | "line" | "pie" | "pivot" | "table" | "kpi";
+export interface BiConfig { rows: string; columns: "measures" | "period"; measures: string[]; granularity: "day" | "week" | "month" | "quarter"; sort?: string | null; top_n: number; other: boolean; totals: boolean; heat: boolean }
+export interface BiReportDef { id: string; title: string; kind: BiKind; config: BiConfig; wide: boolean; position: number; is_active: boolean }
+/** Готовый отчёт конструктора: table[строка].cells[столбец][показатель]; столбцы — «Итого» либо периоды. */
+export interface BiData {
+  kind: BiKind; config: BiConfig; rows: string; columns: { key: string; label: string }[]; measures: DashChartField[];
+  table: { key: string; label: string; cells: Record<string, Record<string, string | null>> }[]; totals: Record<string, string | null>; hidden_rows: number; marketplaces: string[];
+}
 export interface Dashboard {
   date_from: string; date_to: string; previous_from: string; previous_to: string; granularity: "total" | "day" | "week" | "month" | "quarter"; periods: string[];
   has_formulas: boolean; has_data: boolean; account_id?: string | null; kpis: DashKpi[]; chart_fields: DashChartField[]; stores: DashStore[];
