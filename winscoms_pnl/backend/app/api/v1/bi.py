@@ -1,6 +1,6 @@
 """Конструктор отчётов: суперадмин создаёт диаграммы и сводные таблицы (admin), клиенты запрашивают готовые данные за свой период (org)."""
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -74,6 +74,7 @@ async def update_report(report_id: uuid.UUID, body: ReportIn, request: Request, 
     cfg = body.config.model_dump()
     bi.check_config(cfg)
     r.title, r.kind, r.config, r.wide, r.position, r.is_active = body.title, body.kind, cfg, body.wide, body.position, body.is_active
+    r.updated_at = datetime.now(timezone.utc)
     await db.flush()
     audit.record(db, "bi_report.updated", actor=ctx.user.id, ip=client_ip(request), report=str(r.id), title=r.title)
     return out(r)
@@ -110,8 +111,12 @@ async def data(report_id: uuid.UUID, date_from: date, date_to: date, account_id:
     r = await db.get(BiReport, report_id)
     if r is None or not r.is_active:
         raise HTTPException(404, "Отчёт не найден")
-    res = await bi.run(db, org_id=oc.org_id, cfg=r.config, d1=date_from, d2=date_to, account_ids=parse_accounts(account_id, account_ids),
-                       marketplace=marketplace or None, row_filters=await rfs.selected(db, filters))
+    accs = parse_accounts(account_id, account_ids)
+    key = (str(oc.org_id), str(r.id), r.updated_at.isoformat() if r.updated_at else "", date_from, date_to, tuple(sorted(map(str, accs or []))), marketplace or "", filters or "")
+    res = bi.cache_get(key)
+    if res is None:
+        res = await bi.run(db, org_id=oc.org_id, cfg=r.config, d1=date_from, d2=date_to, account_ids=accs, marketplace=marketplace or None, row_filters=await rfs.selected(db, filters))
+        bi.cache_put(key, res)
     return {"id": str(r.id), "title": r.title, "kind": r.kind, "wide": r.wide, "config": r.config, **res}
 
 

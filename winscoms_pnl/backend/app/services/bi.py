@@ -2,6 +2,8 @@
 
 Измерения — белый список (app.calc.compile.DIMENSIONS), меры — общие поля расчётов; отчёт, заданный суперадмином, клиент лишь запрашивает
 за свой период и свои магазины. Каждая сумма — та же формула, что в дашборде и P&L; проценты пересчитываются над итогами (Merger)."""
+import re
+import time
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -15,10 +17,33 @@ from app.calc.compile import DIMENSIONS
 from app.models import SellerAccount
 from app.services import calculations as calc
 from app.services.combined import Merger, scope
+from app.services.pnl import MAX_DAYS_DAILY
 
 KINDS = ("bar", "columns", "line", "pie", "pivot", "table", "kpi")
 GRANULARITIES = ("day", "week", "month", "quarter")
-MAX_ROWS = 2000                                                     # защита от тяжёлых разрезов (артикулы большого магазина)
+MAX_ROWS = 2000                                                     # строк без топ-N: защита от тяжёлых разрезов
+MAX_GROUPS = 50000                                                  # групп в разрезе, из которых берётся топ-N
+
+
+_CACHE: dict[tuple, tuple[float, dict]] = {}
+CACHE_TTL = 120.0                                                    # секунд: повторное открытие «Аналитики» не пересчитывает тяжёлые разрезы
+CACHE_MAX = 300
+
+
+def cache_get(key: tuple) -> dict | None:
+    hit = _CACHE.get(key)
+    if hit and hit[0] > time.monotonic():
+        return hit[1]
+    _CACHE.pop(key, None)
+    return None
+
+
+def cache_put(key: tuple, value: dict) -> None:
+    if len(_CACHE) >= CACHE_MAX:
+        now = time.monotonic()
+        for k in [k for k, (t, _) in _CACHE.items() if t <= now] or [next(iter(_CACHE))]:
+            _CACHE.pop(k, None)
+    _CACHE[key] = (time.monotonic() + CACHE_TTL, value)
 
 
 def dimension_catalog() -> list[dict]:
@@ -40,12 +65,26 @@ def check_config(cfg: dict) -> None:
         raise HTTPException(422, "Неизвестная детализация периода")
 
 
+def _closure(general: dict, measures: list[str]) -> tuple[str, ...]:
+    """Показатели + все поля, на которые они ссылаются через {код} (рекурсивно)."""
+    out, todo = set(), list(measures)
+    while todo:
+        c = todo.pop()
+        if c in out or c not in general:
+            continue
+        out.add(c)
+        todo += re.findall(r"\{([A-Za-z0-9_]+)\}", general[c].expression or "")
+    return tuple(out)
+
+
 async def run(db: AsyncSession, *, org_id: uuid.UUID, cfg: dict, d1: date, d2: date, account_ids: list[uuid.UUID] | None = None,
               marketplace: str | None = None, row_filters: list | None = None) -> dict:
     check_config(cfg)
     rows_dim, cols = cfg["rows"], cfg.get("columns", "measures")
     measures: list[str] = list(cfg["measures"])
     gran = cfg.get("granularity", "month")
+    if gran == "day" and (d2 - d1).days + 1 > MAX_DAYS_DAILY:       # длинный период по дням движок не считает: автоматически крупнее — по неделям
+        gran = "week"
     by_period = rows_dim == "period" or cols == "period"
     sc = await scope(db, org_id, account_ids, marketplace)
     if rows_dim != "period":
@@ -62,7 +101,7 @@ async def run(db: AsyncSession, *, org_id: uuid.UUID, cfg: dict, d1: date, d2: d
         if any(m not in general for m in measures):
             continue                                                # у маркетплейса нет формулы одной из мер — в отчёт он не входит
         defs_by_mp[mp] = general
-        codes = tuple(general)                                      # все общие поля: на них ссылаются проценты (пересчёт итога)
+        codes = _closure(general, measures)                        # показатели и поля, на которые они ссылаются (проценты пересчитываются над итогами): лишнее не считаем
         aid = [a.id for a in accs] if (account_ids or marketplace) else None
         kw = dict(org_id=org_id, report=mp, d1=d1, d2=d2, account_id=aid, codes=codes, row_filters=row_filters)
         tot = await calc.evaluate(db, granularity="total", **kw)
@@ -76,8 +115,8 @@ async def run(db: AsyncSession, *, org_id: uuid.UUID, cfg: dict, d1: date, d2: d
         else:
             r = await calc.evaluate(db, granularity=gran if cols == "period" else "total", dimension=rows_dim, **kw)
             data[mp] = {dv: {c: dict(vs) for c, vs in g.items()} for dv, g in r["groups"].items()}
-            if len(data[mp]) > MAX_ROWS:
-                raise HTTPException(422, "Слишком много строк: выберите другое измерение или сузьте период")
+            if len(data[mp]) > (MAX_GROUPS if cfg.get("top_n") else MAX_ROWS):
+                raise HTTPException(422, "Слишком много строк: задайте «Топ строк» или выберите другое измерение")
     if not data:
         raise HTTPException(409, "Для выбранных показателей нет формул ни у одного подключённого маркетплейса")
     merger = Merger(defs_by_mp, metas)

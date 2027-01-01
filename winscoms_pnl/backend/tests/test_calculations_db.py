@@ -917,3 +917,74 @@ async def test_bi_reports_group_by_dimension_and_match_totals(world, maker):
     unknown = {"rows": "vendor_code", "measures": ["nope"]}
     assert (await ac.post(f"/api/v1/orgs/{org}/bi/preview", headers=ah, params=q, json={"kind": "bar", "config": unknown})).status_code == 409
     assert (await ac.delete(f"{B}/reports/{piv['id']}", headers=ah)).status_code == 204
+
+
+async def test_bi_every_dimension_and_layout_keeps_totals(world, maker):
+    """Матрица: каждое измерение × раскладка (показатели / периоды) × детализация. Инвариант: сумма строк по суммируемой мере = итог отчёта."""
+    org = world["a"]["id"]
+    c, _ = world["ua"]
+    ac, ah, _ = world["admin"]
+    def R(price, qty, vc, d):
+        return {"retailPriceWithDisc": price, "quantity": qty, "docTypeName": "Продажа", "forPay": "0", "_vc": vc, "_d": d}
+    await seed(maker, org, "wildberries", [R(100, 2, "A", date(2026, 7, 1)), R(50, 1, "B", date(2026, 7, 9)), R(10, 3, "A", date(2026, 8, 20)), R(7, 1, None, date(2026, 9, 2))], name="WB")
+    await seed(maker, org, "ozon", [{"_vc": "A", "_d": date(2026, 7, 6), "rowNumber": 1, "delivery_commission": {"amount": 500}, "return_commission": {"amount": 0}},
+                                    {"_vc": "C", "_d": date(2026, 9, 6), "rowNumber": 2, "delivery_commission": {"amount": 300}, "return_commission": {"amount": 50}}], name="OZ")
+    ex = {"wildberries": "[retailPriceWithDisc] * [quantity]", "ozon": "[delivery_commission.amount] - [return_commission.amount]"}
+    assert (await general(world, "rev", ex, name="Выручка")).status_code == 201
+    assert (await general(world, "share", {"wildberries": "{rev} / {rev} * 100", "ozon": "{rev} / {rev} * 100"}, name="Доля", output_type="percent")).status_code == 201
+    url = f"/api/v1/orgs/{org}/bi/preview"
+    q = {"date_from": "2026-07-01", "date_to": "2026-09-30"}
+    only = {"brand": Decimal("287"), "operation": Decimal("287"), "doc_type": Decimal("287"), "category": Decimal("287"), "accrual_class": Decimal("750")}   # разрез одной площадки — итог этой площадки
+    checked = 0
+    for dim in ("period", "store", "vendor_code", *only):
+        expected = only.get(dim, Decimal("1037"))
+        for cols in ("measures", "period"):
+            for gran in ("day", "week", "month", "quarter"):
+                if dim == "period" and cols == "period":
+                    continue
+                cfg = {"rows": dim, "columns": cols, "measures": ["rev"] if cols == "period" else ["rev", "share"], "granularity": gran, "top_n": 0}
+                r = await ac.post(url, headers=ah, params=q, json={"kind": "pivot", "config": cfg})
+                assert r.status_code == 200, (dim, cols, gran, r.text)
+                d = r.json()
+                assert Decimal(d["totals"]["rev"]) == expected, (dim, cols, gran)
+                assert sum(Decimal(x["cells"]["total"]["rev"]) for x in d["table"] if x["cells"]["total"]["rev"] is not None) == expected, (dim, cols, gran)
+                checked += 1
+    assert checked == 8 * 2 * 4 - 4
+    # разрез только WB: итог разреза = итог WB, а не обеих площадок (Ozon в разрез не входит)
+    wb = (await ac.post(url, headers=ah, params=q, json={"kind": "table", "config": {"rows": "doc_type", "measures": ["rev"], "top_n": 0}})).json()
+    assert wb["marketplaces"] == ["Wildberries"] and Decimal(wb["totals"]["rev"]) == Decimal("287")
+    assert sum(Decimal(x["cells"]["total"]["rev"]) for x in wb["table"]) == Decimal("287")
+
+
+# Библиотека готовых показателей (каждый — общее поле с формулой под каждый маркетплейс): проверяем, что формулы принимаются и считаются вместе
+MEASURE_LIBRARY = {
+    "sales_qty": ("Продано, шт.", "number", 'SUMIFS([quantity],[docTypeName],"Продажа")', "SUM([delivery_commission.quantity])"),
+    "ret_qty": ("Возвраты, шт.", "number", 'SUMIFS([quantity],[docTypeName],"Возврат")', "SUM([return_commission.quantity])"),
+    "rev": ("Выручка", "currency", 'SUMIFS([retailPriceWithDisc]*[quantity],[docTypeName],"Продажа")', "SUM([delivery_commission.amount]) - SUM([return_commission.amount])"),
+    "return_rate": ("Доля возвратов, %", "percent", "{ret_qty} / {sales_qty} * 100", "{ret_qty} / {sales_qty} * 100"),
+    "avg_check": ("Средний чек", "currency", "{rev} / {sales_qty}", "{rev} / {sales_qty}"),
+    "commission": ("Комиссия", "currency", "SUM([ppvzSalesCommission])", "SUM([delivery_commission.commission]) - SUM([return_commission.commission])"),
+    "commission_pct": ("Комиссия, % выручки", "percent", "{commission} / {rev} * 100", "{commission} / {rev} * 100"),
+    "cogs": ("Себестоимость", "currency", "SUM([_cost] * [quantity])", "SUM([_cost] * [delivery_commission.quantity])"),
+    "gross_profit": ("Валовая прибыль", "currency", "{rev} - {cogs}", "{rev} - {cogs}"),
+    "markup": ("Наценка, %", "percent", "({rev} - {cogs}) / {cogs} * 100", "({rev} - {cogs}) / {cogs} * 100"),
+}
+
+
+async def test_measure_library_formulas_work_in_builder(world, maker):
+    org = world["a"]["id"]
+    ac, ah, _ = world["admin"]
+    await seed(maker, org, "wildberries", [{"retailPriceWithDisc": 100, "quantity": 2, "docTypeName": "Продажа", "ppvzSalesCommission": 20, "forPay": 150, "_vc": "A"},
+                                           {"retailPriceWithDisc": 50, "quantity": 1, "docTypeName": "Возврат", "ppvzSalesCommission": -5, "forPay": -40, "_vc": "A"}], name="WB")
+    await seed(maker, org, "ozon", [{"delivery_commission": {"amount": 400, "quantity": 4, "commission": 60}, "return_commission": {"amount": 100, "quantity": 1, "commission": 15}, "_vc": "A"}], name="OZ")
+    for code, (name, otype, wb, oz) in MEASURE_LIBRARY.items():
+        r = await general(world, code, {"wildberries": wb, "ozon": oz}, name=name, output_type=otype)
+        assert r.status_code == 201, (code, r.text)
+    codes = list(MEASURE_LIBRARY)
+    t = {}
+    for part in (codes[:5], codes[5:]):                                                                     # до 8 показателей на отчёт
+        r = await ac.post(f"/api/v1/orgs/{org}/bi/preview", headers=ah, params={"date_from": "2026-07-01", "date_to": "2026-07-31"}, json={"kind": "table", "config": {"rows": "vendor_code", "measures": part, "top_n": 0}})
+        assert r.status_code == 200, r.text
+        t.update(r.json()["totals"])
+    assert t["sales_qty"] == "6.00" and t["ret_qty"] == "2.00" and t["rev"] == "500.00"                      # WB 200 + Ozon 300
+    assert t["return_rate"] == "33.33" and t["avg_check"] == "83.33" and t["commission"] == "60.00"          # (20 − 5) + (60 − 15) = 60; проценты пересчитаны над итогами
