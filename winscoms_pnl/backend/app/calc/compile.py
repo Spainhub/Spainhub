@@ -261,7 +261,19 @@ def detect_cycle(code: str, ast_deps: dict[str, set[str]]) -> list[str] | None:
     return dfs(code)
 
 
-def build_query(ctx: Ctx, items: list[tuple], *, granularity: str, with_account: bool) -> str:
+# Измерения для разрезов (конструктор отчётов): ключ → (отчёты, SQL-выражение над ft/r). Белый список: из запроса пользователя SQL не берётся.
+DIMENSIONS: dict[str, dict] = {
+    "store": {"title": "Магазин", "reports": ("wildberries", "ozon"), "sql": "CAST(ft.seller_account_id AS text)"},
+    "vendor_code": {"title": "Артикул продавца", "reports": ("wildberries", "ozon"), "sql": "coalesce(ft.vendor_code, 'Без артикула')"},
+    "brand": {"title": "Бренд", "reports": ("wildberries",), "sql": "coalesce(ft.brand, 'Без бренда')"},
+    "operation": {"title": "Вид операции", "reports": ("wildberries",), "sql": "coalesce(ft.source_operation, 'Без названия')"},
+    "doc_type": {"title": "Тип документа", "reports": ("wildberries",), "sql": "coalesce(ft.doc_type, 'Без типа')"},
+    "category": {"title": "Категория операции", "reports": ("wildberries",), "sql": "coalesce(ft.category, 'Без категории')"},
+    "accrual_class": {"title": "Класс начисления", "reports": ("ozon",), "sql": "coalesce(r.payload #>> '{acc,class_title}', 'Реализация')"},
+}
+
+
+def build_query(ctx: Ctx, items: list[tuple], *, granularity: str, with_account: bool, dimension: str | None = None) -> str:
     """SELECT bucket, v0, v1… — одна выборка на все поля отчёта. items: (код, AST, режим, фильтры)."""
     bucket = {"day": "to_char(ft.entry_date, 'YYYY-MM-DD')", "week": "to_char(ft.entry_date, 'IYYY-\"W\"IW')",
               "month": "to_char(ft.entry_date, 'YYYY-MM')", "quarter": "to_char(ft.entry_date, 'YYYY-\"Q\"Q')", "total": "'total'"}[granularity]
@@ -271,5 +283,9 @@ def build_query(ctx: Ctx, items: list[tuple], *, granularity: str, with_account:
         src = f"FROM ({REALIZATION_ROWS_SQL} UNION ALL {ACCRUAL_ROWS_SQL}) ft CROSS JOIN LATERAL (SELECT ft.payload AS payload) r "
     else:
         src = "FROM raw_records r JOIN financial_transactions ft ON ft.raw_record_id = r.id "
-    return (f"SELECT {bucket} AS b, {cols} {src}"
-            f"WHERE ft.organization_id = :org AND ft.marketplace = :mp AND ft.entry_date BETWEEN :d1 AND :d2{acc} GROUP BY 1 ORDER BY 1")
+    if dimension is None:
+        return (f"SELECT {bucket} AS b, {cols} {src}"
+                f"WHERE ft.organization_id = :org AND ft.marketplace = :mp AND ft.entry_date BETWEEN :d1 AND :d2{acc} GROUP BY 1 ORDER BY 1")
+    dim = DIMENSIONS[dimension]["sql"]                       # только из белого списка
+    return (f"SELECT {bucket} AS b, {dim} AS d, {cols} {src}"
+            f"WHERE ft.organization_id = :org AND ft.marketplace = :mp AND ft.entry_date BETWEEN :d1 AND :d2{acc} GROUP BY 1, 2 ORDER BY 1, 2")

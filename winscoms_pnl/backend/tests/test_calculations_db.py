@@ -45,11 +45,11 @@ async def seed(maker, org, marketplace, rows, day=date(2026, 7, 5), name="s"):
         await db.flush()
         for i, p in enumerate(rows):
             r = RawRecord(organization_id=org, seller_account_id=acc.id, source_endpoint="wb:sales-reports/detailed" if marketplace == "wildberries" else "ozon:realization/by-day",
-                          source_id=int(uuid.uuid4().int % 10**12), payload={k: v for k, v in p.items() if k != "_d"})
+                          source_id=int(uuid.uuid4().int % 10**12), payload={k: v for k, v in p.items() if k not in ("_d", "_vc")})
             db.add(r)
             await db.flush()
             db.add(FinancialTransaction(organization_id=org, seller_account_id=acc.id, raw_record_id=r.id, marketplace=marketplace, source_id=r.source_id,
-                                        entry_date=p.get("_d", day), category="sale", status="ok", normalizer_version=1))
+                                        entry_date=p.get("_d", day), vendor_code=p.get("_vc"), category="sale", status="ok", normalizer_version=1))
         await db.commit()
         return acc.id
 
@@ -858,3 +858,60 @@ async def test_draft_does_not_change_reports_until_published(world, maker):
     assert (await ac.delete(D, headers=ah)).status_code == 204 and (await ac.delete(D, headers=ah)).status_code == 404
     c, h = world["ua"]
     assert (await c.put(D, headers=h, json=body)).status_code == 403
+
+
+async def test_bi_reports_group_by_dimension_and_match_totals(world, maker):
+    """Конструктор: разрез по артикулу/магазину/периоду; сумма по строкам = итог дашборда; проценты пересчитываются; топ-N + «Прочее»; права."""
+    org = world["a"]["id"]
+    c, _ = world["ua"]
+    ac, ah, _ = world["admin"]
+    def R(price, qty, vc, d=None):
+        return {"retailPriceWithDisc": price, "quantity": qty, "docTypeName": "Продажа", "forPay": "0", "_vc": vc, **({"_d": d} if d else {})}
+    await seed(maker, org, "wildberries", [R(100, 2, "A"), R(50, 1, "B"), R(10, 3, "A"), R(5, 1, "C"), R(20, 1, "B", d=date(2026, 8, 3))], name="WB-1")          # A 230, B 50 (+20 в августе), C 5
+    await seed(maker, org, "ozon", [{"_vc": "A", "_d": date(2026, 7, 6), "rowNumber": 1, "delivery_commission": {"amount": 1000}, "return_commission": {"amount": 0}}], name="OZ-1")
+    ex = {"wildberries": "[retailPriceWithDisc] * [quantity]", "ozon": "[delivery_commission.amount] - [return_commission.amount]"}
+    assert (await general(world, "rev", ex, name="Выручка", on_dashboard=True)).status_code == 201
+    half = {"wildberries": "{rev} / 2", "ozon": "{rev} / 2"}
+    assert (await general(world, "half", half, name="Половина")).status_code == 201
+    pct = {"wildberries": "{half} / {rev} * 100", "ozon": "{half} / {rev} * 100"}
+    assert (await general(world, "share", pct, name="Доля %", output_type="percent")).status_code == 201
+    B = "/api/v1/admin/bi"
+    cat = (await ac.get(f"{B}/catalog")).json()
+    assert {"store", "vendor_code", "brand"} <= {d["key"] for d in cat["dimensions"]} and (await c.get(f"{B}/catalog")).status_code == 403
+    bad = {"rows": "color", "measures": ["rev"]}
+    assert (await ac.post(f"{B}/reports", headers=ah, json={"title": "x", "kind": "bar", "config": bad})).status_code == 422
+    assert (await ac.post(f"{B}/reports", headers=ah, json={"title": "x", "kind": "pivot", "config": {"rows": "vendor_code", "columns": "period", "measures": ["rev", "half"]}})).status_code == 422
+    top = (await ac.post(f"{B}/reports", headers=ah, json={"title": "Артикулы", "kind": "bar", "position": 1, "config": {"rows": "vendor_code", "measures": ["rev", "share"], "top_n": 2}})).json()
+    piv = (await ac.post(f"{B}/reports", headers=ah, json={"title": "Сводная", "kind": "pivot", "position": 2, "config": {"rows": "vendor_code", "columns": "period", "measures": ["rev"], "top_n": 0, "granularity": "month"}})).json()
+    per = (await ac.post(f"{B}/reports", headers=ah, json={"title": "Динамика", "kind": "line", "position": 3, "config": {"rows": "period", "measures": ["rev"]}})).json()
+    sto = (await ac.post(f"{B}/reports", headers=ah, json={"title": "Магазины", "kind": "bar", "position": 4, "config": {"rows": "store", "measures": ["rev"]}})).json()
+    brd = (await ac.post(f"{B}/reports", headers=ah, json={"title": "Бренды", "kind": "table", "position": 5, "config": {"rows": "brand", "measures": ["rev"]}})).json()
+    url = lambda r: f"/api/v1/orgs/{org}/bi/reports/{r['id']}/data"
+    q = {"date_from": "2026-07-01", "date_to": "2026-07-31"}
+    d = (await c.get(url(top), params=q)).json()
+    rows = {r["key"]: r["cells"]["total"] for r in d["table"]}
+    assert [r["key"] for r in d["table"]] == ["A", "B", "__other__"] and d["hidden_rows"] == 1                       # A: 230 (WB) + 1000 (Ozon) = 1230; топ-2 и «Прочее»
+    assert rows["A"]["rev"] == "1230.00" and rows["B"]["rev"] == "50.00" and rows["__other__"]["rev"] == "5.00"
+    assert rows["A"]["share"] == "50.00" and rows["__other__"]["share"] is None                                       # процент пересчитан над итогами; «Прочее» без процента
+    dash = (await c.get(f"/api/v1/orgs/{org}/reports/dashboard", params={**q, "granularity": "total"})).json()
+    assert d["totals"]["rev"] == {k["code"]: k["total"] for k in dash["kpis"]}["rev"] == "1285.00"                   # итог = дашборд
+    full = (await c.get(url(piv), params={**q, "date_to": "2026-08-31"})).json()                                   # сводная: артикул × месяц
+    assert [x["key"] for x in full["columns"]] == ["2026-07", "2026-08", "total"]
+    cell = {r["key"]: r["cells"] for r in full["table"]}
+    assert cell["B"]["2026-07"]["rev"] == "50.00" and cell["B"]["2026-08"]["rev"] == "20.00" and cell["B"]["total"]["rev"] == "70.00"
+    assert sum(Decimal(r["cells"]["total"]["rev"]) for r in full["table"]) == Decimal(full["totals"]["rev"])            # сумма по строкам = итог
+    p = (await c.get(url(per), params={**q, "date_to": "2026-08-31"})).json()
+    assert [r["key"] for r in p["table"]] == ["2026-07", "2026-08"] and p["table"][1]["cells"]["total"]["rev"] == "20.00"
+    s = (await c.get(url(sto), params=q)).json()
+    assert {r["label"]: r["cells"]["total"]["rev"] for r in s["table"]} == {"WB-1": "285.00", "OZ-1": "1000.00"}        # подписи — названия магазинов
+    assert (await c.get(url(brd), params=q)).status_code == 200                                                        # измерение только WB: Ozon не входит
+    # предпросмотр — только суперадмин; права и неактивные отчёты
+    body = {"kind": "bar", "config": {"rows": "vendor_code", "measures": ["rev"], "top_n": 0}}
+    assert (await c.post(f"/api/v1/orgs/{org}/bi/preview", params=q, json=body)).status_code == 403
+    assert (await ac.post(f"/api/v1/orgs/{org}/bi/preview", headers=ah, params=q, json=body)).status_code == 200
+    assert (await ac.put(f"{B}/reports/{top['id']}", headers=ah, json={"title": "Артикулы", "kind": "bar", "is_active": False, "config": {"rows": "vendor_code", "measures": ["rev"]}})).status_code == 200
+    assert (await c.get(url(top), params=q)).status_code == 404
+    assert top["id"] not in [r["id"] for r in (await c.get(f"/api/v1/orgs/{org}/bi/reports")).json()]
+    unknown = {"rows": "vendor_code", "measures": ["nope"]}
+    assert (await ac.post(f"/api/v1/orgs/{org}/bi/preview", headers=ah, params=q, json={"kind": "bar", "config": unknown})).status_code == 409
+    assert (await ac.delete(f"{B}/reports/{piv['id']}", headers=ah)).status_code == 204

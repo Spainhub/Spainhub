@@ -294,12 +294,12 @@ def _fmt(v: Decimal | None, output_type: str, decimals: int | None = None) -> st
     return str(v.quantize(Decimal(1).scaleb(-n), rounding=ROUND_HALF_UP))
 
 
-async def _run(db: AsyncSession, report: str, items, defs, params: dict, granularity: str, with_account: bool, row_filters: list | None = None):
+async def _run(db: AsyncSession, report: str, items, defs, params: dict, granularity: str, with_account: bool, row_filters: list | None = None, dimension: str | None = None):
     ctx = Ctx(await catalog_for(db, report), defs, accruals=report == "ozon")
     if row_filters:                                               # выбранные в панели фильтры: действуют на все агрегации всех полей
         from app.calc.compile import filter_sql
         ctx.stack.append([filter_sql(ctx, f) for f in row_filters])
-    sql = build_query(ctx, items, granularity=granularity, with_account=with_account)
+    sql = build_query(ctx, items, granularity=granularity, with_account=with_account, dimension=dimension)
     async with db.begin_nested():                                 # ошибка SQL не должна ломать остальную транзакцию
         return (await db.execute(text(sql), {**ctx.params, **params})).all()
 
@@ -307,7 +307,7 @@ async def _run(db: AsyncSession, report: str, items, defs, params: dict, granula
 async def evaluate(db: AsyncSession, *, org_id: uuid.UUID, report: str, d1: date, d2: date, granularity: str,
                    account_id: uuid.UUID | list[uuid.UUID] | None = None, codes: tuple[str, ...] | None = None,
                    extra: tuple[str, str, str] | None = None, extra_filters: list | None = None, row_filters: list | None = None,
-                   override: dict[str, tuple[str, str, list]] | None = None) -> dict:
+                   override: dict[str, tuple[str, str, list]] | None = None, dimension: str | None = None) -> dict:
     """Значения активных расчётных полей отчёта по периодам. extra=(код, формула, тип) — несохранённое поле для предпросмотра.
 
     Нет строк данных в периоде → None («нет данных»), а не 0. Ошибка одного поля не мешает остальным."""
@@ -342,23 +342,40 @@ async def evaluate(db: AsyncSession, *, org_id: uuid.UUID, report: str, d1: date
     with_acc = acc_ids is not None
     rf = [f for f in (row_filters or []) if f.get("report") in (None, report)]      # фильтр WB не действует на Ozon и наоборот
 
+    off = 2 if dimension else 1                                   # с измерением строка: период, значение измерения, поля…
+    kof = (lambda row: (row[1], row[0])) if dimension else (lambda row: row[0])       # ключ значения: (измерение, период) либо период
+
     async def compute(gran: str) -> dict[str, dict]:
         if not want:
             return {}
         try:
-            rows = await _run(db, report, [(c, *compiled[c]) for c in want], compiled, params, gran, with_acc, rf)
-            return {c: {row[0]: row[1 + i] for row in rows} for i, c in enumerate(want)}
+            rows = await _run(db, report, [(c, *compiled[c]) for c in want], compiled, params, gran, with_acc, rf, dimension)
+            return {c: {kof(row): row[off + i] for row in rows} for i, c in enumerate(want)}
         except SQLAlchemyError:
             per: dict[str, dict] = {}
             for c in want:                                        # один сбойный расчёт не должен прятать остальные
                 try:
-                    r = await _run(db, report, [(c, *compiled[c])], compiled, params, gran, with_acc, rf)
-                    per[c] = {row[0]: row[1] for row in r}
+                    r = await _run(db, report, [(c, *compiled[c])], compiled, params, gran, with_acc, rf, dimension)
+                    per[c] = {kof(row): row[off] for row in r}
                 except SQLAlchemyError:
                     errors[c] = "Не удалось вычислить: проверьте формулу и данные"
             return per
 
     per = await compute(granularity)
+    if dimension:                                                 # разрез: {код: {значение измерения: {период|total: значение}}}; итог — отдельный расчёт по всему периоду
+        tot = per if granularity == "total" else await compute("total")
+        groups: dict[str, dict[str, dict[str, Decimal | None]]] = {}
+        for c, vals in per.items():
+            for (dv, b), v in vals.items():
+                groups.setdefault(dv, {}).setdefault(c, {})[b] = v
+        if granularity != "total":
+            for c, vals in tot.items():
+                for (dv, b), v in vals.items():
+                    groups.setdefault(dv, {}).setdefault(c, {})["total"] = v
+        periods = sorted({b for g in groups.values() for vs in g.values() for b in vs if b != "total"}) if granularity != "total" else ["total"]
+        cells = {m["code"]: m for m in meta}
+        return {"periods": periods, "dimension": dimension, "fields": [{**m, "error": errors.get(m["code"])} for m in meta if m["code"] in compiled or m["code"] in errors],
+                "groups": {dv: {c: {k: _fmt(v, cells[c]["output_type"], cells[c]["decimals"]) for k, v in vs.items()} for c, vs in g.items()} for dv, g in groups.items()}}
     if granularity != "total":                                    # итог — отдельный расчёт по всему периоду (отношения не суммируются по месяцам)
         for c, tot in (await compute("total")).items():
             per.setdefault(c, {})["total"] = tot.get("total")

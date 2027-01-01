@@ -1,0 +1,123 @@
+"""Конструктор отчётов: значения общих полей расчётов, разрезанные по измерению (артикул, бренд, магазин…) и/или по периодам.
+
+Измерения — белый список (app.calc.compile.DIMENSIONS), меры — общие поля расчётов; отчёт, заданный суперадмином, клиент лишь запрашивает
+за свой период и свои магазины. Каждая сумма — та же формула, что в дашборде и P&L; проценты пересчитываются над итогами (Merger)."""
+import uuid
+from datetime import date
+from decimal import Decimal
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.calc.catalog import REPORTS
+from app.calc.compile import DIMENSIONS
+from app.models import SellerAccount
+from app.services import calculations as calc
+from app.services.combined import Merger, scope
+
+KINDS = ("bar", "stacked", "line", "area", "pie", "pivot", "table", "kpi")
+GRANULARITIES = ("day", "week", "month", "quarter")
+MAX_ROWS = 2000                                                     # защита от тяжёлых разрезов (артикулы большого магазина)
+
+
+def dimension_catalog() -> list[dict]:
+    return [{"key": k, "title": v["title"], "reports": list(v["reports"])} for k, v in DIMENSIONS.items()]
+
+
+def check_config(cfg: dict) -> None:
+    """Проверка настроек отчёта (вызывается при сохранении): неизвестные измерения, число мер, сочетания «строки × столбцы»."""
+    rows, cols = cfg.get("rows"), cfg.get("columns", "measures")
+    if rows != "period" and rows not in DIMENSIONS:
+        raise HTTPException(422, "Неизвестное измерение для строк")
+    if cols not in ("measures", "period"):
+        raise HTTPException(422, "Столбцы: показатели или периоды")
+    if rows == "period" and cols == "period":
+        raise HTTPException(422, "Периоды нельзя выбрать и в строки, и в столбцы")
+    if cols == "period" and len(cfg.get("measures", [])) != 1:
+        raise HTTPException(422, "Для столбцов-периодов выберите один показатель")
+    if cfg.get("granularity", "month") not in GRANULARITIES:
+        raise HTTPException(422, "Неизвестная детализация периода")
+
+
+async def run(db: AsyncSession, *, org_id: uuid.UUID, cfg: dict, d1: date, d2: date, account_ids: list[uuid.UUID] | None = None,
+              marketplace: str | None = None, row_filters: list | None = None) -> dict:
+    check_config(cfg)
+    rows_dim, cols = cfg["rows"], cfg.get("columns", "measures")
+    measures: list[str] = list(cfg["measures"])
+    gran = cfg.get("granularity", "month")
+    by_period = rows_dim == "period" or cols == "period"
+    sc = await scope(db, org_id, account_ids, marketplace)
+    if rows_dim != "period":
+        sc = {mp: a for mp, a in sc.items() if mp in DIMENSIONS[rows_dim]["reports"]}
+    if not sc:
+        raise HTTPException(409, "Нет подключённых магазинов, для которых доступен этот разрез")
+    defs_by_mp: dict[str, dict] = {}
+    metas: dict[str, dict] = {}
+    data: dict[str, dict] = {}                                      # маркетплейс → ключ строки → код → ключ столбца → значение
+    totals_mp: dict[str, dict] = {}
+    for mp, accs in sc.items():
+        defs = [d for d in await calc.list_defs(db, mp, only_active=True) if d.row_style != "header"]
+        general = {d.code: d for d in defs if d.is_general}
+        if any(m not in general for m in measures):
+            continue                                                # у маркетплейса нет формулы одной из мер — в отчёт он не входит
+        defs_by_mp[mp] = general
+        codes = tuple(general)                                      # все общие поля: на них ссылаются проценты (пересчёт итога)
+        aid = [a.id for a in accs] if (account_ids or marketplace) else None
+        kw = dict(org_id=org_id, report=mp, d1=d1, d2=d2, account_id=aid, codes=codes, row_filters=row_filters)
+        tot = await calc.evaluate(db, granularity="total", **kw)
+        totals_mp[mp] = {f["code"]: f["values"].get("total") for f in tot["fields"]}
+        for f in tot["fields"]:
+            if f["code"] in general:
+                metas.setdefault(f["code"], {"code": f["code"], "name": f["name"], "color": f["color"], "unit": f["unit"], "output_type": f["output_type"], "decimals": f["decimals"]})
+        if rows_dim == "period":
+            r = await calc.evaluate(db, granularity=gran, **kw)
+            data[mp] = {p: {f["code"]: {"total": f["values"].get(p)} for f in r["fields"]} for p in r["periods"]}
+        else:
+            r = await calc.evaluate(db, granularity=gran if cols == "period" else "total", dimension=rows_dim, **kw)
+            data[mp] = {dv: {c: dict(vs) for c, vs in g.items()} for dv, g in r["groups"].items()}
+            if len(data[mp]) > MAX_ROWS:
+                raise HTTPException(422, "Слишком много строк: выберите другое измерение или сузьте период")
+    if not data:
+        raise HTTPException(409, "Для выбранных показателей нет формул ни у одного подключённого маркетплейса")
+    merger = Merger(defs_by_mp, metas)
+    rkeys = sorted({k for d in data.values() for k in d})
+    if rows_dim == "period":
+        cols_keys = ["total"]
+    elif cols == "period":
+        cols_keys = sorted({b for d in data.values() for g in d.values() for vs in g.values() for b in vs if b != "total"}) + ["total"]
+    else:
+        cols_keys = ["total"]
+
+    def merged(rk: str, ck: str, code: str) -> str | None:
+        return merger.value({mp: {c: data[mp].get(rk, {}).get(c, {}).get(ck) for c in defs_by_mp[mp]} for mp in data}, code, metas[code])
+
+    use = measures[:1] if cols == "period" else measures
+    table = [{"key": rk, "cells": {ck: {m: merged(rk, ck, m) for m in use} for ck in cols_keys}} for rk in rkeys]
+    totals = {m: merger.value({mp: dict(totals_mp[mp]) for mp in data}, m, metas[m]) for m in measures}
+    if rows_dim != "period":                                        # порядок: по убыванию первой меры (или заданной), пустые в конце
+        sort_code = cfg.get("sort") if cfg.get("sort") in use else use[0]
+        ck = "total"
+        table.sort(key=lambda r: (r["cells"][ck][sort_code] is None, -Decimal(r["cells"][ck][sort_code] or 0)))
+    top = int(cfg.get("top_n") or 0)
+    hidden = 0
+    if rows_dim != "period" and top and len(table) > top:
+        rest, table = table[top:], table[:top]
+        hidden = len(rest)
+        if cfg.get("other", True):                                  # «Прочее»: суммируемые меры складываются, проценты не складываются — «—»
+            other = {"key": "__other__", "cells": {}}
+            for ck in cols_keys:
+                other["cells"][ck] = {}
+                for m in use:
+                    vs = [Decimal(r["cells"][ck][m]) for r in rest if r["cells"][ck][m] is not None]
+                    other["cells"][ck][m] = None if (not vs or metas[m]["output_type"] == "percent") else str(sum(vs, Decimal(0)))
+            table.append(other)
+    labels: dict[str, str] = {}
+    if rows_dim == "store":
+        ids = [uuid.UUID(k) for k in rkeys]
+        labels = {str(a.id): a.name for a in (await db.execute(select(SellerAccount).where(SellerAccount.id.in_(ids)))).scalars()} if ids else {}
+    for r in table:
+        r["label"] = "Прочее" if r["key"] == "__other__" else labels.get(r["key"], r["key"])
+    return {"rows": rows_dim, "columns": [{"key": k, "label": "Итого" if k == "total" else k} for k in cols_keys], "measures": [metas[m] for m in use],
+            "table": table, "totals": totals, "hidden_rows": hidden, "periods": gran if by_period else None,
+            "date_from": d1.isoformat(), "date_to": d2.isoformat(), "marketplaces": [REPORTS[mp] for mp in data]}

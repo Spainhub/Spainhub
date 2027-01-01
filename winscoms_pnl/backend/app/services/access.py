@@ -11,6 +11,7 @@ POSITION_TITLES = {"accountant": "Бухгалтер", "director": "Директ
 _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("reports/dashboard", ("dashboard", "analytics")),
     ("reports/overview", ("dashboard", "analytics")),
+    ("bi", ("dashboard", "analytics")),
     ("reports/calculations", ("pnl",)),
     ("reports/pnl", ("pnl",)),
     ("reconciliation", ("reconciliation",)),
