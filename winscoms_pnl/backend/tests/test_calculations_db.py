@@ -1010,3 +1010,42 @@ async def test_measure_library_formulas_work_in_builder(world, maker):
         t.update(r.json()["totals"])
     assert t["sales_qty"] == "6.00" and t["ret_qty"] == "2.00" and t["rev"] == "500.00"                      # WB 200 + Ozon 300
     assert t["return_rate"] == "33.33" and t["avg_check"] == "83.33" and t["commission"] == "60.00"          # (20 − 5) + (60 − 15) = 60; проценты пересчитаны над итогами
+
+
+async def test_bi_xyz_and_abc_xyz_matrix(world, maker):
+    """XYZ: коэффициент вариации по месяцам (нулевые месяцы считаются), границы 10/25 %; ABC-XYZ: матрица 3×3 и экспорт."""
+    org = world["a"]["id"]
+    c, _ = world["ua"]
+    ac, ah, _ = world["admin"]
+    def R(price, qty, vc, d):
+        return {"retailPriceWithDisc": price, "quantity": qty, "docTypeName": "Продажа", "forPay": "0", "_vc": vc, "_d": d}
+    J, A_, S = date(2026, 7, 5), date(2026, 8, 5), date(2026, 9, 5)
+    await seed(maker, org, "wildberries", [R(10, 10, "A", J), R(10, 10, "A", A_), R(10, 10, "A", S),          # ровный спрос → X
+                                           R(5, 10, "B", J), R(5, 5, "B", A_), R(5, 15, "B", S),              # вариация ≈ 40,8 % → Z
+                                           R(1, 10, "C", J), R(1, 8, "C", A_), R(1, 12, "C", S),              # ≈ 16,3 % → Y
+                                           R(1, 30, "D", J)], name="WB")                                       # один месяц из трёх → 141 % → Z
+    assert (await general(world, "rev", {"wildberries": "[retailPriceWithDisc] * [quantity]"}, name="Выручка")).status_code == 201
+    assert (await general(world, "qty", {"wildberries": "[quantity]"}, name="Продано, шт.")).status_code == 201
+    B = "/api/v1/admin/bi"
+    q = {"date_from": "2026-07-01", "date_to": "2026-09-30"}
+    cfg = {"rows": "vendor_code", "measures": ["qty"], "granularity": "month"}
+    assert (await ac.post(f"{B}/reports", headers=ah, json={"title": "X", "kind": "xyz", "config": {**cfg, "granularity": "total"}})).status_code == 422
+    assert (await ac.post(f"{B}/reports", headers=ah, json={"title": "X", "kind": "xyz", "config": {**cfg, "xyz_x": 30, "xyz_y": 20}})).status_code == 422
+    assert (await ac.post(f"{B}/reports", headers=ah, json={"title": "X", "kind": "xyz", "config": {**cfg, "measures": ["qty", "rev"]}})).status_code == 422
+    x = (await ac.post(f"{B}/reports", headers=ah, json={"title": "XYZ", "kind": "xyz", "position": 1, "config": cfg})).json()
+    z = (await c.get(f"/api/v1/orgs/{org}/bi/reports/{x['id']}/data", params=q)).json()["xyz"]
+    assert {k: v["cls"] for k, v in z["rows"].items()} == {"A": "X", "B": "Z", "C": "Y", "D": "Z"}
+    assert z["rows"]["A"]["cv"] == "0.0" and z["rows"]["B"]["cv"] == "40.8" and z["rows"]["D"]["cv"] == "141.4" and z["counts"] == {"X": 1, "Y": 1, "Z": 2, "-": 0}
+    assert z["periods"] == ["2026-07", "2026-08", "2026-09"] and z["rows"]["D"]["series"] == ["30.00", "0.00", "0.00"]
+    # слишком мало периодов — классов нет
+    short = (await c.get(f"/api/v1/orgs/{org}/bi/reports/{x['id']}/data", params={"date_from": "2026-07-01", "date_to": "2026-08-31"})).json()["xyz"]
+    assert short["enough"] is False and set(v["cls"] for v in short["rows"].values()) == {"-"}
+    # ABC-XYZ: первый показатель — для ABC, второй — для XYZ
+    assert (await ac.post(f"{B}/reports", headers=ah, json={"title": "M", "kind": "abcxyz", "config": {**cfg, "measures": ["rev"]}})).status_code == 422
+    m = (await ac.post(f"{B}/reports", headers=ah, json={"title": "ABC-XYZ", "kind": "abcxyz", "position": 2, "config": {**cfg, "measures": ["rev", "qty"]}})).json()
+    d = (await c.get(f"/api/v1/orgs/{org}/bi/reports/{m['id']}/data", params=q)).json()
+    assert {k: (v["abc"], v["cls"]) for k, v in d["xyz"]["rows"].items()} == {"A": ("A", "X"), "B": ("A", "Z"), "C": ("B", "Y"), "D": ("B", "Z")}
+    assert d["matrix"]["AX"] == {"count": 1, "amount": "300.00"} and d["matrix"]["AZ"]["count"] == 1 and d["matrix"]["BY"]["count"] == 1 and d["matrix"]["CZ"]["count"] == 0
+    assert sum(v["count"] for v in d["matrix"].values()) == 4
+    xl = await c.get(f"/api/v1/orgs/{org}/bi/reports/{m['id']}/export", params=q)
+    assert xl.status_code == 200 and xl.content[:2] == b"PK"

@@ -5,7 +5,7 @@
 import re
 import time
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from fastapi import HTTPException
@@ -19,7 +19,7 @@ from app.services import calculations as calc
 from app.services.combined import Merger, scope
 from app.services.pnl import MAX_DAYS_DAILY
 
-KINDS = ("bar", "columns", "line", "pie", "pivot", "table", "kpi", "abc", "waterfall")
+KINDS = ("bar", "columns", "line", "pie", "pivot", "table", "kpi", "abc", "waterfall", "xyz", "abcxyz")
 GRANULARITIES = ("day", "week", "month", "quarter")
 MAX_ROWS = 2000                                                     # строк без топ-N: защита от тяжёлых разрезов
 MAX_GROUPS = 50000                                                  # групп в разрезе, из которых берётся топ-N
@@ -52,6 +52,15 @@ def prepare(kind: str, cfg: dict) -> dict:
         if cfg.get("rows") == "period" or cfg.get("columns") != "measures" or len(cfg.get("measures", [])) != 1:
             raise HTTPException(422, "ABC-анализ: выберите разрез в строках и один показатель")
         cfg = {**cfg, "top_n": 0, "other": False}
+    if kind in ("xyz", "abcxyz"):
+        two = kind == "abcxyz"
+        if cfg.get("rows") == "period" or len(cfg.get("measures", [])) != (2 if two else 1):
+            raise HTTPException(422, "ABC-XYZ: выберите разрез в строках, первым — показатель для ABC, вторым — для XYZ" if two else "XYZ: выберите разрез в строках и один показатель")
+        if cfg.get("granularity", "month") == "total":
+            raise HTTPException(422, "XYZ: нужна детализация по периодам (неделя, месяц…)")
+        if not 0 < int(cfg.get("xyz_x", 10)) < int(cfg.get("xyz_y", 25)) <= 100:
+            raise HTTPException(422, "XYZ: граница X должна быть меньше границы Y")
+        cfg = {**cfg, "top_n": 0, "other": False, "columns": "measures" if two else "period"}
     if kind == "waterfall":
         if len(cfg.get("measures", [])) < 2:
             raise HTTPException(422, "Водопад: выберите начальный показатель и хотя бы один шаг")
@@ -60,13 +69,78 @@ def prepare(kind: str, cfg: dict) -> dict:
     return cfg
 
 
-def finish(kind: str, res: dict) -> dict:
+def period_keys(d1: date, d2: date, gran: str) -> list[str]:
+    """Все ключи периодов в интервале — в том же виде, что отдаёт движок (нули для периодов без продаж нужны для коэффициента вариации)."""
+    out: list[str] = []
+    d = d1
+    while d <= d2:
+        if gran == "day":
+            k = d.isoformat()
+        elif gran == "week":
+            y, w, _ = d.isocalendar()
+            k = f"{y}-W{w:02d}"
+        elif gran == "quarter":
+            k = f"{d.year}-Q{(d.month - 1) // 3 + 1}"
+        else:
+            k = f"{d.year}-{d.month:02d}"
+        if not out or out[-1] != k:
+            out.append(k)
+        d += timedelta(days=1)
+    return out
+
+
+def xyz(res: dict, cfg: dict) -> dict:
+    """XYZ: коэффициент вариации (σ/среднее) ряда по периодам; периоды без значения — нули. X ≤ границы X %, Y ≤ границы Y %, Z — выше."""
+    code = res["measures"][0]["code"]
+    x_lim, y_lim = Decimal(str(cfg.get("xyz_x", 10))), Decimal(str(cfg.get("xyz_y", 25)))
+    keys = period_keys(date.fromisoformat(res["date_from"]), date.fromisoformat(res["date_to"]), res["periods"] or cfg.get("granularity", "month"))
+    enough = len(keys) >= 3
+    rows, counts = {}, {"X": 0, "Y": 0, "Z": 0, "-": 0}
+    for r in res["table"]:
+        vs = [Decimal(r["cells"].get(k, {}).get(code) or 0) for k in keys]
+        mean = sum(vs, Decimal(0)) / len(vs) if vs else Decimal(0)
+        if not enough or mean <= 0:
+            cls, cv = "-", None
+        else:
+            var = sum(((v - mean) ** 2 for v in vs), Decimal(0)) / len(vs)
+            cv = var.sqrt() / mean * 100
+            cls = "X" if cv <= x_lim else "Y" if cv <= y_lim else "Z"
+        counts[cls] += 1
+        rows[r["key"]] = {"mean": str(mean.quantize(Decimal("0.01"))), "cv": None if cv is None else str(cv.quantize(Decimal("0.1"))), "cls": cls, "series": [str(v.quantize(Decimal("0.01"))) for v in vs]}
+    return {"rows": rows, "counts": counts, "periods": keys, "enough": enough, "limits": [int(x_lim), int(y_lim)]}
+
+
+async def run_report(db: AsyncSession, kind: str, cfg: dict, **kw) -> dict:
+    """Расчёт отчёта любого вида (включая ABC/XYZ/ABC-XYZ, которые собираются из одного или двух запросов)."""
+    cfg = prepare(kind, cfg)
+    if kind != "abcxyz":
+        return finish(kind, await run(db, cfg=cfg, **kw), cfg)
+    m_abc, m_xyz = cfg["measures"]
+    a = finish("abc", await run(db, cfg={**cfg, "measures": [m_abc], "columns": "measures"}, **kw))
+    x = await run(db, cfg={**cfg, "measures": [m_xyz], "columns": "period"}, **kw)
+    z = xyz(x, cfg)
+    matrix = {f"{i}{j}": {"count": 0, "amount": Decimal(0)} for i in "ABC" for j in "XYZ"}
+    rows = {}
+    for r in x["table"]:
+        ab = a["abc"]["rows"].get(r["key"])
+        zr = z["rows"][r["key"]]
+        rows[r["key"]] = {**zr, "abc": ab["cls"] if ab else "-", "share": ab["share"] if ab else None}
+        if ab and zr["cls"] in "XYZ" and ab["cls"] in "ABC":
+            cell = matrix[f"{ab['cls']}{zr['cls']}"]
+            cell["count"] += 1
+            cell["amount"] += Decimal(next((t["cells"]["total"][m_abc] for t in a["table"] if t["key"] == r["key"]), None) or 0)
+    return {**x, "xyz": {**z, "rows": rows}, "abc_measure": a["measures"][0], "matrix": {k: {"count": v["count"], "amount": str(v["amount"])} for k, v in matrix.items()}}
+
+
+def finish(kind: str, res: dict, cfg: dict | None = None) -> dict:
     """ABC-анализ: доля и накопленная доля положительных значений, класс A — до 80 %, B — до 95 %, C — остальное. Строки уже по убыванию."""
     if kind == "waterfall":
         ms = res["measures"]
         if any(m["output_type"] == "percent" for m in ms):
             raise HTTPException(422, "Водопад: проценты не складываются — выберите суммы")
         return res
+    if kind == "xyz":
+        return {**res, "xyz": xyz(res, cfg or {})}
     if kind != "abc":
         return res
     m = res["measures"][0]["code"]

@@ -30,13 +30,15 @@ class Config(BaseModel):
     top_n: int = Field(default=20, ge=0, le=200)                            # 0 — без ограничения
     other: bool = True                                                      # хвост за пределами топ-N → строка «Прочее»
     totals: bool = True
+    xyz_x: int = Field(default=10, ge=1, le=99)                              # XYZ: граница класса X, % вариации
+    xyz_y: int = Field(default=25, ge=2, le=100)
     negate: list[str] = Field(default_factory=list, max_length=8)           # водопад: эти шаги вычитаются (берётся модуль значения)
     heat: bool = False                                                      # тепловая заливка (сводная)
 
 
 class ReportIn(BaseModel):
     title: str = Field(min_length=1, max_length=120)
-    kind: Literal["bar", "columns", "line", "pie", "pivot", "table", "kpi", "abc", "waterfall"]
+    kind: Literal["bar", "columns", "line", "pie", "pivot", "table", "kpi", "abc", "waterfall", "xyz", "abcxyz"]
     config: Config
     wide: bool = True
     position: int = 0
@@ -117,7 +119,7 @@ async def data(report_id: uuid.UUID, date_from: date, date_to: date, account_id:
     key = (str(oc.org_id), str(r.id), r.updated_at.isoformat() if r.updated_at else "", date_from, date_to, tuple(sorted(map(str, accs or []))), marketplace or "", filters or "")
     res = bi.cache_get(key)
     if res is None:
-        res = bi.finish(r.kind, await bi.run(db, org_id=oc.org_id, cfg=r.config, d1=date_from, d2=date_to, account_ids=accs, marketplace=marketplace or None, row_filters=await rfs.selected(db, filters)))
+        res = await bi.run_report(db, r.kind, r.config, org_id=oc.org_id, d1=date_from, d2=date_to, account_ids=accs, marketplace=marketplace or None, row_filters=await rfs.selected(db, filters))
         bi.cache_put(key, res)
     return {"id": str(r.id), "title": r.title, "kind": r.kind, "wide": r.wide, "config": r.config, **res}
 
@@ -141,5 +143,5 @@ async def preview(body: PreviewIn, date_from: date, date_to: date, account_ids: 
         raise HTTPException(403, "Недостаточно прав")
     if date_to < date_from:
         raise HTTPException(422, "date_to раньше date_from")
-    res = bi.finish(body.kind, await bi.run(db, org_id=oc.org_id, cfg=bi.prepare(body.kind, body.config.model_dump()), d1=date_from, d2=date_to, account_ids=parse_accounts(None, account_ids)))
+    res = await bi.run_report(db, body.kind, body.config.model_dump(), org_id=oc.org_id, d1=date_from, d2=date_to, account_ids=parse_accounts(None, account_ids))
     return {"kind": body.kind, "config": body.config.model_dump(), **res}

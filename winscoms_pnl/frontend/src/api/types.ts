@@ -58,13 +58,15 @@ export interface DashPie { fields?: DashPieField[]; slices: { code: string; name
 export type WidgetKind = "combo" | "pie" | "stores";
 /** Блок «Аналитики», собранный суперадмином: data — готовые данные для диаграммы (combo/pie); для stores данные берутся из stores. */
 export interface DashWidget { id: string; title: string; kind: WidgetKind; wide: boolean; fields: DashChartField[]; data: DashCombo | DashPie | Record<string, never> }
-export type BiKind = "bar" | "columns" | "line" | "pie" | "pivot" | "table" | "kpi" | "abc" | "waterfall";
-export interface BiConfig { negate?: string[]; rows: string; columns: "measures" | "period"; measures: string[]; granularity: "day" | "week" | "month" | "quarter"; sort?: string | null; top_n: number; other: boolean; totals: boolean; heat: boolean }
+export type BiKind = "bar" | "columns" | "line" | "pie" | "pivot" | "table" | "kpi" | "abc" | "waterfall" | "xyz" | "abcxyz";
+export interface BiConfig { xyz_x?: number; xyz_y?: number; negate?: string[]; rows: string; columns: "measures" | "period"; measures: string[]; granularity: "day" | "week" | "month" | "quarter"; sort?: string | null; top_n: number; other: boolean; totals: boolean; heat: boolean }
 export interface BiReportDef { id: string; title: string; kind: BiKind; config: BiConfig; wide: boolean; position: number; is_active: boolean }
 /** Готовый отчёт конструктора: table[строка].cells[столбец][показатель]; столбцы — «Итого» либо периоды. */
 export interface BiData {
   kind: BiKind; config: BiConfig; rows: string; columns: { key: string; label: string }[]; measures: DashChartField[];
   table: { key: string; label: string; cells: Record<string, Record<string, string | null>> }[]; totals: Record<string, string | null>; hidden_rows: number; marketplaces: string[];
+  xyz?: { rows: Record<string, { mean: string; cv: string | null; cls: "X" | "Y" | "Z" | "-"; series: string[]; abc?: "A" | "B" | "C" | "-"; share?: string | null }>; counts: Record<"X" | "Y" | "Z" | "-", number>; periods: string[]; enough: boolean; limits: [number, number] };
+  matrix?: Record<string, { count: number; amount: string }>; abc_measure?: { code: string; name: string; color: string | null; unit: string | null; output_type: "currency" | "number" | "percent" | "integer"; decimals: number | null };
   abc?: { rows: Record<string, { share: string; cum: string; cls: "A" | "B" | "C" }>; counts: Record<"A" | "B" | "C", number>; positive_total: string };
 }
 export interface Dashboard {

@@ -781,3 +781,5 @@ select { text-overflow: ellipsis; }
 .nav-collapsed .sidenav .view-banner { justify-content: center; padding: 6px 0; margin-inline: auto; width: 34px; }
 .nav-collapsed .sidenav .view-banner .vb-text, .nav-collapsed .sidenav .view-banner .vb-exit { display: none; }
 .nav-collapsed .sidenav .view-banner { cursor: pointer; }
+[data-nosort] thead th::after { content: none !important; } [data-nosort] thead th { cursor: default !important; }
+.bi-matrix th[scope="row"] { background: var(--bg-soft); width: 60px; }

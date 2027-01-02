@@ -88,3 +88,26 @@ describe("водопад", () => {
     expect(screen.getByRole("img", { name: "Водопад" })).toBeInTheDocument();
   });
 });
+
+describe("XYZ и ABC-XYZ", () => {
+  const mm = { code: "qty", name: "Продано, шт.", color: null, unit: null, output_type: "number" as const, decimals: 0 };
+  const xyz = { rows: { a: { mean: "10.00", cv: "0.0", cls: "X" as const, series: ["10", "10", "10"], abc: "A" as const }, b: { mean: "10.00", cv: "40.8", cls: "Z" as const, series: ["10", "5", "15"], abc: "B" as const } },
+    counts: { X: 1, Y: 0, Z: 1, "-": 0 }, periods: ["2026-07", "2026-08", "2026-09"], enough: true, limits: [10, 25] as [number, number] };
+  it("XYZ: классы, вариация и пояснение", () => {
+    render(<BiView d={data({ kind: "xyz", measures: [mm], table: [{ key: "a", label: "ART-1", cells: {} }, { key: "b", label: "ART-2", cells: {} }], xyz } as never)} title="Спрос" />);
+    const t = screen.getByRole("table", { name: "Спрос" });
+    expect(t).toHaveTextContent("40,8"); expect(within(t).getByText("Z")).toBeInTheDocument(); expect(within(t).getByText("X")).toBeInTheDocument();
+    expect(screen.getByText(/X — до 10 %/)).toBeInTheDocument();
+  });
+  it("мало периодов — подсказка вместо классов", () => {
+    render(<BiView d={data({ kind: "xyz", measures: [mm], table: [], xyz: { ...xyz, enough: false, rows: {} } } as never)} title="Спрос" />);
+    expect(screen.getByText(/минимум 3 периода/)).toBeInTheDocument();
+  });
+  it("ABC-XYZ: матрица 3×3 с числом позиций", () => {
+    const matrix = Object.fromEntries(["A", "B", "C"].flatMap((i) => ["X", "Y", "Z"].map((j) => [i + j, { count: i + j === "AX" ? 2 : 0, amount: "300.00" }])));
+    render(<BiView d={data({ kind: "abcxyz", measures: [mm], table: [{ key: "a", label: "ART-1", cells: {} }], xyz, matrix, abc_measure: { ...mm, code: "rev", name: "Выручка", output_type: "currency" } } as never)} title="Матрица" />);
+    const m = screen.getByRole("table", { name: "Матрица: матрица ABC-XYZ" });
+    expect(m.querySelector('[data-cell="AX"]')).toHaveTextContent("2");
+    expect(m.querySelector('[data-cell="CZ"]')).toHaveTextContent("0");
+  });
+});

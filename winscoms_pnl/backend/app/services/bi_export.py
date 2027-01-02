@@ -23,7 +23,8 @@ def build_bi_xlsx(d: dict, title: str) -> bytes:
     wb = Workbook()
     ws = wb.active
     ws.title = _text(title)[:31].replace("/", "-").replace("\\", "-").replace("*", "").replace("?", "").replace("[", "(").replace("]", ")").replace(":", "-") or "Отчёт"
-    by_period = d["config"]["columns"] == "period"
+    by_period = any(c["key"] != "total" for c in d["columns"])
+    xz = d.get("xyz")
     measures = d["measures"]
     abc = d.get("abc")
     ws.append([_text(title)])
@@ -32,7 +33,7 @@ def build_bi_xlsx(d: dict, title: str) -> bytes:
     ws.append([])
     heads = [period_label(c["key"]) for c in d["columns"]] if by_period else [m["name"] for m in measures]
     fmts = [_number_format(measures[0])] * len(heads) if by_period else [_number_format(m) for m in measures]
-    header = [DIM_TITLES.get(d["rows"], d["rows"]), *[_text(h) for h in heads]] + (["Доля, %", "Накопленная доля, %", "Класс"] if abc else [])
+    header = [DIM_TITLES.get(d["rows"], d["rows"]), *[_text(h) for h in heads]] + (["Доля, %", "Накопленная доля, %", "Класс"] if abc else []) + (([] if not d.get("abc_measure") else ["Класс ABC"]) + ["Среднее за период", "Коэф. вариации, %", "Класс XYZ"] if xz else [])
     ws.append(header)
     hr = ws.max_row
     for c in ws[hr]:
@@ -40,6 +41,9 @@ def build_bi_xlsx(d: dict, title: str) -> bytes:
     for r in d["table"]:
         cells = [r["cells"].get(c["key"], {}).get(measures[0]["code"]) for c in d["columns"]] if by_period else [r["cells"]["total"].get(m["code"]) for m in measures]
         extra = [_num(abc["rows"][r["key"]]["share"]), _num(abc["rows"][r["key"]]["cum"]), abc["rows"][r["key"]]["cls"]] if abc and r["key"] in abc["rows"] else ([None, None, None] if abc else [])
+        if xz and r["key"] in xz["rows"]:
+            z = xz["rows"][r["key"]]
+            extra = ([z.get("abc", "-")] if d.get("abc_measure") else []) + [_num(z["mean"]), _num(z["cv"]), z["cls"]]
         ws.append([_text(r["label"]), *[_num(v) for v in cells], *extra])
         for i, f in enumerate(fmts):
             ws.cell(ws.max_row, 2 + i).number_format = f
