@@ -15,7 +15,7 @@ function BiBlock({ r, org }: { r: BiReportDef; org: string }) {
     [org, r.id, period.from, period.to, stores, dashMp, filtersJson], valid);
   return (
     <Card title={r.title} className={`chart-card ${r.wide ? "span-2" : ""}`} actions={q.data && r.kind !== "kpi" && r.kind !== "pie" && r.kind !== "waterfall" ? (
-      <button type="button" className="btn sm" disabled={busyX} onClick={async () => { setBusyX(true); try { await download(`/orgs/${org}/bi/reports/${r.id}/export`, `report_${period.from}_${period.to}.xlsx`, { date_from: period.from, date_to: period.to, ...(stores.length ? { account_ids: stores.join(",") } : {}), ...(dashMp ? { marketplace: dashMp } : {}), ...(filtersJson ? { filters: filtersJson } : {}) }); } finally { setBusyX(false); } }}>Excel</button>) : undefined}>
+      <button type="button" className="btn-text" disabled={busyX} onClick={async () => { setBusyX(true); try { await download(`/orgs/${org}/bi/reports/${r.id}/export`, `report_${period.from}_${period.to}.xlsx`, { date_from: period.from, date_to: period.to, ...(stores.length ? { account_ids: stores.join(",") } : {}), ...(dashMp ? { marketplace: dashMp } : {}), ...(filtersJson ? { filters: filtersJson } : {}) }); } finally { setBusyX(false); } }}>Excel</button>) : undefined}>
       {q.loading && !q.data && <Spinner />}{q.error && <ErrorState message={q.error} onRetry={q.reload} />}
       {q.data && <BiView d={q.data} title={r.title} />}
     </Card>

@@ -755,9 +755,20 @@ select { text-overflow: ellipsis; }
 @media (max-width: 860px) { .period-bar input[type="search"], .period-bar input[type="text"] { flex-basis: 100%; max-width: none; min-width: 0; } }
 .view-banner { display: inline-flex; width: auto; max-width: 100%; padding: 2px 10px; margin: 0 0 6px; font-size: 12px; gap: 10px; flex-wrap: nowrap; background: #fff8e8; }
 .view-banner .link-btn { font-size: 12px; white-space: nowrap; }
-.app-footer { margin: 36px 0 8px; text-align: center; font-size: 12px; } .app-footer a { color: #b7bbc2; text-decoration: none; } .app-footer a:hover { color: var(--muted); text-decoration: underline; }
 .content table:not(.rep) thead th { cursor: pointer; user-select: none; white-space: nowrap; }
 .content table:not(.rep) thead th:empty { cursor: default; }
 .content table thead th[data-sort="desc"]::after { content: " ↓"; color: var(--accent); } .content table thead th[data-sort="asc"]::after { content: " ↑"; color: var(--accent); }
 .recon-howto { margin: 0 0 12px; border: 1px dashed var(--border-strong, #cfd3d8); border-radius: 8px; padding: 6px 12px; font-size: 13px; } .recon-howto summary { cursor: pointer; color: var(--muted); }
 .recon-howto ol { margin: 8px 0 4px; padding-left: 20px; display: grid; gap: 6px; } .recon-howto code { background: var(--bg-soft); padding: 0 4px; border-radius: 4px; }
+
+/* v33 */
+.sidenav .view-banner { margin: auto 0 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; font-size: 12px; white-space: normal; background: #fff8e8; }
+.sidenav .view-banner > span { overflow-wrap: anywhere; }
+.btn-text { background: none; border: 0; padding: 0 4px; margin: 0; font: inherit; font-size: 13px; color: var(--accent); cursor: pointer; } .btn-text:hover { text-decoration: underline; } .btn-text:disabled { color: var(--muted); cursor: default; text-decoration: none; }
+.content table:not(.rep) thead th:not(:empty):not([data-sort])::after { content: " ↕"; color: #c4c8ce; font-size: .9em; }
+.content table:not(.rep) thead th:hover::after { color: var(--accent); }
+/* фильтры по ширине содержимого */
+.period-bar input[type="search"], .period-bar input[type="text"], .log-filters input[type="search"], .log-filters input[type="text"] { flex: 0 1 auto; width: 230px; min-width: 150px; max-width: 100%; }
+@supports (field-sizing: content) { .period-bar select, .log-filters select { field-sizing: content; min-width: 0; width: auto; max-width: 260px; } .period-bar input[type="search"], .log-filters input[type="search"] { field-sizing: content; width: auto; min-width: 150px; max-width: 300px; } }
+.period-bar select { min-width: 0; } .multi, .multi-btn { min-width: 0; } .multi { width: auto; }
+@media (max-width: 860px) { .period-bar input[type="search"], .period-bar input[type="text"] { width: 100%; max-width: none; flex-basis: 100%; } }

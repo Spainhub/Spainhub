@@ -17,7 +17,7 @@ describe("ИИ-помощник в администрировании", () => {
   it("выключен: объясняет, как включить, кнопок нет", async () => {
     mockFetch(base({ "GET /api/v1/admin/ai/status": { ...on, enabled: false, configured: false } }));
     await openTab();
-    expect(await screen.findByText(/AI_ENABLED=true/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/AI_ENABLED=true/)).length).toBeGreaterThan(1);                    // статус и инструкция
     expect(screen.queryByRole("button", { name: "Предложить статьи" })).toBeNull();
   });
 

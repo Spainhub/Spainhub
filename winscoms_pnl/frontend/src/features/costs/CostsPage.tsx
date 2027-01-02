@@ -93,7 +93,7 @@ export default function CostsPage() {
       <PageHeader title="Себестоимость" subtitle="По артикулу продавца" />
       <div className="period-bar" role="group" aria-label="Фильтры себестоимости">
         <select aria-label="Маркетплейс" value={mp} onChange={(e) => setMp(e.target.value)}><option value="">Все маркетплейсы</option><option value="wildberries">Wildberries</option><option value="ozon">Ozon</option></select>
-        <input type="search" aria-label="Поиск по артикулу или названию" placeholder="Поиск по артикулу или названию" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="search" aria-label="Поиск по артикулу или названию" placeholder="Артикул или название" value={q} onChange={(e) => setQ(e.target.value)} />
         <label className="check"><input type="checkbox" checked={missing} onChange={(e) => setMissing(e.target.checked)} /> Только без цены</label>
         {list.data && <span className="cost-stats"><span className="badge badge-ok">с ценой {items.length - noPrice}</span> <span className={`badge ${noPrice ? "badge-warn" : ""}`}>без цены {noPrice}</span></span>}
       </div>

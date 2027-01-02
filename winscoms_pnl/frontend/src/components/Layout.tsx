@@ -69,19 +69,18 @@ export default function Layout() {
             ))}
           </div>
         ))}
+        {viewOrg && (
+          <div className="view-banner" role="status">
+            <span title="Изменения недоступны">Просмотр: «{viewOrg.name}»</span>
+            <button type="button" className="link-btn" aria-label="Выйти из просмотра" onClick={() => { stopView(); nav("/admin"); }}>Выйти</button>
+          </div>
+        )}
       </nav>
       <PeriodProvider>
         <main className="content" ref={mainRef}>
-          {viewOrg && (
-            <div className="view-banner" role="status">
-              <span title="Изменения недоступны">Просмотр: «{viewOrg.name}»</span>
-              <button type="button" className="link-btn" aria-label="Выйти из просмотра" onClick={() => { stopView(); nav("/admin"); }}>Выйти</button>
-            </div>
-          )}
           {!viewOrg && <SubscriptionBanner />}
           {(pathname === "/" || pathname === "/pnl" || pathname === "/analytics") && <PeriodBar mode={pathname === "/pnl" ? "pnl" : "dashboard"} />}
           <Outlet />
-          <footer className="app-footer"><a href="https://winscoms.com/" target="_blank" rel="noopener noreferrer">winscoms.com</a></footer>
         </main>
       </PeriodProvider>
     </div>
