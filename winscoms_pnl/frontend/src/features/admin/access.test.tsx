@@ -111,7 +111,7 @@ describe("удаление пользователей и кабинеты", () =
     await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
     await waitFor(() => expect(JSON.parse(String(calls.find((c) => c.method === "PATCH")!.init?.body))).toEqual({ name: "Новая Ромашка" }));
     await userEvent.click(await screen.findByRole("button", { name: "Открыть кабинет ООО Ромашка" }));
-    expect(await screen.findByText(/Режим просмотра: личный кабинет «ООО Ромашка»/)).toBeInTheDocument();
+    expect(await screen.findByText(/Просмотр: «ООО Ромашка»/)).toBeInTheDocument();
     expect(calls.some((c) => c.method === "POST" && c.url.pathname.endsWith(`/organizations/${ORG}/view`))).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: "Выйти из просмотра" }));
     await waitFor(() => expect(screen.queryByText(/Режим просмотра/)).toBeNull());

@@ -1,3 +1,4 @@
+import { tipRef } from "./tipPlace";
 import { useId, useRef, useState } from "react";
 import { useWidth } from "./useWidth";
 import ZoomBar, { useZoom } from "./ZoomBar";
@@ -93,7 +94,7 @@ export default function StackedBars({ bars: all, label, empty = "Нет данн
       </svg>
       {zoomable && <ZoomBar n={withData.length} zoom={zoom} onChange={setZoom} label={`Масштаб и прокрутка: ${label}`} />}
       {tip && (
-        <div className="chart-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, (box.current?.clientWidth ?? 600) - 230), top: Math.max(0, tip.y - 12) }}>
+        <div className="chart-tip" role="tooltip" ref={tipRef(box, tip)}>
           <b>{tip.bar.label}</b>{tip.bar.sublabel && <span className="muted"> · {tip.bar.sublabel}</span>}
           {trend && (() => {                                       // динамика по периодам: изменение суммы столбца к предыдущему периоду
             const i = withData.findIndex((b) => b.id === tip.bar.id);

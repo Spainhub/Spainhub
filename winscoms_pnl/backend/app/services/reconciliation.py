@@ -207,7 +207,8 @@ async def compare(db: AsyncSession, org_id: uuid.UUID, d1: date, d2: date, accou
         return sum(1 for x in lst if x["status"] == st)
     summary = {"wb_reports": len(wb_reports), "wb_ok": cnt(wb_reports, "ok"), "wb_diff": cnt(wb_reports, "diff"), "wb_missing": cnt(wb_reports, "missing"),
                "wb_unmatched": len(unmatched), "ozon_windows": len(ozon), "ozon_ok": cnt(ozon, "ok"), "ozon_diff": cnt(ozon, "diff"),
-               "wb_diff_total": sum((r["diff_total"] for r in wb_reports), Decimal(0))}
+               "wb_diff_total": sum((r["diff_total"] for r in wb_reports), Decimal(0)),
+               "ozon_diff_total": sum((abs(i["diff"]) for o in ozon for i in o["items"] if i["status"] == "diff"), Decimal(0))}
     fetched = max((r.fetched_at for r in rows), default=None)
     return {"summary": summary, "unmatched": unmatched, "wildberries": wb_reports, "ozon": ozon,
             "fetched_at": fetched.isoformat() if fetched else None,

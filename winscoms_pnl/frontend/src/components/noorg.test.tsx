@@ -23,6 +23,6 @@ describe("пользователь без личного кабинета", () =
     });
     renderApp("/connections");
     await userEvent.click(await screen.findByRole("button", { name: "Открыть кабинет Существующая" }));
-    expect(await screen.findByText(/Режим просмотра: личный кабинет «Существующая»/)).toBeInTheDocument();
+    expect(await screen.findByText(/Просмотр: «Существующая»/)).toBeInTheDocument();
   });
 });

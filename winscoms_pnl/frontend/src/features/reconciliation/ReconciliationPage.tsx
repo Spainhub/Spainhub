@@ -10,7 +10,7 @@ interface Info { code: string; title: string; value: string | number; text: bool
 interface Lst { code: string; title: string; rows: { name: string; value: number | string }[] }
 interface WbReport { summary_id: number; account: string; report_id: string; date_from: string; date_to: string; rows_loaded: number; payout: number | string; status: "ok" | "diff" | "missing"; items: Item[]; info: Info[]; lists: Lst[]; diff_total: number | string; account_id: string }
 interface Ozon { summary_id: number; account: string; date_from: string; date_to: string; accrued: number | string; info: Info[]; lists: Lst[]; items: Item[]; status: "ok" | "diff"; computed_accrued: number | string; self_check_diff: number | string }
-interface Summary { wb_reports: number; wb_ok: number; wb_diff: number; wb_missing: number; wb_unmatched: number; ozon_windows: number; ozon_ok: number; ozon_diff: number; wb_diff_total: number | string }
+interface Summary { ozon_diff_total?: number | string; wb_reports: number; wb_ok: number; wb_diff: number; wb_missing: number; wb_unmatched: number; ozon_windows: number; ozon_ok: number; ozon_diff: number; wb_diff_total: number | string }
 interface Data { summary: Summary; wildberries: WbReport[]; ozon: Ozon[]; fetched_at: string | null; note: string }
 interface Refresh { results: { account: string; ok: boolean; message: string }[] }
 
@@ -126,9 +126,8 @@ export default function ReconciliationPage() {
       {msgs.filter((m) => !m.ok).map((m, i) => <Notice key={i} kind="warn"><b>{m.account}</b>: {m.message}</Notice>)}
       {sm && !empty && (
         <div className="recon-summary" aria-label="Итоги сверки">
-          <div className="recon-tile"><span className="muted small">Отчёты WB</span><b>{sm.wb_reports}</b><span className="small">совпало {sm.wb_ok} · расхождений {sm.wb_diff} · не загружено {sm.wb_missing}</span></div>
-          <div className="recon-tile"><span className="muted small">Сумма расхождений WB</span><b>{money(sm.wb_diff_total)} ₽</b></div>
-          <div className="recon-tile"><span className="muted small">Периоды Ozon</span><b>{sm.ozon_windows}</b><span className="small">совпало {sm.ozon_ok} · расхождений {sm.ozon_diff}</span></div>
+          <div className="recon-tile"><span className="muted small">Расхождение Wildberries</span><b>{money(sm.wb_diff_total)} ₽</b><span className="small">{sm.wb_reports} отчётов: совпало {sm.wb_ok} · с расхождением {sm.wb_diff} · не загружено {sm.wb_missing}</span></div>
+          <div className="recon-tile"><span className="muted small">Расхождение Ozon</span><b>{money(sm.ozon_diff_total ?? 0)} ₽</b><span className="small">{sm.ozon_windows} отчётов: совпало {sm.ozon_ok} · с расхождением {sm.ozon_diff}</span></div>
         </div>
       )}
       <Card>

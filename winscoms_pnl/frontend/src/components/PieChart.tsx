@@ -1,3 +1,4 @@
+import { tipRef } from "./tipPlace";
 import { useId, useRef, useState } from "react";
 import type { DashPie } from "../api/types";
 import { formatCell } from "../utils/calcFormat";
@@ -52,7 +53,7 @@ export default function PieChart({ data, label, nameHeader = "Название",
         {all.map((s) => <li key={s.code} style={cols} className={hidden.has(s.code) ? "off" : undefined}><i className="sw" style={{ background: gradientCss(color(s)) }} /><button type="button" className={`legend-btn pie-name${hidden.has(s.code) ? " off" : ""}`} aria-pressed={!hidden.has(s.code)} title={hidden.has(s.code) ? "Показать на диаграмме" : "Скрыть с диаграммы"} onClick={() => toggle(s.code)}>{s.name}{s.sub && <span className="pie-sub" style={s.subColor ? { color: s.subColor, opacity: 0.85 } : undefined}> {s.sub}</span>}</button><span className="pie-val">{formatCell(s.value, { ...s, negative_style: "plain" }).text}</span>{extras.map((e) => <span key={e.code} className="pie-val">{formatCell(s.extra?.[e.code], { ...e, negative_style: "plain" }).text}</span>)}<span className="muted small pie-share">{hidden.has(s.code) ? "" : share(s)}</span></li>)}
       </ul>
       {tip && (
-        <div className="chart-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, (box.current?.clientWidth ?? 400) - 230), top: Math.max(0, tip.y - 12) }}>
+        <div className="chart-tip" role="tooltip" ref={tipRef(box, tip)}>
           <b>{tip.s.name}</b>{tip.s.sub && <span className="muted"> · {tip.s.sub}</span>}<ul><li>{formatCell(tip.s.value, { ...tip.s, negative_style: "plain" }).text} · {share(tip.s)} от суммы</li></ul>
         </div>
       )}

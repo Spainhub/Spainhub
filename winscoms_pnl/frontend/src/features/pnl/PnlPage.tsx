@@ -62,7 +62,7 @@ export default function PnlPage() {
             </button>
           ))}
         </div>
-        {r && r.fields.length > 0 && <button type="button" className="btn" onClick={exportXlsx} disabled={exporting}>{exporting ? "Готовим файл…" : "Экспорт в Excel"}</button>}
+        {r && r.fields.length > 0 && <button type="button" className="btn sm" onClick={exportXlsx} disabled={exporting}>{exporting ? "Готовим…" : "Excel"}</button>}
       </div>
       {exportErr && <ErrorState message={exportErr} />}
 

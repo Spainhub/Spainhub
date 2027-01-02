@@ -1,6 +1,7 @@
 """Сверка с итогами маркетплейсов: загрузка сводок, сравнение WB по reportId, баланс Ozon, лимит WB, изоляция."""
 from datetime import date
 
+from decimal import Decimal
 import pytest
 from sqlalchemy import text
 
@@ -135,6 +136,7 @@ async def test_summary_unmatched_reports_and_ozon_self_check(world, maker, fake)
     await c.post(url(world, "/refresh"), headers=h, json=BODY)
     r = (await c.get(url(world), headers=h, params=Q)).json()
     assert r["summary"]["wb_reports"] == 1 and r["summary"]["wb_diff"] + r["summary"]["wb_ok"] == 1
+    assert Decimal(str(r["summary"]["ozon_diff_total"])) == sum((abs(Decimal(str(i["diff"]))) for o in r["ozon"] for i in o["items"] if i["status"] == "diff"), Decimal(0))
     assert [u["report_id"] for u in r["unmatched"]] == ["4242"]            # строки есть, сводки WB нет
     assert r["wildberries"][0]["info"] and r["wildberries"][0]["items"][0]["hint"]
     oz = r["ozon"][0]

@@ -220,12 +220,12 @@ describe("P&L: сворачивание групп и экспорт", () => {
     expect(lines()).toEqual(["a", "b", "d"]);                                                  // подгруппа осталась свёрнутой
   });
 
-  it("«Экспорт в Excel» скачивает файл с текущими период, магазином и фильтрами", async () => {
+  it("«Excel» скачивает файл с текущими период, магазином и фильтрами", async () => {
     const { calls } = mockFetch(base({ [CALC]: DATA, [`${CALC}/export`]: new Response("xlsx", { status: 200, headers: { "content-type": "application/octet-stream" } }) }));
     URL.createObjectURL = () => "blob:x"; URL.revokeObjectURL = () => undefined;
     renderApp("/pnl");
     await wb();
-    await userEvent.click(screen.getByRole("button", { name: "Экспорт в Excel" }));
+    await userEvent.click(screen.getByRole("button", { name: "Excel" }));
     await waitFor(() => expect(calls.some((c) => c.url.pathname.endsWith("/reports/calculations/export"))).toBe(true));
     const u = calls.find((c) => c.url.pathname.endsWith("/export"))!.url.searchParams;
     expect(u.get("marketplace")).toBe("wildberries");

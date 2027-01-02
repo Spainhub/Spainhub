@@ -1,3 +1,4 @@
+import { tipRef } from "./tipPlace";
 import { useId, useRef, useState } from "react";
 import { useWidth } from "./useWidth";
 import ZoomBar, { useZoom } from "./ZoomBar";
@@ -103,7 +104,7 @@ export default function ComboChart({ data, label }: { data: DashCombo; label: st
       </svg>
       <ZoomBar n={filled.length} zoom={zoom} onChange={setZoom} label={`Масштаб и прокрутка: ${label}`} />
       {tip && (
-        <div className="chart-tip" role="tooltip" style={{ left: Math.min(tip.x + 14, (box.current?.clientWidth ?? 600) - 240), top: Math.max(0, tip.y - 12) }}>
+        <div className="chart-tip" role="tooltip" ref={tipRef(box, tip)}>
           <b>{periodLabel(periods[tip.i])}</b>
           <ul>{data.fields.filter((f) => !hidden.has(f.code) && f.series[periods[tip.i]] != null).map((f) => {
             const cur = periods[tip.i], pi = data.periods.indexOf(cur) - 1, prev = pi >= 0 ? data.periods[pi] : null;

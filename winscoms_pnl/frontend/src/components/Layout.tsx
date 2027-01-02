@@ -1,5 +1,6 @@
 import { SECTION_BY_PATH } from "../utils/access";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { attachTableSort } from "./tableSort";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import PeriodBar from "../period/PeriodBar";
@@ -28,6 +29,8 @@ const GROUPS = [
 ];
 
 export default function Layout() {
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => (mainRef.current ? attachTableSort(mainRef.current) : undefined), []);
   const { me, membership, setOrgId, logout, viewOrg, stopView, can } = useAuth();
   const nav = useNavigate();
   const { pathname } = useLocation();
@@ -68,16 +71,17 @@ export default function Layout() {
         ))}
       </nav>
       <PeriodProvider>
-        <main className="content">
+        <main className="content" ref={mainRef}>
           {viewOrg && (
             <div className="view-banner" role="status">
-              <span>Режим просмотра: личный кабинет «{viewOrg.name}». Изменения недоступны.</span>
-              <Button className="sm" onClick={() => { stopView(); nav("/admin"); }}>Выйти из просмотра</Button>
+              <span title="Изменения недоступны">Просмотр: «{viewOrg.name}»</span>
+              <button type="button" className="link-btn" aria-label="Выйти из просмотра" onClick={() => { stopView(); nav("/admin"); }}>Выйти</button>
             </div>
           )}
           {!viewOrg && <SubscriptionBanner />}
           {(pathname === "/" || pathname === "/pnl" || pathname === "/analytics") && <PeriodBar mode={pathname === "/pnl" ? "pnl" : "dashboard"} />}
           <Outlet />
+          <footer className="app-footer"><a href="https://winscoms.com/" target="_blank" rel="noopener noreferrer">winscoms.com</a></footer>
         </main>
       </PeriodProvider>
     </div>

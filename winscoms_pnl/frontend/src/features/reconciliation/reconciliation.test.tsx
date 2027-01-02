@@ -48,7 +48,7 @@ describe("сверка с маркетплейсами", () => {
   it("итоги остаются, фильтр «только с расхождениями» убирает совпавшие", async () => {
     mockFetch(base("admin"));
     renderApp("/reconciliation");
-    expect(await screen.findByLabelText("Итоги сверки")).toHaveTextContent("расхождений 1");
+    expect(await screen.findByLabelText("Итоги сверки")).toHaveTextContent("с расхождением 1");
     await userEvent.click(screen.getByRole("checkbox", { name: /Только с расхождениями/ }));
     expect(screen.queryByRole("button", { name: /Подробнее: Ozon/ })).toBeNull();
     expect(screen.getByRole("button", { name: /Подробнее: WB/ })).toBeInTheDocument();
